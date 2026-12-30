@@ -12,11 +12,9 @@ import {
   tags,
 } from "@swf2es/format";
 import {
-  type AllowNetworking,
   Avm1,
   type Avm1Movie,
   avm1Controls,
-  type ExternalInterfaceHost,
   nativeMemory,
   Player,
   Scripting,
@@ -33,7 +31,6 @@ import {
   quality,
   relativeBase,
   relativeUrls,
-  scriptAccess,
 } from "./attributes.js";
 import {
   captureHost,
@@ -44,8 +41,7 @@ import {
   playerLibraries,
   socketHost,
 } from "./config.js";
-import { attribute, connected, dispatch, focus, hasAttribute, idOf, setAttribute } from "./dom.js";
-import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
+import { attribute, connected, dispatch, focus, hasAttribute, setAttribute } from "./dom.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
 import { fullScreenHost } from "./full-screen.js";
 import { scaleMode } from "./layout.js";
@@ -53,6 +49,7 @@ import { LOADING_SCREEN_STYLE, LoadingOverlay } from "./loading-screen.js";
 import { log, logWarningOnce } from "./logging.js";
 import { METER_STYLE, type MeterCorner } from "./meter.js";
 import { MeterControl } from "./meter-control.js";
+import { fsCommandHost, pageAccess, pageInterface, removeCallbacks } from "./page-access.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import { Session } from "./session.js";
@@ -96,15 +93,6 @@ function deferred(): Deferred {
   };
   return d;
 }
-
-/**
- * Callback names the element refuses though it has no such property:
- * protocols other code looks for on any object. A `then` would make the
- * element a thenable, so that awaiting it, or Promise.resolve(it), would
- * call into the SWF and hang; `toJSON` would answer JSON.stringify, and
- * `handleEvent` would take every event the element is added as a listener for.
- */
-const RESERVED = new Set(["then", "toJSON", "handleEvent"]);
 
 // An app and a script tag can load separate copies of the package. Ask
 // the registered element's copy to work with its own VM and display types.
@@ -680,10 +668,7 @@ export class Swf2esPlayerElement extends ElementBase {
         // fscommand, getURL and ExternalInterface reach the page as an AS3
         // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
         // nothing.
-        const { networking, internal, offline, allows, objectID } = this.#access(
-          pageUrl,
-          opaqueUrl,
-        );
+        const access = pageAccess(this, pageUrl, opaqueUrl);
         avm1 = new Avm1(codegen, {
           capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
           url,
@@ -691,25 +676,20 @@ export class Swf2esPlayerElement extends ElementBase {
           // Without a base of the page's, its own URL.
           base: baseUrl ?? undefined,
           // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
-          fetch: fetchFor(session, offline),
-          socket: offline ? undefined : socketHost(logWarningOnce),
-          allowNetworking: networking,
+          fetch: fetchFor(session, access.offline),
+          socket: access.offline ? undefined : socketHost(logWarningOnce),
+          allowNetworking: access.networking,
           onUncaught: (error) => session.report(error),
           print: (line) => log("info", line),
           debugger: configuration().debugger,
           warnings: avm1Warnings(),
-          // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
-          fsCommand: (command, args, callers) => {
-            if (callers.every(allows)) {
-              this.#fsCommand(objectID, command, args);
-            }
-          },
-          navigate: internal ? null : undefined,
+          fsCommand: fsCommandHost(this, access),
+          navigate: access.internal ? null : undefined,
           openPage: configuration().openPage,
           fileHost: configuration().fileHost,
           imageDecoding: configuration().imageDecoding,
           decodeJpegXr: jpegXrDecode(logWarningOnce),
-          externalInterface: this.#externalInterface(session, objectID, allows),
+          externalInterface: pageInterface(this, session, access),
           storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
           loadPolicyFile: configuration().loadPolicyFile,
@@ -907,12 +887,12 @@ export class Swf2esPlayerElement extends ElementBase {
     workerHost: WorkerHost | null,
     swfVersion: number,
   ): Scripting {
-    const { networking, internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
+    const access = pageAccess(this, pageUrl, opaqueUrl);
     const scripting = new Scripting(codegen, {
       url,
       base: base ?? undefined,
       parameters: parseFlashVars(attribute(this, "flashvars")),
-      fetch: fetchFor(session, offline),
+      fetch: fetchFor(session, access.offline),
       loadPolicyFile: configuration().loadPolicyFile,
       debugger: configuration().debugger,
       avm1Warnings: avm1Warnings(),
@@ -924,21 +904,17 @@ export class Swf2esPlayerElement extends ElementBase {
       application: session.air?.application ?? configuration().air?.application,
       fileSystem: session.air?.fileSystem ?? configuration().air?.fileSystem,
       encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
-      socket: offline ? undefined : socketHost(logWarningOnce),
-      webSocket: this.#webSocket(session, offline),
+      socket: access.offline ? undefined : socketHost(logWarningOnce),
+      webSocket: this.#webSocket(session, access.offline),
       capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
-      navigate: internal ? null : undefined,
+      navigate: access.internal ? null : undefined,
       openPage: configuration().openPage,
       fileHost: configuration().fileHost,
       imageDecoding: configuration().imageDecoding,
       decodeJpegXr: jpegXrDecode(logWarningOnce),
-      allowNetworking: networking,
-      externalInterface: this.#externalInterface(session, objectID, allows),
-      fsCommand: (command, args, callers) => {
-        if (callers.every(allows)) {
-          this.#fsCommand(objectID, command, args);
-        }
-      },
+      allowNetworking: access.networking,
+      externalInterface: pageInterface(this, session, access),
+      fsCommand: fsCommandHost(this, access),
       onUncaught: (error) => session.report(error),
       print: (line) => log("info", line),
       warn: (message) => log("warn", message),
@@ -997,96 +973,6 @@ export class Swf2esPlayerElement extends ElementBase {
    */
   #cached(): boolean {
     return attribute(this, "cache")?.trim().toLowerCase() !== "false";
-  }
-
-  /** What the element's attributes let a SWF reach of its page and the network. */
-  #access(
-    pageUrl: string,
-    opaqueUrl: string | null,
-  ): {
-    networking: AllowNetworking;
-    internal: boolean;
-    offline: boolean;
-    allows: (swfUrl: string) => boolean;
-    objectID: string | null;
-  } {
-    const access = attribute(this, "allowscriptaccess");
-    // Flash's allowNetworking: "internal" takes the page's scripting and
-    // navigation away, "none" every network access besides.
-    const given = attribute(this, "allownetworking")?.toLowerCase();
-    const networking = given === "internal" || given === "none" ? given : "all";
-    const internal = networking !== "all";
-    return {
-      networking,
-      internal,
-      offline: networking === "none",
-      // Asked of the calling SWF, as Flash asked: a child from another origin is not the main SWF.
-      allows: (swfUrl) =>
-        !internal &&
-        scriptAccess(
-          access,
-          opaqueUrl !== null && swfUrl === opaqueUrl ? "about:blank" : swfUrl,
-          pageUrl,
-        ),
-      objectID: idOf(this) || attribute(this, "name") || null,
-    };
-  }
-
-  /** The page's ExternalInterface for a load, an AS3 or an AVM1 SWF's alike, for the SWFs `allows` lets script it. */
-  #externalInterface(
-    session: Session,
-    objectID: string | null,
-    allows: (url: string) => boolean,
-  ): ExternalInterfaceHost {
-    const bridge: PageBridge = {
-      objectID,
-      callback: (name, call) => this.#callback(session, name, call),
-      alive: () => session.current(),
-    };
-    return externalInterfaceHost(bridge, (error) => session.report(error), allows);
-  }
-
-  /** The SWF's callback `name` on the element, or taken off it, while its load is the one playing. */
-  #callback(
-    session: Session,
-    name: string,
-    call: ((...args: PageValue[]) => PageValue) | null,
-  ): void {
-    if (!session.current()) {
-      return;
-    }
-
-    if (call) {
-      // Never over what the element is or does, its own methods or the DOM's.
-      if ((name in this || RESERVED.has(name)) && !session.callbacks.has(name)) {
-        log(
-          "warn",
-          `swf2es: the SWF's ExternalInterface callback "${name}" is the element's own; left out`,
-        );
-        return;
-      }
-
-      Object.defineProperty(this, name, {
-        value: call,
-        configurable: true,
-        writable: true,
-        enumerable: false,
-      });
-      session.callbacks.add(name);
-    } else if (session.callbacks.delete(name)) {
-      Reflect.deleteProperty(this, name);
-    }
-  }
-
-  /** fscommand as Flash's plug-in delivered it, to the page's `<id>_DoFSCommand`, and as an event. */
-  #fsCommand(objectID: string | null, command: string, args: string): void {
-    dispatch(this, new CustomEvent("fscommand", { detail: { command, args } }));
-    const handler = objectID
-      ? (globalThis as Record<string, unknown>)[`${objectID}_DoFSCommand`]
-      : undefined;
-    if (typeof handler === "function") {
-      handler(command, args);
-    }
   }
 
   #look(): Look {
@@ -1155,11 +1041,7 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     this.#session = null;
-    for (const name of session.callbacks) {
-      Reflect.deleteProperty(this, name);
-    }
-
-    session.callbacks.clear();
+    removeCallbacks(this, session);
     session.abort.abort();
     if (session.playback) {
       this.#meter.end();
