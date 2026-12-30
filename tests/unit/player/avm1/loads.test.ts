@@ -1724,6 +1724,8 @@ ${load}`,
       { fetch: files({ "b.swf": swf(20, 6, second, `trace("b " + ${size});`) }) },
     );
     await played.deliver();
+    // Its first frame's timers go by its rate, before a tick tells it.
+    assert.equal(played.avm1.frameRate, played.player.frameRate, load);
     played.player.tick();
     const { width, height, frameRate, background } = played.player;
     const color = background.toString(16).padStart(6, "0");
@@ -1731,4 +1733,27 @@ ${load}`,
     assert.deepEqual(take(played), lines, load);
     played.player.destroy();
   }
+});
+
+test("an image in level 0 is the stage's size, and the rate stays", async () => {
+  // Flash Player 32: 100 by 50 by onLoadStart, of a SWF of 400 by 300.
+  const played = await play(
+    `_global.say = function (what) { trace(what + " " + Stage.width + "x" + Stage.height); };
+_global.loader = new MovieClipLoader();
+loader.addListener({ onLoadStart: function () { say("start"); }, onLoadInit: function () { say("init"); } });
+say("a"); loader.loadClip("image.png", 0);`,
+    {
+      fetch: files({
+        "image.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      }),
+      decodeImage: async () => ({ width: 100, height: 50, rgba: new Uint8Array(20000).fill(255) }),
+    },
+  );
+  const rate = played.player.frameRate;
+  await played.deliver();
+  played.player.tick();
+  assert.deepEqual(take(played), ["a 10x10", "start 100x50", "init 100x50"]);
+  assert.deepEqual([played.player.width, played.player.height], [100, 50]);
+  assert.equal(played.player.frameRate, rate);
+  played.player.destroy();
 });

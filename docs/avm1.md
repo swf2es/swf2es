@@ -2168,7 +2168,7 @@ SWF's size too.
 
 A SWF loaded into level 0 brings its stage size and its frame rate, in
 any way of loading it and as often as one is; `onLoadStart` finds the new
-size already. Scale mode, alignment and quality stay. The stage's colour
+size already. An image brings its size. Scale mode, alignment and quality stay. The stage's colour
 is that of the first SWF that has a SetBackgroundColor, whether it is the
 main one or was loaded into a level or a clip, and stays from then on
 (Flash Player 32). The element keeps its own size on the page.

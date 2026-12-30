@@ -14,7 +14,7 @@
 // actions that asked end, and each arrives between frames in the order
 // asked and fills its clip, telling the loader's listeners as it goes.
 // loadVariables' texts it only asks for and sets.
-import { ClipEvent, isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
+import { ClipEvent, isSwf, type Rect, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
@@ -100,6 +100,11 @@ async function arrive(
 
   await decodeImages(library, decode);
   return { type: "swf", swf, library, size: bytes.length, status };
+}
+
+/** An image's frame, in twips as a SWF's. */
+function frameOf({ width, height }: { width: number; height: number }): Rect {
+  return { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };
 }
 
 /**
@@ -526,13 +531,12 @@ export class MovieLoads {
    * A load's answer began: what its clip got while it waited goes, or what
    * a level showed until now, with an unload event again; it is the load's,
    * by its URL, still of no frames and of -1 bytes until some come; and
-   * onLoadStart, but for one that `failed` (Flash Player 32 and adl, over
-   * HTTP). `file` is the SWF where it is here already: onLoadStart finds the
-   * stage its size, where it is the main one's (Flash Player 32). False
-   * where the load went no further: its clip was removed, or a listener
-   * ended it.
+   * onLoadStart, but for one that failed (Flash Player 32 and adl, over
+   * HTTP). Where all of it `arrived` already, onLoadStart finds the stage as
+   * that has it (`came`). False where the load went no further: its clip was
+   * removed, or a listener ended it.
    */
-  private begin(load: MovieLoad, failed = false, file: Swf | null = null): boolean {
+  private begin(load: MovieLoad, arrived: Arrived | null = null): boolean {
     const target = load.target;
     // A load gives its clip to scripts, listeners or none: references keep the path it has now.
     const face = give(target) ?? undefined;
@@ -557,11 +561,11 @@ export class MovieLoads {
     loading.late = late;
     loading.loading = { loaded: 0, total: -1 };
     this.movie.contents.fill(target, loading, NO_FRAMES);
-    if (file !== null) {
-      this.movie.swfCame?.(file, target === this.movie.root);
+    if (arrived) {
+      this.came(target, arrived);
     }
 
-    if (!failed) {
+    if (arrived?.type !== "failed") {
       const native = nativeOf(target);
       const tell = () => this.tell(load, "onLoadStart", [face]);
       if (native === null) {
@@ -610,12 +614,9 @@ export class MovieLoads {
       return;
     }
 
-    const file = arrived.type === "swf" ? arrived.swf : null;
     if (load.started) {
-      if (file !== null) {
-        this.movie.swfCame?.(file, target === this.movie.root);
-      }
-    } else if (!this.begin(load, arrived.type === "failed", file)) {
+      this.came(target, arrived);
+    } else if (!this.begin(load, arrived)) {
       load.status = "done";
       return;
     }
@@ -639,8 +640,7 @@ export class MovieLoads {
         const swf = this.standIn(load, arrived.size);
         this.movie.contents.fill(target, swf, IMAGE_FRAME);
         if (arrived.pixels !== null) {
-          const { width, height } = arrived.pixels;
-          swf.frameSize = { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };
+          swf.frameSize = frameOf(arrived.pixels);
           target.placeAtDepth(new BitmapObject(BitmapStore.of(arrived.pixels)), 1);
         }
 
@@ -701,6 +701,16 @@ export class MovieLoads {
     // No onLoadInit for one a listener removed or unloaded.
     if (this.movie.removed(target)) {
       load.status = "done";
+    }
+  }
+
+  /** The SWF or the image that `arrived` takes the place of what `target` showed: the stage may be its. */
+  private came(target: MovieClip, arrived: Arrived): void {
+    const main = target === this.movie.root;
+    if (arrived.type === "swf") {
+      this.movie.loadCame?.(arrived.swf.frameSize, arrived.swf, main);
+    } else if (arrived.type === "image" && arrived.pixels !== null) {
+      this.movie.loadCame?.(frameOf(arrived.pixels), null, main);
     }
   }
 

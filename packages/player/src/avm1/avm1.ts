@@ -7,7 +7,7 @@
 // whether an object is off the display list, and the movie's start and end.
 
 import type { Codegen } from "@swf2es/codegen";
-import { isAs3, type Swf } from "@swf2es/format";
+import { isAs3, type Rect, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
@@ -197,11 +197,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** That of a movie that plays by itself, for the host to lay out. */
   mainStage: MainStage | null = null;
   /**
-   * Told of each SWF a load brought, as it takes its clip's place, and
-   * whether that is the main one's, level 0: the player's, for a movie that
-   * plays by itself.
+   * Told of each SWF or image a load brought, as it takes its clip's place:
+   * its frame in twips, the SWF, null for an image, and whether the place is
+   * the main one's, level 0. The player's, for a movie that plays by itself.
    */
-  swfCame: ((swf: Swf, main: boolean) => void) | null = null;
+  loadCame: ((frame: Rect, swf: Swf | null, main: boolean) => void) | null = null;
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;

@@ -161,7 +161,8 @@ export class Player {
     );
     // The audio device opens while the page waits for the movie, not at its first sound.
     warmAudioFor(scripting?.audio ?? avm1?.audio ?? null, this.library);
-    this.takeFrame(this.swf);
+    this.takeFrame(this.swf.frameSize);
+    this.frameRate = this.swf.frameRate || 24;
     this.swfBackground = ownBackground(this.swf);
     drawKernelUsed();
     const keyboard = scripting ? new KeyboardInput(this.stage, scripting) : null;
@@ -185,7 +186,7 @@ export class Player {
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
     if (avm1 && !scripting) {
-      avm1.swfCame = (swf, main) => this.swfCame(swf, main);
+      avm1.loadCame = (frame, swf, main) => this.loadCame(frame, swf, main);
     }
 
     // One that imports enters it once its imports are in (start), as its first frame may place them.
@@ -194,15 +195,13 @@ export class Player {
     }
   }
 
-  /** The size, the corner and the frame rate of `swf`, the main one. */
-  private takeFrame(swf: Swf): void {
-    const { xMin, xMax, yMin, yMax } = swf.frameSize;
+  /** The stage has the size and the corner of the main SWF's frame, in twips. */
+  private takeFrame({ xMin, xMax, yMin, yMax }: Rect): void {
     this.width = Math.round((xMax - xMin) / 20);
     this.height = Math.round((yMax - yMin) / 20);
     this.originX = xMin / 20;
     this.originY = yMin / 20;
     setStageSize(this.stage, this.width, this.height);
-    this.frameRate = swf.frameRate || 24;
   }
 
   /** The part of the stage that is shown, in pixels. */
@@ -212,19 +211,31 @@ export class Player {
   }
 
   /**
-   * An AVM1 movie loaded `swf`: the first of them all with a background
-   * gives the stage its own, wherever it plays; one that took the `main`
-   * one's place, level 0, its size and frame rate too (Flash Player 32).
+   * An AVM1 movie loaded `swf`, or an image: the first of the SWFs with a
+   * background gives the stage its own, wherever it plays; what took the
+   * `main` one's place, level 0, its size, and a SWF its frame rate too
+   * (Flash Player 32).
    */
-  private swfCame(swf: Swf, main: boolean): void {
-    this.swfBackground ??= ownBackground(swf);
+  private loadCame(frame: Rect, swf: Swf | null, main: boolean): void {
+    if (swf) {
+      this.swfBackground ??= ownBackground(swf);
+    }
+
     if (!main) {
       return;
     }
 
-    this.takeFrame(swf);
+    this.takeFrame(frame);
+    if (swf) {
+      this.frameRate = swf.frameRate || 24;
+    }
+
     stageFramed(this.stage, this.shownFrame());
-    this.avm1?.mainStage?.resizeMovie(this.width, this.height);
+    if (this.avm1) {
+      // Its first frame's timers go by it, before the next tick tells it.
+      this.avm1.frameRate = this.frameRate;
+      this.avm1.mainStage?.resizeMovie(this.width, this.height);
+    }
   }
 
   /**
