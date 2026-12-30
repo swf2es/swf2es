@@ -223,29 +223,6 @@ export function restoreTargetFramebuffer(ctx: WebGLContext3D): void {
   ctx.bindFramebuffer(ctx.gl.FRAMEBUFFER, framebuffer);
 }
 
-/** Notes that what draws go to has changed: it is to be resolved, and halved, once it is read. */
-export function changedTarget(ctx: WebGLContext3D): void {
-  for (let i = 0; ctx.outputsBound && i < ctx.outputs.length; i++) {
-    const output = ctx.outputs[i];
-    if (output) {
-      ctx.textureState(output).dirty = true;
-    }
-  }
-  if (ctx.renderTexture) {
-    const state = ctx.textureState(ctx.renderTexture);
-    state.dirty = true;
-    if (state.multisample) {
-      if (state.samples) {
-        state.multisample.dirty = true;
-      } else {
-        state.multisample.valid = false;
-      }
-    }
-  } else {
-    ctx.resolveDirty = true;
-  }
-}
-
 function finishTarget(ctx: WebGLContext3D): void {
   if (ctx.renderTexture) {
     finishTexture(ctx, ctx.renderTexture, ctx.renderFace);

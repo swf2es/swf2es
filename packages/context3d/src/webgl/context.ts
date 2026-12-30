@@ -34,7 +34,6 @@ import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from ".
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
 import { clearBuffers } from "./clearing.js";
 import { attachOutputs, selectColorOutput } from "./color-outputs.js";
-import { constants, uploadConstants, writeConstants } from "./constants.js";
 import { Gpu } from "./gpu.js";
 import { Allocations, resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import { seedTarget, targetFramebuffer } from "./multisample.js";
@@ -48,7 +47,7 @@ import { readBackBuffer } from "./readback.js";
 import { samplerOf } from "./samplers.js";
 import { placeScissor } from "./scissor.js";
 import { BLEND_FUNCTIONS, DEPTH_FUNCTIONS, STENCIL_FUNCTIONS, StencilState } from "./state.js";
-import { changedTarget, halveDrawn, selectRenderTarget } from "./targets.js";
+import { halveDrawn, selectRenderTarget } from "./targets.js";
 import { allocateTexture, streamingBase, type TextureState } from "./textures.js";
 import { range, validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
@@ -66,11 +65,34 @@ const SAMPLER_FORMATS: Record<TextureFormat, number> = {
 /** AGAL's wraps (clamp, repeat, clamp_u_repeat_v, repeat_u_clamp_v) as SAMPLER_WRAPS indices. */
 const WRAPS = [0, 3, 2, 1];
 
+interface Constants {
+  data: Float32Array;
+  bits: Uint32Array;
+  versions: Float64Array;
+  version: number;
+  writing: number;
+  /** How many, from the first, reach the last one ever set: those past it are still 0. */
+  used: number;
+}
+
+function constants(registers: number): Constants {
+  const data = new Float32Array(registers * 4);
+
+  return {
+    data,
+    bits: new Uint32Array(data.buffer),
+    versions: new Float64Array(registers),
+    version: 0,
+    writing: 0,
+    used: 0,
+  };
+}
+
 /**
  * An owned WebGL2 context, deliberately independent of the 2D renderer. The class has what is
  * bound and set, and the draw that reads it all; the rest of it is functions over it, in the
  * files beside this one, which its members that are neither private nor Context3D's are for.
- * The draw stays whole: a call more is a few in a hundred of what it costs.
+ * The draw stays whole, with what every draw runs: cut into its steps it took a tenth longer.
  */
 export class WebGLContext3D implements Context3D {
   readonly gl: WebGL2RenderingContext;
@@ -333,7 +355,7 @@ export class WebGLContext3D implements Context3D {
   ): void {
     this.target(false, (mask & 1) !== 0);
     if (mask & 1) {
-      changedTarget(this);
+      this.changedTarget();
     }
 
     const hasDepth = this.renderTexture ? this.renderDepth : this.depthBuffer !== null;
@@ -702,8 +724,25 @@ export class WebGLContext3D implements Context3D {
 
   setConstants(stage: ProgramType, first: number, values: ArrayLike<number>, count: number): void {
     this.alive();
-    const bank = stage === "vertex" ? this.vertexConstants : this.fragmentConstants;
-    writeConstants(bank, first, values, count);
+    const dest = stage === "vertex" ? this.vertexConstants : this.fragmentConstants;
+    range(first, count, dest.data.length / 4);
+    range(0, count * 4, values.length);
+
+    dest.writing++;
+    if (count) {
+      dest.used = Math.max(dest.used, first + count);
+    }
+    try {
+      for (let i = 0; i < count * 4; i++) {
+        dest.data[first * 4 + i] = values[i];
+      }
+    } finally {
+      // Source getters can draw, nest setters or throw after partially writing the bank.
+      dest.writing--;
+      if (count) {
+        dest.versions.fill(++dest.version, first, first + count);
+      }
+    }
   }
 
   draw(indices: Buffer3D, first: number, triangles: number): void {
@@ -911,13 +950,7 @@ export class WebGLContext3D implements Context3D {
     if (this.vertexConstants.writing || state.vertexVersion !== this.vertexConstants.version) {
       const { data, used } = this.vertexConstants;
       if (!state.vertexBank) {
-        uploadConstants(
-          gl,
-          state.vertex,
-          this.vertexConstants,
-          state.vertexVersions,
-          state.vertexValues,
-        );
+        this.uniforms(state.vertex, this.vertexConstants, state.vertexVersions, state.vertexValues);
       } else if (used) {
         gl.uniform4fv(state.vertexBank, data, 0, used * 4);
       }
@@ -927,8 +960,7 @@ export class WebGLContext3D implements Context3D {
       this.fragmentConstants.writing ||
       state.fragmentVersion !== this.fragmentConstants.version
     ) {
-      uploadConstants(
-        gl,
+      this.uniforms(
         state.fragment,
         this.fragmentConstants,
         state.fragmentVersions,
@@ -947,7 +979,75 @@ export class WebGLContext3D implements Context3D {
       }
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
     }
-    changedTarget(this);
+    this.changedTarget();
+  }
+
+  /** Notes that what draws go to has changed: it is to be resolved, and halved, once it is read. */
+  private changedTarget(): void {
+    for (let i = 0; this.outputsBound && i < this.outputs.length; i++) {
+      const output = this.outputs[i];
+      if (output) {
+        this.textureState(output).dirty = true;
+      }
+    }
+    if (this.renderTexture) {
+      const state = this.textureState(this.renderTexture);
+      state.dirty = true;
+      if (state.multisample) {
+        if (state.samples) {
+          state.multisample.dirty = true;
+        } else {
+          state.multisample.valid = false;
+        }
+      }
+    } else {
+      this.resolveDirty = true;
+    }
+  }
+
+  private uniforms(
+    locations: (WebGLUniformLocation | null)[],
+    bank: Constants,
+    previous: Float64Array,
+    values: Uint32Array,
+  ): void {
+    let first = -1;
+    for (let i = 0; i < locations.length; i++) {
+      if (locations[i] && (bank.writing || previous[i] !== bank.versions[i])) {
+        const offset = i * 4;
+        const a = bank.bits[offset];
+        const b = bank.bits[offset + 1];
+        const c = bank.bits[offset + 2];
+        const d = bank.bits[offset + 3];
+        const fresh = previous[i] < 0;
+        previous[i] = bank.versions[i];
+        // Compare float32 bits so signed zero and NaN payloads keep reaching GL unchanged.
+        if (
+          fresh ||
+          values[offset] !== a ||
+          values[offset + 1] !== b ||
+          values[offset + 2] !== c ||
+          values[offset + 3] !== d
+        ) {
+          if (first < 0) {
+            first = i;
+          }
+          values[offset] = a;
+          values[offset + 1] = b;
+          values[offset + 2] = c;
+          values[offset + 3] = d;
+          continue;
+        }
+      }
+
+      if (first >= 0) {
+        this.gl.uniform4fv(locations[first], bank.data, first * 4, (i - first) * 4);
+        first = -1;
+      }
+    }
+    if (first >= 0) {
+      this.gl.uniform4fv(locations[first], bank.data, first * 4, (locations.length - first) * 4);
+    }
   }
 
   read(width = this.width, height = this.height): Uint8Array {

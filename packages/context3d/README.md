@@ -7,8 +7,9 @@ WebGL2 context exclusively. It does not share GL state or resources with the
 display list's renderer.
 
 The WebGL entry re-exports the context owner from `webgl/context.ts`. That class
-keeps what is bound and set, with the draw that reads it, whole for its speed, and
-what the context has made. The rest is functions over it, a file for each part:
+keeps what is bound and set, the draw that reads it with all that every draw runs,
+for its speed, and what the context has made. The rest is functions over it, a file
+for each part:
 
 | File | What it holds |
 | --- | --- |
@@ -16,7 +17,6 @@ what the context has made. The rest is functions over it, a file for each part:
 | `textures.ts`, `texture-uploads.ts` | textures made, counted and disposed; their levels staged, converted and uploaded |
 | `programs.ts` | programs made and linked, and linked again as their samplers need it |
 | `samplers.ts` | GL's sampler for each wrap, filter and mip filter |
-| `constants.ts` | constant registers set, and uploaded where a program has not been given them |
 | `targets.ts` | the texture draws go to: chosen, made whole again, its smaller levels |
 | `multisample.ts` | its multisampled storage: made, seeded, resolved |
 | `color-outputs.ts` | the colour outputs beside it |
