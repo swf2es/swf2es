@@ -783,6 +783,20 @@ writeFileSync(
   `${site}clipboard.swf`,
   bare(abcs.get("ClipboardTest") as Uint8Array, 1, "ClipboardTest", 160, 120),
 );
+// AS2's System.setClipboard, asked for by every frame, by a press and by a key.
+writeFileSync(
+  `${site}avm1-clipboard.swf`,
+  avm1Swf(`var log = [];
+var l = {};
+l.onMouseDown = function() { log.push("press"); System.setClipboard("set on a press"); };
+l.onKeyDown = function() { log.push("key"); System.setClipboard("set on a key"); };
+Mouse.addListener(l); Key.addListener(l);
+var EI = flash.external.ExternalInterface;
+EI.addCallback("takeLog", null, function() { var taken = log; log = []; return taken; });
+EI.addCallback("text", null, function() { return ""; });
+onEnterFrame = function() { System.setClipboard("set by a frame"); };
+stop();`),
+);
 writeFileSync(
   `${site}quality.swf`,
   bare(abcs.get("StageQuality") as Uint8Array, 1, "StageQuality", 290, 60),
@@ -2056,18 +2070,63 @@ check(
     const at = { x: left + 100, y: top + 100, button: "left", clickCount: 1 };
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
-    // The write is a promise the page settles later: paste until it lands, or give up.
-    let pressed = await state();
-    const log = pressed.log;
-    for (let i = 0; i < 20 && pressed.seed !== "set on a press"; i++) {
-      await new Promise((done) => setTimeout(done, 50));
-      await call(evaluate, `seedFocus("")`);
-      await ctrl(send, "v", "paste");
-      pressed = await state();
-    }
-
-    assert.deepEqual([log, pressed.seed], [["press"], "set on a press"]);
+    const { log } = await state();
+    assert.deepEqual(
+      [log, await pasted(evaluate, send, "set on a press")],
+      [["press"], "set on a press"],
+    );
     await call(evaluate, "clipDestroy()");
+  },
+);
+
+/**
+ * What the page's textarea has pasted into it: `text`, once a write of it,
+ * a promise the page settles later, lands, or what is there instead after
+ * a while.
+ */
+async function pasted(evaluate: Evaluate, send: Send, text: string): Promise<string> {
+  let seed = "";
+  for (let i = 0; i < 20 && seed !== text; i++) {
+    await new Promise((done) => setTimeout(done, 50));
+    await call(evaluate, `seedFocus("")`);
+    await ctrl(send, "v", "paste");
+    seed = (await call<{ seed: string }>(evaluate, "clipState()")).seed;
+  }
+
+  return seed;
+}
+
+check(
+  "AS2's System.setClipboard writes the clipboard from a press or a key alone",
+  async (evaluate, send) => {
+    const log = async () => (await call<{ log: string[] }>(evaluate, "clipState()")).log;
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const [left, top] = await call<[number, number]>(
+      evaluate,
+      `clipboardPlayer("/web-test/avm1-clipboard.swf")`,
+    );
+    try {
+      // A copy of the page's own stays, whatever the frames after it ask for.
+      await call(evaluate, `seedFocus("the page's")`);
+      await ctrl(send, "c", "copy");
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(await pasted(evaluate, send, "the page's"), "the page's");
+
+      const at = { x: left + 10, y: top + 10, button: "left", clickCount: 1 };
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+      assert.deepEqual(await log(), ["press"]);
+      assert.equal(await pasted(evaluate, send, "set on a press"), "set on a press");
+
+      await evaluate(`document.getElementById("clip").focus()`);
+      const key = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65 };
+      await send("Input.dispatchKeyEvent", { type: "keyDown", text: "a", ...key });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+      assert.deepEqual(await log(), ["key"]);
+      assert.equal(await pasted(evaluate, send, "set on a key"), "set on a key");
+    } finally {
+      await call(evaluate, "clipDestroy()");
+    }
   },
 );
 

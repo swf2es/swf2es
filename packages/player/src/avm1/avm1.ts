@@ -25,6 +25,8 @@ import {
 import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
+  browserClipboard,
+  type ClipboardHost,
   type Drawer,
   defaultStorage,
   type PlatformCapabilities,
@@ -226,6 +228,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly media: Avm1Sounds;
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
+  private readonly clipboard: ClipboardHost | null;
 
   /** What System.capabilities and `$version` report. */
   readonly platform: PlatformCapabilities;
@@ -270,6 +273,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
+    this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     const decode = imageDecoder(options);
     this.imagesAtUse = decode === decodeAtUse;
@@ -329,6 +333,24 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   set quality(quality: string) {
     this.stageQuality.quality = quality;
+  }
+
+  /**
+   * System.setClipboard: only while a user's event is handled, as AS3's,
+   * though with no error. Flash Player 32's projector writes it whenever it
+   * is asked to; its plug-in, on a page, needed the user since 10.
+   */
+  setClipboard(text: string): void {
+    if (!this.printing.gesturing) {
+      return;
+    }
+
+    // A host that throws must not take the key or press's handling with it.
+    try {
+      this.clipboard?.write({ text });
+    } catch {
+      // The system's clipboard keeps what it had.
+    }
   }
 
   /** The host's renderer for BitmapData.draw and printing. */

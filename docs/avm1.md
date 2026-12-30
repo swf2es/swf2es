@@ -1357,6 +1357,12 @@ more, `loadPolicyFile`, which gives the host the file as AS3's does
 AVM1 SWF an AS3 one loaded from the network), which reports and gates
 nothing;
 `useCodepage` false; and from SWF 6 `exactSettings`, true from SWF 7.
+`setClipboard` puts its argument, as a string, on the system's clipboard
+by the host AS3's goes through (architecture/input.md), but only while a
+mouse button, key or menu selection is handled: a page's plug-in needed
+that from Flash Player 10, though the projector writes at any time. It
+returns undefined and tells no refusal, and an empty string or no
+argument leaves the clipboard as it was (Flash Player 32).
 
 What adl traces of clips at SWF 4 to 8 (the `avm1-clips-swf*`,
 `avm1-gotos-swf*`, `avm1-paths-swf*` and `avm1-scopes-swf*` cases), and
@@ -3095,8 +3101,8 @@ AVM1, so nothing is expected from it.
   and after it here. `initialize` clip events and DoInitAction blocks of
   one frame of a SWF without imports run in the order of their tags in
   Flash (adl), and here all the `initialize` events first.
-- **Classes and natives.** `System` has no `setClipboard`,
-  `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
+- **Classes and natives.** `System` has no `showSettings`,
+  `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. `NetStream` playback and publishing
   to a media server are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
