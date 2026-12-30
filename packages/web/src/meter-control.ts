@@ -4,6 +4,7 @@
 // the player told whom its frames concern, the meter, the page's frame
 // listener or both.
 import type { MenuItem } from "@swf2es/player";
+import { offered } from "./attributes.js";
 import { configuration } from "./config.js";
 import { attribute, dispatch } from "./dom.js";
 import { isMeterCorner, METER_CORNERS, type MeterCorner, PerformanceMeter } from "./meter.js";
@@ -212,8 +213,7 @@ export class MeterControl {
 
   /** Whether the context menu offers the meter, by the element's attribute or the page's configuration. */
   #offered(): boolean {
-    const own = attribute(this.#element, "performancemeter")?.trim().toLowerCase();
-    return own === "true" || (own !== "false" && configuration().performanceMeter !== false);
+    return offered(attribute(this.#element, "performancemeter"), configuration().performanceMeter);
   }
 
   /** The meter shown or hidden, the page told where `tell`. */
