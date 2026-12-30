@@ -5,7 +5,12 @@ import { compressedFormat, type Texture3D, type TextureFormat } from "../backend
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
-import { prepareMultisample, resolveTarget, targetFramebuffer } from "./multisample.js";
+import {
+  prepareMultisample,
+  releaseMultisample,
+  resolveTarget,
+  targetFramebuffer,
+} from "./multisample.js";
 import { applyScissor } from "./scissor.js";
 import { range } from "./state.js";
 import type { TextureState } from "./textures.js";
@@ -334,4 +339,30 @@ export function halveDrawn(ctx: WebGLContext3D, state: TextureState, unit: numbe
     state.base = 0;
   }
   gl.generateMipmap(gl.TEXTURE_2D);
+}
+
+/** A disposed texture no longer drawn into, and what was made to draw into it given back. */
+export function releaseTarget(ctx: WebGLContext3D, texture: Texture3D, state: TextureState): void {
+  const gl = ctx.gl;
+  if (ctx.renderTexture === texture) {
+    ctx.renderTexture = null;
+    ctx.renderDepth = false;
+    ctx.bindFramebuffer(gl.FRAMEBUFFER, ctx.framebuffer);
+    gl.frontFace(gl.CW);
+    applyScissor(ctx);
+  }
+
+  gl.deleteFramebuffer(state.framebuffer);
+  gl.deleteFramebuffer(state.mipFramebuffer);
+  gl.deleteRenderbuffer(state.depthBuffer);
+  if (state.multisample) {
+    releaseMultisample(ctx, texture, state.multisample);
+    state.multisample = null;
+  }
+  if (state.depthBuffer) {
+    ctx.allocated.targetDepthBytes -= texture.width * texture.height * 4;
+  }
+  state.framebuffer = null;
+  state.mipFramebuffer = null;
+  state.depthBuffer = null;
 }

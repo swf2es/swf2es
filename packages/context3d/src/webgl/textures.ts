@@ -13,12 +13,11 @@ import {
 import { blockBytes } from "../dxt.js";
 import { Context3DError } from "../errors.js";
 
-import { detachOutputs, outputMask } from "./color-outputs.js";
+import { releaseOutput } from "./color-outputs.js";
 import type { WebGLContext3D } from "./context.js";
-import { type MultisampleTarget, releaseMultisample } from "./multisample.js";
-import { applyScissor } from "./scissor.js";
+import type { MultisampleTarget } from "./multisample.js";
 import { range } from "./state.js";
-import { halveDrawn } from "./targets.js";
+import { halveDrawn, releaseTarget } from "./targets.js";
 import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
 
 export interface TextureState {
@@ -52,6 +51,24 @@ export interface TextureState {
   base: number;
 }
 
+/** What a texture counts for in its context's limits. */
+interface TextureCost {
+  /** 0 a 2D texture, 1 a rectangle, 2 a cube. */
+  kind: number;
+  /** What AIR charges its kind's quota. */
+  quotaBytes: number;
+  /** What its storage takes. */
+  bytes: number;
+}
+
+// The limits of each kind.
+const COUNT_LIMITS = ["max2DTextures", "maxRectangleTextures", "maxCubeTextures"] as const;
+const BYTE_LIMITS = [
+  "max2DTextureBytes",
+  "maxRectangleTextureBytes",
+  "maxCubeTextureBytes",
+] as const;
+
 export function allocateTexture(
   ctx: WebGLContext3D,
   width: number,
@@ -62,32 +79,9 @@ export function allocateTexture(
   streaming = 0,
 ): Texture3D {
   ctx.alive();
-  const limits = profileLimits(ctx.profile);
-  const most = rectangle ? limits.rectangleSize : limits.textureSize;
-  const relaxed = ctx.ignoreResourceLimits && most !== 0;
-  range(1, width - 1, relaxed ? 0x7fffffff : most);
-  range(1, height - 1, relaxed ? 0x7fffffff : most);
-  if (cube && width !== height) {
-    throw new Context3DError("textureShape", "Context3D cube faces must be square");
-  }
-  if (!relaxed && cube && width > MOST_CUBE) {
-    throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
-  }
-
   const faces = cube ? 6 : 1;
   const levels = rectangle ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
-  range(streaming, 1, levels);
-  if (!rectangle && ((width & (width - 1)) !== 0 || (height & (height - 1)) !== 0)) {
-    throw new Context3DError("texturePowerOfTwo", "Context3D texture size must be a power of two");
-  }
-  const oversized = width > most || height > most || (cube && width > MOST_CUBE);
-  if (relaxed && oversized) {
-    // AIR can back larger rectangles. For mipped and cube textures it reports a
-    // texture creation failure at the profile's backing size even with quotas off.
-    if (!rectangle || Math.max(width, height) > ctx.gpu.textureSize()) {
-      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
-    }
-  }
+  const oversized = checkSize(ctx, width, height, cube, rectangle, levels, streaming);
   if (compressedFormat(format) && rectangle) {
     throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
   }
@@ -96,30 +90,17 @@ export function allocateTexture(
   // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
   const blocks = width >= 4 && height >= 4;
   const storage = (blocks && ctx.gpu.s3tcFormat(format)) || storageFormat(gl, format);
-  const size = chainBytes(width, height, levels, faces, format);
-  const kind = cube ? 2 : rectangle ? 1 : 0;
-  const countLimit = cube
-    ? ctx.limits.maxCubeTextures
-    : rectangle
-      ? ctx.limits.maxRectangleTextures
-      : ctx.limits.max2DTextures;
-  const byteLimit = cube
-    ? ctx.limits.maxCubeTextureBytes
-    : rectangle
-      ? ctx.limits.maxRectangleTextureBytes
-      : ctx.limits.max2DTextureBytes;
-  // AIR reserves half the base size for mips, independently of the exact
-  // chain storage, and charges DXT1 an eighth of BGRA and DXT5 a quarter.
-  const quotaBytes =
-    (width * height * faces * (rectangle ? 4 : 6) * (TEXEL_BYTES[format] ?? 4)) /
-    4 /
-    (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1);
-  if (
-    ctx.textures.size >= ctx.limits.maxTextures ||
-    ctx.allocated.textures[kind] >= countLimit ||
-    ctx.allocated.textureQuotaBytes[kind] + quotaBytes > byteLimit ||
-    ctx.allocated.textureBytes + size > ctx.limits.maxTextureBytes
-  ) {
+  const cost: TextureCost = {
+    kind: cube ? 2 : rectangle ? 1 : 0,
+    // AIR reserves half the base size for mips, independently of the exact
+    // chain storage, and charges DXT1 an eighth of BGRA and DXT5 a quarter.
+    quotaBytes:
+      (width * height * faces * (rectangle ? 4 : 6) * (TEXEL_BYTES[format] ?? 4)) /
+      4 /
+      (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1),
+    bytes: chainBytes(width, height, levels, faces, format),
+  };
+  if (!withinLimits(ctx, cost)) {
     throw new Context3DError("limit", "Context3D experiment: texture count or memory limit");
   }
 
@@ -214,68 +195,72 @@ export function allocateTexture(
       }
     },
     dispose: () => {
-      if (!ctx.textures.delete(texture)) {
-        return;
+      if (ctx.textures.delete(texture)) {
+        releaseTexture(ctx, texture, state, cost);
       }
-
-      ctx.allocated.textures[kind]--;
-      ctx.drawState.forget();
-      ctx.allocated.textureQuotaBytes[kind] -= quotaBytes;
-
-      if (ctx.renderTexture === texture) {
-        ctx.renderTexture = null;
-        ctx.renderDepth = false;
-        ctx.bindFramebuffer(gl.FRAMEBUFFER, ctx.framebuffer);
-        gl.frontFace(gl.CW);
-        applyScissor(ctx);
-      }
-      gl.deleteFramebuffer(state.framebuffer);
-      gl.deleteFramebuffer(state.mipFramebuffer);
-      gl.deleteRenderbuffer(state.depthBuffer);
-      if (state.multisample) {
-        releaseMultisample(ctx, texture, state.multisample);
-        state.multisample = null;
-      }
-      if (state.depthBuffer) {
-        ctx.allocated.targetDepthBytes -= width * height * 4;
-      }
-      state.framebuffer = null;
-      state.mipFramebuffer = null;
-      state.depthBuffer = null;
-
-      for (let i = 0; i < ctx.outputs.length; i++) {
-        if (ctx.outputs[i] === texture) {
-          ctx.outputs[i] = null;
-          ctx.outputsChanged = true;
-          ctx.outputsBound = outputMask(ctx) !== 0;
-        }
-      }
-      if (state.output) {
-        detachOutputs(ctx);
-      }
-      for (let i = 0; i < ctx.textureSlots.length; i++) {
-        if (ctx.textureSlots[i] === texture) {
-          ctx.texturesApplied[i] = 0;
-          ctx.textureSlots[i] = null;
-          ctx.textureMask &= ~(1 << i);
-          gl.activeTexture(gl.TEXTURE0 + i);
-          gl.bindTexture(target, null);
-          gl.bindSampler(i, null);
-        }
-      }
-
-      gl.deleteTexture(handle);
-      state.bytes = new Uint8Array(0);
-      ctx.allocated.textureBytes -= size;
     },
   };
   ctx.textures.set(texture, state);
-  ctx.allocated.textures[kind]++;
-  ctx.allocated.textureQuotaBytes[kind] += quotaBytes;
   ctx.textureOwners.add(texture);
-  ctx.allocated.textureBytes += size;
+  ctx.allocated.textures[cost.kind]++;
+  ctx.allocated.textureQuotaBytes[cost.kind] += cost.quotaBytes;
+  ctx.allocated.textureBytes += cost.bytes;
 
   return texture;
+}
+
+/**
+ * Refuses what the profile has no texture for, in AIR's order. True for one larger than the
+ * profile's which ignoreResourceLimits lets the GPU try.
+ */
+function checkSize(
+  ctx: WebGLContext3D,
+  width: number,
+  height: number,
+  cube: boolean,
+  rectangle: boolean,
+  levels: number,
+  streaming: number,
+): boolean {
+  const limits = profileLimits(ctx.profile);
+  const most = rectangle ? limits.rectangleSize : limits.textureSize;
+  const relaxed = ctx.ignoreResourceLimits && most !== 0;
+  range(1, width - 1, relaxed ? 0x7fffffff : most);
+  range(1, height - 1, relaxed ? 0x7fffffff : most);
+  if (cube && width !== height) {
+    throw new Context3DError("textureShape", "Context3D cube faces must be square");
+  }
+  if (!relaxed && cube && width > MOST_CUBE) {
+    throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
+  }
+
+  range(streaming, 1, levels);
+  if (!rectangle && ((width & (width - 1)) !== 0 || (height & (height - 1)) !== 0)) {
+    throw new Context3DError("texturePowerOfTwo", "Context3D texture size must be a power of two");
+  }
+  const oversized = width > most || height > most || (cube && width > MOST_CUBE);
+  if (relaxed && oversized) {
+    // AIR can back larger rectangles. For mipped and cube textures it reports a
+    // texture creation failure at the profile's backing size even with quotas off.
+    if (!rectangle || Math.max(width, height) > ctx.gpu.textureSize()) {
+      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
+    }
+  }
+
+  return oversized;
+}
+
+/** Whether one more texture of `cost` is within the context's limits. */
+function withinLimits(ctx: WebGLContext3D, cost: TextureCost): boolean {
+  const { allocated, limits } = ctx;
+  const { kind } = cost;
+
+  return (
+    ctx.textures.size < limits.maxTextures &&
+    allocated.textures[kind] < limits[COUNT_LIMITS[kind]] &&
+    allocated.textureQuotaBytes[kind] + cost.quotaBytes <= limits[BYTE_LIMITS[kind]] &&
+    allocated.textureBytes + cost.bytes <= limits.maxTextureBytes
+  );
 }
 
 /**
@@ -316,6 +301,36 @@ function chainBytes(
   }
 
   return size * faces;
+}
+
+/** A disposed texture taken off whatever has it, and its storage given back. */
+function releaseTexture(
+  ctx: WebGLContext3D,
+  texture: Texture3D,
+  state: TextureState,
+  cost: TextureCost,
+): void {
+  const gl = ctx.gl;
+  ctx.allocated.textures[cost.kind]--;
+  ctx.allocated.textureQuotaBytes[cost.kind] -= cost.quotaBytes;
+  ctx.allocated.textureBytes -= cost.bytes;
+  ctx.drawState.forget();
+
+  releaseTarget(ctx, texture, state);
+  releaseOutput(ctx, texture, state);
+  for (let i = 0; i < ctx.textureSlots.length; i++) {
+    if (ctx.textureSlots[i] === texture) {
+      ctx.texturesApplied[i] = 0;
+      ctx.textureSlots[i] = null;
+      ctx.textureMask &= ~(1 << i);
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, null);
+      gl.bindSampler(i, null);
+    }
+  }
+
+  gl.deleteTexture(state.handle);
+  state.bytes = new Uint8Array(0);
 }
 
 /**

@@ -79,12 +79,26 @@ export function attachOutputs(ctx: WebGLContext3D, state: TextureState | null): 
   ctx.outputsChanged = false;
 }
 
+/** A disposed texture no longer a colour output, of the target or of one drawn into before. */
+export function releaseOutput(ctx: WebGLContext3D, texture: Texture3D, state: TextureState): void {
+  for (let i = 0; i < ctx.outputs.length; i++) {
+    if (ctx.outputs[i] === texture) {
+      ctx.outputs[i] = null;
+      ctx.outputsChanged = true;
+      ctx.outputsBound = outputMask(ctx) !== 0;
+    }
+  }
+  if (state.output) {
+    detachOutputs(ctx);
+  }
+}
+
 /**
  * The extra colour outputs taken off every target drawn into with some, as one of them is
  * disposed: a target not drawn into since would keep its storage, as WebGL does a deleted
  * texture's while a framebuffer has it.
  */
-export function detachOutputs(ctx: WebGLContext3D): void {
+function detachOutputs(ctx: WebGLContext3D): void {
   const gl = ctx.gl;
   for (const state of ctx.textures.values()) {
     if (state.outputs > 0 && state.framebuffer) {
@@ -101,7 +115,7 @@ export function detachOutputs(ctx: WebGLContext3D): void {
 }
 
 /** The extra colour outputs bound, a bit each from output 1. */
-export function outputMask(ctx: WebGLContext3D): number {
+function outputMask(ctx: WebGLContext3D): number {
   let mask = 0;
   for (let i = 0; i < ctx.outputs.length; i++) {
     if (ctx.outputs[i]) {
