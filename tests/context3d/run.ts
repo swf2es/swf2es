@@ -61,6 +61,7 @@ const scripts = compileScripts(
     "CubeTextures",
     "TemporaryMatrices",
     "IndirectConstants",
+    "IndirectRange",
     "Readback",
     "BestResolution",
     "ContextArguments",
@@ -124,6 +125,7 @@ for (const name of [
   "CubeTextures",
   "TemporaryMatrices",
   "IndirectConstants",
+  "IndirectRange",
   "Readback",
   "BestResolution",
   "ContextArguments",
@@ -147,6 +149,7 @@ for (const name of [
     name === "Profiles" ||
     name === "AGALProfiles" ||
     name === "AGALStandard" ||
+    name === "IndirectRange" ||
     name === "BranchTextures" ||
     name === "TextureFormats" ||
     name === "MultipleTargets" ||
@@ -465,6 +468,7 @@ if (!process.argv.includes("--build-only")) {
         "CubeTextures",
         "TemporaryMatrices",
         "IndirectConstants",
+        "IndirectRange",
         "Readback",
         "BestResolution",
         "ContextArguments",
