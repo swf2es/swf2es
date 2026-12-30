@@ -106,6 +106,16 @@ export function chainRuns(
   return true;
 }
 
+/** Whether chain `chain` of `filters` holds none, as a layer's that only halves it may. */
+export function emptyChain(filters: Filters | null, chain: number): boolean {
+  return (
+    chain >= 0 &&
+    filters !== null &&
+    chain + 1 < filters.chains.length &&
+    filters.chains[chain + 1] === filters.chains[chain]
+  );
+}
+
 /**
  * Whether texture `id` is gone, or one whose texels the CPU reads: bytes for
  * its size, or one colour; `width` by `height` where they are not 0.

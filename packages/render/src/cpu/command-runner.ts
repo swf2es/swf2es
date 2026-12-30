@@ -1,6 +1,7 @@
 // A draw's commands named to native's raster kernel, each as the WebGL backend's run draws it: the
 // layers and masks open on the target as they go, the runs of fills and what is drawn straight in a
-// blend mode. What it draws `supports` (backend.ts) must accept first, and accepts no more.
+// blend mode. It checks nothing: DrawSupport (support.ts) accepted the commands before, and must be
+// told of whatever is drawn here anew.
 import {
   RASTER_GL_ADD,
   RASTER_GL_ALPHA_MASK,
