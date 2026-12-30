@@ -1,24 +1,14 @@
 // <swf2es-player>: a SWF on a page as an <embed> showed one, with the
 // embedding's attributes, a load() and destroy() of its own, and the
 // SWF's ExternalInterface callbacks as methods on the element.
-import {
-  backgroundColor,
-  definesImports,
-  definesInput,
-  definesSound,
-  isAs3,
-  readActions,
-  readSwf,
-  tags,
-} from "@swf2es/format";
+import { backgroundColor, isAs3, readSwf } from "@swf2es/format";
 import { type Avm1, type Avm1Movie, avm1Controls, nativeMemory, Player } from "@swf2es/player";
-import { AIR_DIRECTORIES, AirApp, airAppForSwf, elementWindow, namesAir } from "./air.js";
-import { airFiles } from "./air-files.js";
-import { airItems } from "./air-items.js";
+import { AirApp, namesAir } from "./air.js";
+import { airAppOf, airSession } from "./air-session.js";
 import { offered, parseColor, quality, relativeBase, relativeUrls } from "./attributes.js";
-import { codegenForPlayer, configuration, moduleCacheOptions, playerLibraries } from "./config.js";
+import { codegenForPlayer, configuration, moduleCacheOptions } from "./config.js";
+import { type Deferred, deferred } from "./deferred.js";
 import { attribute, connected, dispatch, focus, hasAttribute, setAttribute } from "./dom.js";
-import { fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
 import { LoadingControl } from "./loading-control.js";
 import { LOADING_SCREEN_STYLE } from "./loading-screen.js";
@@ -29,47 +19,21 @@ import { removeCallbacks } from "./page-access.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import { Session } from "./session.js";
+import { readSource, type SwfSource } from "./source.js";
 import { cssLength, TAG } from "./tags.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
-import { cached, makeAvm1, makeScripting } from "./vms.js";
-import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
-
-/** What `load` takes: a URL, relative to the page, or the SWF's bytes. */
-export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
+import {
+  cached,
+  type MovieUrls,
+  makeAvm1,
+  needsAvm1,
+  needsScripting,
+  startScripting,
+} from "./vms.js";
+import { readyInTime } from "./workers.js";
 
 /** In node, which has no DOM, the module still loads, for its other exports. */
 const ElementBase = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
-
-interface Deferred {
-  promise: Promise<void>;
-  resolve(): void;
-  reject(error: unknown): void;
-  settled: boolean;
-}
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<void>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  // A page that never awaits `ready` should not hear of its failure as unhandled.
-  promise.catch(() => {});
-  const d: Deferred = {
-    promise,
-    settled: false,
-    resolve: () => {
-      d.settled = true;
-      resolve();
-    },
-    reject: (error) => {
-      d.settled = true;
-      reject(error);
-    },
-  };
-  return d;
-}
 
 // An app and a script tag can load separate copies of the package. Ask
 // the registered element's copy to work with its own VM and display types.
@@ -425,104 +389,46 @@ export class Swf2esPlayerElement extends ElementBase {
     this.#loaded = typeof source === "string" || source instanceof URL ? String(source) : null;
     this.#busy(true);
     this.#loading.begin();
-    void this.#start(source instanceof AirApp ? null : source, session, ready);
+    void this.#start(source, session, ready);
     return ready.promise;
   }
 
   /**
-   * `session` playing `app`, with `args` its launch's arguments and this
-   * element its window, its files kept in IndexedDB where `keepFiles` and
-   * its EncryptedLocalStore items kept where `keepItems`.
+   * `source` played in `session`, `ready` settled as it plays or fails.
+   * Each time something was waited for, a session over since, by the next
+   * load or a destroy, is left as it is, with all it held let go of.
    */
-  #playAsAir(
-    session: Session,
-    app: AirApp,
-    args: readonly string[],
-    options: { keepFiles: boolean; keepItems: boolean; auto: boolean },
-  ): void {
-    const exit = (code: number) => {
-      // After the script that called it, which a destroy would pull from under it.
-      queueMicrotask(() => {
-        if (session.current()) {
-          this.#destroy();
-          dispatch(this, new CustomEvent("airexit", { detail: { code } }));
-        }
-      });
-    };
-    const files = airFiles(app.storageId, AIR_DIRECTORIES, options.keepFiles);
-    const items = airItems(app.storageId, options.keepItems);
-    session.air = {
-      app,
-      auto: options.auto,
-      application: app.application(elementWindow(this, app.descriptor.title), args, exit),
-      fileSystem: app.fileSystem(files.files),
-      files: files.files,
-      items: items.items,
-      release: () => {
-        files.release();
-        items.release();
-      },
-    };
-  }
-
-  async #start(source: SwfSource | null, session: Session, ready: Deferred): Promise<void> {
+  async #start(source: SwfSource | AirApp, session: Session, ready: Deferred): Promise<void> {
     try {
       const pageUrl = document.baseURI;
       const base = attribute(this, "base");
       const explicitBase = relativeBase(base, null, pageUrl, "movie");
-      let bytes: Uint8Array;
-      let url: string;
-      // From the URL it came from, where it came from one.
-      let fetched: string | null = null;
-      // Bytes loads without an explicit `base` keep `pageUrl` for SharedObject,
-      // loaderInfo and LocalConnection, while #access treats that URL as opaque.
-      let opaqueUrl: string | null = null;
-      if (session.air) {
-        // The content SWF, by the app: URL adl names it with.
-        const content = session.air.app.descriptor.content;
-        bytes = session.air.app.read(content) as Uint8Array;
-        url = `app:/${content.split("/").map(encodeURIComponent).join("/")}`;
-      } else if (source === null) {
-        throw new Error("swf2es: nothing to play");
-      } else if (typeof source === "string" || source instanceof URL) {
-        const href = new URL(source, pageUrl).href;
-        log("debug", `swf2es: loading ${href}`);
-        ({ bytes, url } = await fetchMovie(href, session.abort.signal, (loaded, total) => {
+      const read = readSource(
+        source,
+        pageUrl,
+        explicitBase,
+        session.abort.signal,
+        (loaded, total) => {
           if (session.current()) {
             this.#progress(loaded, total);
           }
-        }));
-        fetched = url;
-      } else {
-        // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
-        bytes = new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source));
-        url = explicitBase ?? pageUrl;
-        if (explicitBase === null) {
-          opaqueUrl = url;
-        }
-      }
-
+        },
+      );
+      // Bytes are not waited for: the element has their SWF's size as load() returns.
+      const movie = read instanceof Promise ? await read : read;
       if (!session.current()) {
         return;
       }
 
+      const { bytes, fetched } = movie;
+      let { url } = movie;
       const swf = readSwf(bytes);
       this.#loading.read(backgroundColor(swf));
       log(
         "debug",
         `swf2es: ${url} is ${isAs3(swf) ? "ActionScript 3" : "ActionScript 1 or 2"}, SWF ${swf.header.version}, ${bytes.length} bytes`,
       );
-      // A SWF with no code still needs its VM for the input its buttons and fields take.
-      // So does one with a sound of its own, which its VM's SoundHost plays, and one that
-      // imports from another SWF, whose code it links. The page can also
-      // request AS3 objects for a timeline with no scripts of its own.
-      const scripted =
-        isAs3(swf) &&
-        (attribute(this, "preloadas3")?.toLowerCase() === "true" ||
-          definesInput(swf) ||
-          definesSound(swf) ||
-          definesImports(swf) ||
-          swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2));
+      const scripted = needsScripting(this, swf);
       // Made now, the module cache opens its database while the compiler and
       // the libraries load: open by the first read, or, hanging, a miss.
       if (scripted) {
@@ -532,29 +438,25 @@ export class Swf2esPlayerElement extends ElementBase {
       // A SWF that names what only AIR has plays as an AIR application, as
       // adl would run it, rather than fail as Flash Player's plugin does.
       if (!session.air && !configuration().air && isAs3(swf) && namesAir(swf)) {
-        const fetchedHttp = isHttpUrl(fetched) ? fetched : null;
-        // Pass "" when no http/https URL or base was given so airAppForSwf uses its defaults.
-        const appUrl = fetchedHttp ?? (isHttpUrl(explicitBase) ? explicitBase : "");
-        const persistent = fetchedHttp !== null;
-        const app = airAppForSwf(bytes, appUrl);
-        this.#playAsAir(session, app, [], {
-          keepFiles: persistent,
-          keepItems: persistent,
-          auto: true,
-        });
+        const { app, kept } = airAppOf(movie, explicitBase);
+        this.#playAsAir(session, app, [], { keepFiles: kept, keepItems: kept, auto: true });
         url = `app:/${encodeURIComponent(app.descriptor.content)}`;
       }
 
-      // Where every SWF's relative URLs resolve: an AIR application's each its own.
-      const baseUrl = session.air
-        ? null
-        : relativeBase(
-            base,
-            fetched,
-            pageUrl,
-            relativeUrls(attribute(this, "relativeurls"), configuration().relativeUrls),
-          );
-
+      const urls: MovieUrls = {
+        url,
+        // An AIR application's SWFs resolve theirs each against its own.
+        base: session.air
+          ? null
+          : relativeBase(
+              base,
+              fetched,
+              pageUrl,
+              relativeUrls(attribute(this, "relativeurls"), configuration().relativeUrls),
+            ),
+        pageUrl,
+        opaqueUrl: movie.opaqueUrl,
+      };
       // What the application wrote and kept when it last played, before it plays.
       if (session.air) {
         await Promise.all([session.air.files.ready, session.air.items.ready]);
@@ -571,103 +473,27 @@ export class Swf2esPlayerElement extends ElementBase {
       ];
       this.#size();
       if (scripted) {
-        const { stage3D = true } = configuration();
-        const [codegen, abcs, stage3DModule] = await Promise.all([
-          codegenForPlayer(),
-          playerLibraries(session.air !== null || !!configuration().air),
-          stage3D ? import("./stage3d.js") : null,
-        ]);
-        if (!session.current()) {
-          return;
-        }
-
-        const host = offered(attribute(this, "workers"), configuration().workers)
-          ? await workersOrNone(namesWorkers(swf))
-          : null;
-        if (!session.current()) {
-          host?.release?.();
-          return;
-        }
-
-        session.workers = host;
-        session.codegen = codegen;
-        session.scripting = makeScripting(
-          this,
-          session,
-          codegen,
-          { url, base: baseUrl, pageUrl, opaqueUrl },
-          host,
-          swf.header.version,
-        );
-        if (stage3D && stage3DModule) {
-          session.stage3D = new stage3DModule.Stage3DSession(
-            this.#box,
-            session.scripting,
-            stage3D,
-            () => session.playback?.invalidate(),
-          );
-        }
-        await session.scripting.loadLibraries(abcs);
+        await startScripting(this, this.#box, session, swf, urls);
         if (!session.current()) {
           return;
         }
       }
 
-      // An AVM1 SWF's actions, compiled by the same codegen; one with none still needs its VM
-      // for its buttons' and fields' input, and to play its sounds.
       let avm1: Avm1 | null = null;
-      if (
-        !isAs3(swf) &&
-        (attribute(this, "preloadavm1")?.toLowerCase() === "true" ||
-          readActions(swf).blocks.length > 0 ||
-          definesInput(swf) ||
-          definesSound(swf) ||
-          definesImports(swf))
-      ) {
+      if (needsAvm1(this, swf)) {
         const codegen = await codegenForPlayer();
         if (!session.current()) {
           return;
         }
 
         session.codegen = codegen;
-
-        avm1 = makeAvm1(this, session, codegen, { url, base: baseUrl, pageUrl, opaqueUrl });
+        avm1 = makeAvm1(this, session, codegen, urls);
       }
 
-      session.player = new Player(
-        bytes,
-        session.scripting,
-        avm1,
-        undefined,
-        configuration().imageDecoding,
-      );
-      const audio = session.player.audio;
-      if (audio) {
-        audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
-      }
-      // A page reloaded or closed never destroys its players: SharedObjects
-      // a script did not flush are written as it goes, as Flash wrote them as
-      // a SWF closed, and as it is hidden, the last a phone may tell.
-      const save = () => session.player?.saveSharedObjects();
-      const { signal } = session.abort;
-      globalThis.addEventListener("pagehide", save, { signal });
-      document.addEventListener(
-        "visibilitychange",
-        () => {
-          if (document.visibilityState === "hidden") {
-            save();
-          }
-        },
-        { signal },
-      );
-      session.player.quality = quality(attribute(this, "quality"));
-      session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
-      session.player.build = configuration().build ?? null;
-      session.player.hostMenu = () => this.#meter.menu();
-      session.player.openPage = configuration().openPage ?? null;
+      const player = this.#makePlayer(session, bytes, avm1);
       const playback = await Playback.create(
         this.#box,
-        session.player,
+        player,
         session.scripting,
         () => this.#look(),
         (error) => session.report(error),
@@ -680,19 +506,16 @@ export class Swf2esPlayerElement extends ElementBase {
 
       session.playback = playback;
       this.#meter.begin(playback);
-      // The workers started ahead, loaded before a script may wait for one;
-      // a script that never says it loaded does not keep the SWF from playing.
       if (session.workers) {
-        await Promise.race([
-          session.workers.ready,
-          new Promise((done) => setTimeout(done, READY_WAIT)),
-        ]);
+        await readyInTime(session.workers);
       }
+
+      // Without workers too: the page may load another as it hears of the meter.
       if (!session.current()) {
         return;
       }
 
-      await session.player.start();
+      await player.start();
       if (!session.current()) {
         return;
       }
@@ -713,6 +536,45 @@ export class Swf2esPlayerElement extends ElementBase {
       ready.reject(error);
       dispatch(this, new CustomEvent("error", { detail: { error } }));
     }
+  }
+
+  /** `session`'s player, with the VM its SWF has, set as the element's attributes and the page have it. */
+  #makePlayer(session: Session, bytes: Uint8Array, avm1: Avm1 | null): Player {
+    const { imageDecoding, build = null, openPage = null } = configuration();
+    const player = new Player(bytes, session.scripting, avm1, undefined, imageDecoding);
+    session.player = player;
+    if (player.audio) {
+      player.audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
+    }
+
+    session.saveAsPageGoes();
+    player.quality = quality(attribute(this, "quality"));
+    player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
+    player.build = build;
+    player.hostMenu = () => this.#meter.menu();
+    player.openPage = openPage;
+    return player;
+  }
+
+  /**
+   * `session` playing `app` (airSession), this element its window. Its exit
+   * stops it, and the page is told the code.
+   */
+  #playAsAir(
+    session: Session,
+    app: AirApp,
+    args: readonly string[],
+    options: { keepFiles: boolean; keepItems: boolean; auto: boolean },
+  ): void {
+    session.air = airSession(this, app, args, options, (code) => {
+      // After the script that called it, which a destroy would pull from under it.
+      queueMicrotask(() => {
+        if (session.current()) {
+          this.#destroy();
+          dispatch(this, new CustomEvent("airexit", { detail: { code } }));
+        }
+      });
+    });
   }
 
   /**
@@ -862,20 +724,6 @@ export class Swf2esPlayerElement extends ElementBase {
       session.audioBlocked = false;
       dispatch(this, new Event("audiounblocked"));
     }
-  }
-}
-
-/** Whether `value` parses as an http: or https: URL. */
-function isHttpUrl(value: string | null): value is string {
-  if (value === null) {
-    return false;
-  }
-
-  try {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
   }
 }
 

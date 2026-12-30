@@ -1,11 +1,9 @@
 // One load of the element's: what it holds from the call that asked for it
 // until the next load or a destroy, and lets go of then.
 import type { Codegen } from "@swf2es/codegen";
-import type { AirApplication, Avm1Movie, FileSystemHost, Player, Scripting } from "@swf2es/player";
+import type { Avm1Movie, Player, Scripting } from "@swf2es/player";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
-import type { AirApp } from "./air.js";
-import type { AirFiles } from "./air-files.js";
-import type { AirItems } from "./air-items.js";
+import type { AirSession } from "./air-session.js";
 import { log } from "./logging.js";
 import type { Playback } from "./playback.js";
 import type { ScriptedMovie } from "./scripting.js";
@@ -36,18 +34,28 @@ export class Session {
   /** Whether the browser holds its sound until the user's click or key (AudioHost's blocked). */
   audioBlocked = false;
   /** The AIR application it plays (`loadAir`), its hosts made for this element; null for a SWF. */
-  air: {
-    app: AirApp;
-    /** Whether AIR mode came from auto-promoting a standalone SWF rather than loadAir(). */
-    auto: boolean;
-    application: AirApplication;
-    fileSystem: FileSystemHost;
-    /** What it writes, and its EncryptedLocalStore, each read back from IndexedDB once `ready`. */
-    files: AirFiles;
-    items: AirItems;
-    /** Lets go of both once the session is done with them. */
-    release(): void;
-  } | null = null;
+  air: AirSession | null = null;
+
+  /**
+   * From now on, SharedObjects a script did not flush are written as the
+   * page goes, as Flash wrote them as a SWF closed: a page reloaded or
+   * closed never destroys its players. And as it is hidden, the last a
+   * phone may tell.
+   */
+  saveAsPageGoes(): void {
+    const save = () => this.player?.saveSharedObjects();
+    const { signal } = this.abort;
+    globalThis.addEventListener("pagehide", save, { signal });
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.visibilityState === "hidden") {
+          save();
+        }
+      },
+      { signal },
+    );
+  }
 
   /** Whether it is the one its element plays, which the next load and a destroy end. */
   current(): boolean {

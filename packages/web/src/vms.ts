@@ -1,13 +1,24 @@
 // The VM of a movie an element plays, AS3's Scripting or AVM1's, given what
 // the element's attributes and the page's configuration have for it.
 import type { Codegen } from "@swf2es/codegen";
+import {
+  definesImports,
+  definesInput,
+  definesSound,
+  isAs3,
+  readActions,
+  type Swf,
+  tags,
+} from "@swf2es/format";
 import { Avm1, Scripting, type WebSocketHost, type WorkerHost } from "@swf2es/player";
-import { apiVersion, parseFlashVars } from "./attributes.js";
+import { apiVersion, offered, parseFlashVars } from "./attributes.js";
 import {
   captureHost,
+  codegenForPlayer,
   configuration,
   jpegXrDecode,
   moduleCacheOptions,
+  playerLibraries,
   socketHost,
 } from "./config.js";
 import { attribute } from "./dom.js";
@@ -16,6 +27,7 @@ import { fullScreenHost } from "./full-screen.js";
 import { log, logWarningOnce } from "./logging.js";
 import { fsCommandHost, type PageAccess, pageAccess, pageInterface } from "./page-access.js";
 import type { Session } from "./session.js";
+import { namesWorkers, workersOrNone } from "./workers.js";
 
 /** The URLs a movie goes by. */
 export interface MovieUrls {
@@ -29,11 +41,84 @@ export interface MovieUrls {
 }
 
 /**
+ * Whether an AS3 SWF needs its VM. One with no code still does for the
+ * input its buttons and fields take, for a sound of its own, which its VM's
+ * SoundHost plays, and to import from another SWF, whose code it links. The
+ * page can also request AS3 objects for a timeline with no scripts of its
+ * own.
+ */
+export function needsScripting(element: HTMLElement, swf: Swf): boolean {
+  return (
+    isAs3(swf) &&
+    (attribute(element, "preloadas3")?.toLowerCase() === "true" ||
+      playsByVm(swf) ||
+      swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2))
+  );
+}
+
+/** Whether an AVM1 SWF needs its VM, for its actions or as an AS3 one with none does. */
+export function needsAvm1(element: HTMLElement, swf: Swf): boolean {
+  return (
+    !isAs3(swf) &&
+    (attribute(element, "preloadavm1")?.toLowerCase() === "true" ||
+      readActions(swf).blocks.length > 0 ||
+      playsByVm(swf))
+  );
+}
+
+function playsByVm(swf: Swf): boolean {
+  return definesInput(swf) || definesSound(swf) || definesImports(swf);
+}
+
+/**
+ * `session` given the scripting of `swf`, once the compiler, the player's
+ * libraries and, as the page configured them, Stage3D and the workers have
+ * loaded, and the libraries are linked. The caller asks again whether the
+ * session is over: one that is by the time any of them came gets no more.
+ */
+export async function startScripting(
+  element: HTMLElement,
+  box: HTMLElement,
+  session: Session,
+  swf: Swf,
+  urls: MovieUrls,
+): Promise<void> {
+  const { stage3D = true } = configuration();
+  const [codegen, abcs, stage3DModule] = await Promise.all([
+    codegenForPlayer(),
+    playerLibraries(session.air !== null || !!configuration().air),
+    stage3D ? import("./stage3d.js") : null,
+  ]);
+  if (!session.current()) {
+    return;
+  }
+
+  const host = offered(attribute(element, "workers"), configuration().workers)
+    ? await workersOrNone(namesWorkers(swf))
+    : null;
+  if (!session.current()) {
+    host?.release?.();
+    return;
+  }
+
+  session.workers = host;
+  session.codegen = codegen;
+  session.scripting = makeScripting(element, session, codegen, urls, host, swf.header.version);
+  if (stage3D && stage3DModule) {
+    session.stage3D = new stage3DModule.Stage3DSession(box, session.scripting, stage3D, () =>
+      session.playback?.invalidate(),
+    );
+  }
+
+  await session.scripting.loadLibraries(abcs);
+}
+
+/**
  * The scripting of a load from `url`, a root SWF of `swfVersion`, its
  * ExternalInterface and fscommand the page's only for the SWFs it lets
  * script it.
  */
-export function makeScripting(
+function makeScripting(
   element: HTMLElement,
   session: Session,
   codegen: Codegen,
