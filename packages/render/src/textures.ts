@@ -32,6 +32,12 @@ export interface TextureData {
   part?: TexelRect | null;
 }
 
+/**
+ * Whether the machine keeps a word's low byte first, so that a texel's
+ * bytes read as a word have its red lowest (rampOf's `swapped`).
+ */
+export const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
 /** Texels of a texture, at least one, all within it. */
 export interface TexelRect {
   x: number;

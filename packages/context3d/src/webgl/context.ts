@@ -5,12 +5,9 @@ import {
   type CompareMode,
   type Context3D,
   type CullFace,
-  compressedFormat,
   FRAGMENT_CONSTANTS,
-  MOST_CUBE,
   type Profile,
   type Program3D,
-  profileLimits,
   SAMPLER_FILTERS,
   SAMPLER_MIPS,
   SAMPLER_SLOTS,
@@ -20,8 +17,6 @@ import {
   type SamplerWrap,
   ScissorBoundsError,
   type StencilAction,
-  screenPixels,
-  TEXEL_BYTES,
   type Texture3D,
   TextureBindingError,
   type TextureFormat,
@@ -32,43 +27,29 @@ import {
   VertexOffsetError,
 } from "../backend.js";
 import { GlState } from "../device/state.js";
-import { blockBytes, type DxtEncoder } from "../dxt.js";
+import type { DxtEncoder } from "../dxt.js";
 import { Context3DError } from "../errors.js";
 
 import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from "./back-buffer.js";
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
-import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
+import { clearBuffers } from "./clearing.js";
+import { attachOutputs, selectColorOutput } from "./color-outputs.js";
+import { Gpu } from "./gpu.js";
+import { Allocations, resourceLimits, type WebGLContext3DLimits } from "./limits.js";
+import { seedTarget, targetFramebuffer } from "./multisample.js";
 import {
+  allocateProgram,
   type CopyProgram,
-  createCopyProgram,
-  deriveSamplers,
   type ProgramState,
-  uploadProgram,
+  relinkForSamplerStates,
 } from "./programs.js";
 import { readBackBuffer } from "./readback.js";
-import {
-  BLEND_FUNCTIONS,
-  DEPTH_FUNCTIONS,
-  range,
-  STENCIL_FUNCTIONS,
-  StencilState,
-} from "./state.js";
-import {
-  allocateMultisample,
-  deleteMultisample,
-  type MultisampleTarget,
-  resolveTarget,
-  selectSamples,
-  targetFramebuffer,
-} from "./targets.js";
-import {
-  storageFormat,
-  type TextureState,
-  uploadCompressedLevel,
-  uploadTexture,
-  uploadTextureBytes,
-} from "./textures.js";
-import { validateIndices, validateVertices } from "./validation.js";
+import { samplerOf } from "./samplers.js";
+import { placeScissor } from "./scissor.js";
+import { BLEND_FUNCTIONS, DEPTH_FUNCTIONS, STENCIL_FUNCTIONS, StencilState } from "./state.js";
+import { halveDrawn, selectRenderTarget } from "./targets.js";
+import { allocateTexture, streamingBase, type TextureState } from "./textures.js";
+import { range, validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
 
 /** What AGAL's sampler must name to read each texture format: RGBA, DXT1 or DXT5. */
@@ -80,18 +61,6 @@ const SAMPLER_FORMATS: Record<TextureFormat, number> = {
   bgraPacked4444: 0,
   rgbaHalfFloat: 0,
 };
-
-/**
- * A clear colour's channel as Direct3D's 8-bit clear colour holds it, which AIR fills by
- * truncation (0.5 clears to 127): within 0 to 1 and cut to its byte, NaN kept.
- */
-function clearChannel(value: number): number {
-  if (!(value > 0)) {
-    return value < 0 ? 0 : value;
-  }
-
-  return value >= 1 ? 1 : Math.floor(value * 255 + 1e-3) / 255;
-}
 
 /** AGAL's wraps (clamp, repeat, clamp_u_repeat_v, repeat_u_clamp_v) as SAMPLER_WRAPS indices. */
 const WRAPS = [0, 3, 2, 1];
@@ -120,129 +89,151 @@ function constants(registers: number): Constants {
 }
 
 /**
- * An owned WebGL2 context, deliberately independent of the 2D renderer. Its members that are
- * neither private nor Context3D's are for back-buffer.ts, buffers.ts and readback.ts, which
- * hold parts of it as functions over it.
+ * An owned WebGL2 context, deliberately independent of the 2D renderer. The class has what is
+ * bound and set, and the draw that reads it all; the rest of it is functions over it, in the
+ * files beside this one, which its members that are neither private nor Context3D's are for.
+ * The draw stays whole, with what every draw runs: cut into its steps it took a tenth longer.
  */
 export class WebGLContext3D implements Context3D {
-  private highIndices: HighIndices | null = null;
   readonly gl: WebGL2RenderingContext;
-  /** @internal */
-  readonly drawState: GlState;
   width = 0;
   height = 0;
-  /**
-   * The back buffer's storage: its size, or less where the GPU allows less. The SWF still
-   * sees the size it asked for, drawn at this one and stretched to it when presented.
-   */
-  /** @internal */
-  drawnWidth = 0;
-  /** @internal */
-  drawnHeight = 0;
-  /** @internal */
-  gpuMost: Int32Array | null = null;
   disposed = false;
   samplerFormats = true;
   profile: Profile = "baseline";
   /** @internal */
+  readonly gpu: Gpu;
+  /** @internal */
+  readonly drawState: GlState;
+  /** @internal */
+  readonly vao: WebGLVertexArrayObject;
+  /** @internal */
+  dxtEncoder: DxtEncoder | null = null;
+  private readonly budgets: ReturnType<typeof resourceLimits>;
+  /** @internal */
+  ignoreResourceLimits = false;
+  /** @internal */
+  readonly allocated = new Allocations();
+
+  // What it has made: buffers, programs and textures while they are not disposed.
+  /** @internal */
   readonly buffers = new Map<Buffer3D, BufferState>();
   /** @internal */
-  vertexBuffers = 0;
+  readonly programs = new Map<Program3D, ProgramState>();
   /** @internal */
-  bufferBytes = 0;
+  readonly textures = new Map<Texture3D, TextureState>();
+  /** @internal Every texture it made, disposed or not. */
+  readonly textureOwners = new WeakSet<Texture3D>();
+  /** @internal GL's samplers by packed state (samplerOf). */
+  readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
   /** @internal */
-  vertexBufferBytes = 0;
-  private readonly programs = new Map<Program3D, ProgramState>();
-  private readonly textures = new Map<Texture3D, TextureState>();
-  private readonly textureCounts = new Float64Array(3);
-  private readonly textureQuotaBytes = new Float64Array(3);
-  private readonly textureOwners = new WeakSet<Texture3D>();
-  private textureBytes = 0;
-  private targetDepthBytes = 0;
-  private targetColorBytes = 0;
-  private copy2D: CopyProgram | null = null;
-  private copyCube: CopyProgram | null = null;
-  private readonly targetSamples = new Int8Array(10).fill(-1);
+  copy2D: CopyProgram | null = null;
+  /** @internal */
+  copyCube: CopyProgram | null = null;
+  private highIndices: HighIndices | null = null;
+
+  // The back buffer.
+  /**
+   * @internal Its storage's size: its own, or less where the GPU allows less. The SWF still
+   * sees the size it asked for, drawn at this one and stretched to it when presented.
+   */
+  drawnWidth = 0;
+  /** @internal */
+  drawnHeight = 0;
+  /** @internal Its pixels to a CSS pixel and to a scissor rectangle's unit. */
+  scale = 1;
+  /** @internal */
+  antiAlias = 0;
+  /** @internal */
+  framebuffer: WebGLFramebuffer | null = null;
+  /** @internal */
+  texture: WebGLTexture | null = null;
+  /** @internal */
+  depthBuffer: WebGLRenderbuffer | null = null;
+  /** @internal Its multisampled colour, which resolveFramebuffer resolves into its texture. */
+  colorBuffer: WebGLRenderbuffer | null = null;
+  /** @internal */
+  resolveFramebuffer: WebGLFramebuffer | null = null;
+  /** @internal */
+  resolveDirty = false;
+  /** @internal */
+  pixels = new Uint8Array(0);
+  /** @internal */
+  topDown = new Uint8Array(0);
+
+  // The texture draws go to instead of it.
   /** @internal */
   renderTexture: Texture3D | null = null;
-  private renderDepth = false;
-  private renderFace = 0;
-  /** Colour outputs 1 to 3, drawn into with renderTexture, and their cube faces. */
-  private readonly outputs: (Texture3D | null)[] = [null, null, null];
-  private readonly outputFaces = new Uint8Array(3);
-  private outputsChanged = false;
-  /** Whether any of outputs is bound, so that a draw alone into its target looks at none. */
-  private outputsBound = false;
-  private floatTargets: boolean | undefined;
-  private readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
-  private textureMask = 0;
-  private readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
-  // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
-  private readonly samplerStates = new Uint8Array(16);
-  private anisotropy: EXT_texture_filter_anisotropic | null | undefined;
-  private s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
-  private maxAnisotropy = 1;
+  /** @internal */
+  renderDepth = false;
+  /** @internal */
+  renderFace = 0;
+  /** @internal Colour outputs 1 to 3, drawn into with renderTexture, and their cube faces. */
+  readonly outputs: (Texture3D | null)[] = [null, null, null];
+  /** @internal */
+  readonly outputFaces = new Uint8Array(3);
+  /** @internal */
+  outputsChanged = false;
+  /** @internal Whether any of outputs is bound: a draw into its target alone looks at none. */
+  outputsBound = false;
+
+  // What draws read, and what of it GL has already.
+  /** @internal */
+  selected: Program3D | null = null;
   /** @internal */
   readonly vertices: (VertexBinding | null)[] = new Array(VERTEX_SLOTS).fill(null);
   private enabledAttributes = 0;
   /** @internal */
   indexBuffer: WebGLBuffer | null = null;
   /** @internal */
+  readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
+  /** @internal */
+  textureMask = 0;
+  /** @internal Each slot's wrap, filter and mip filter packed in a byte (samplerOf). */
+  readonly samplerStates = new Uint8Array(16);
+  /** @internal */
   readonly texturesApplied = new Uint8Array(SAMPLER_SLOTS);
-  private selected: Program3D | null = null;
-  /** @internal */
-  framebuffer: WebGLFramebuffer | null = null;
-  /** @internal */
-  texture: WebGLTexture | null = null;
-  /** @internal */
-  resolveFramebuffer: WebGLFramebuffer | null = null;
-  /** @internal */
-  colorBuffer: WebGLRenderbuffer | null = null;
-  /** @internal */
-  resolveDirty = false;
-  /** @internal */
-  depthBuffer: WebGLRenderbuffer | null = null;
-  /** @internal */
-  antiAlias = 0;
-  /** The back buffer's pixels to a CSS pixel and to a scissor rectangle's unit. */
-  /** @internal */
-  scale = 1;
-  private depthWrite = true;
-  private depthCompare: CompareMode = "less";
-  private blendEnabled = false;
-  private blendSource: BlendFactor = "one";
-  private blendDestination: BlendFactor = "zero";
-  private cullFace: CullFace = "none";
-  private colorWrite = 15;
-  private readonly stencilFront = new StencilState();
-  private readonly stencilBack = new StencilState();
-  private stencilEnabled = false;
-  private stencilReference = 0;
-  private stencilRead = 255;
-  private stencilWrite = 255;
-  /** @internal */
-  scissor = false;
-  private scissorLeft = 0;
-  private scissorTop = 0;
-  private scissorRight = 0;
-  private scissorBottom = 0;
-  private scissorOutside = false;
   private readonly vertexConstants = constants(VERTEX_CONSTANTS);
   private readonly fragmentConstants = constants(FRAGMENT_CONSTANTS);
+
+  // How draws are written.
   /** @internal */
-  pixels = new Uint8Array(0);
+  depthWrite = true;
+  private depthCompare: CompareMode = "less";
   /** @internal */
-  topDown = new Uint8Array(0);
+  blendEnabled = false;
+  private blendSource: BlendFactor = "one";
+  private blendDestination: BlendFactor = "zero";
+  /** @internal */
+  cullFace: CullFace = "none";
+  /** @internal */
+  colorWrite = 15;
+  private readonly stencilFront = new StencilState();
+  private readonly stencilBack = new StencilState();
+  /** @internal */
+  stencilEnabled = false;
+  private stencilReference = 0;
+  private stencilRead = 255;
+  /** @internal */
+  stencilWrite = 255;
+  /** @internal */
+  scissor = false;
+  /** @internal */
+  scissorLeft = 0;
+  /** @internal */
+  scissorTop = 0;
+  /** @internal */
+  scissorRight = 0;
+  /** @internal */
+  scissorBottom = 0;
+  /** @internal Whether the rectangle has nothing of the target, which a draw is refused for. */
+  scissorOutside = false;
+
+  // Room that uploads of Numbers are copied through.
   /** @internal */
   uploadFloats = new Float32Array(0);
   /** @internal */
   uploadIndices = new Uint16Array(0);
-  /** @internal */
-  readonly vao: WebGLVertexArrayObject;
-  private readonly budgets: ReturnType<typeof resourceLimits>;
-  /** @internal */
-  ignoreResourceLimits = false;
-  private rectangleLimit: number | undefined;
 
   /** @internal */
   get limits(): Readonly<WebGLContext3DLimits> {
@@ -252,8 +243,6 @@ export class WebGLContext3D implements Context3D {
   setIgnoreResourceLimits(ignore: boolean): void {
     this.ignoreResourceLimits = ignore;
   }
-
-  private dxtEncoder: DxtEncoder | null = null;
 
   /** The host's whole-level encoder; a refusal retains the TypeScript path. */
   setDxtEncoder(encoder: DxtEncoder): void {
@@ -270,6 +259,7 @@ export class WebGLContext3D implements Context3D {
       );
     }
 
+    this.gpu = new Gpu(gl);
     this.drawState = new GlState(gl);
     const vao = gl.createVertexArray();
     if (!vao) {
@@ -317,12 +307,12 @@ export class WebGLContext3D implements Context3D {
       if (discardColor) {
         state.multisample.valid = true;
       } else {
-        this.seedTarget(texture, state);
+        seedTarget(this, texture, state);
       }
     }
     this.drawState.bindFramebuffer(state ? targetFramebuffer(state) : this.framebuffer);
     if (this.outputsChanged || state?.outputs) {
-      this.attachOutputs(state);
+      attachOutputs(this, state);
     }
     this.drawState.viewport(
       0,
@@ -332,19 +322,10 @@ export class WebGLContext3D implements Context3D {
     );
   }
 
-  /** Temporary attachments and separate READ/DRAW bindings bypass the hot target cache. */
-  /** @internal */
+  /** @internal Temporary attachments and separate READ/DRAW bindings bypass the target cache. */
   bindFramebuffer(target: number, framebuffer: WebGLFramebuffer | null): void {
     this.drawState.forget();
     this.gl.bindFramebuffer(target, framebuffer);
-  }
-
-  /** @internal Restore the selected target after an allocation failed. */
-  restoreTargetFramebuffer(): void {
-    const framebuffer = this.renderTexture
-      ? targetFramebuffer(this.textureState(this.renderTexture))
-      : this.framebuffer;
-    this.bindFramebuffer(this.gl.FRAMEBUFFER, framebuffer);
   }
 
   configure(
@@ -362,13 +343,6 @@ export class WebGLContext3D implements Context3D {
     unconfigureBackBuffer(this);
   }
 
-  /** @internal Initialize the new back buffer while keeping the selected texture target. */
-  clearBackBuffer(alpha: number): void {
-    this.target(true);
-    this.resolveDirty = true;
-    this.clearBuffers(0, 0, 0, alpha, 1, 7, 0, this.depthBuffer !== null);
-  }
-
   clear(
     red: number,
     green: number,
@@ -384,77 +358,7 @@ export class WebGLContext3D implements Context3D {
     }
 
     const hasDepth = this.renderTexture ? this.renderDepth : this.depthBuffer !== null;
-    this.clearBuffers(red, green, blue, alpha, depth, mask, stencil, hasDepth);
-  }
-
-  private clearBuffers(
-    red: number,
-    green: number,
-    blue: number,
-    alpha: number,
-    depth: number,
-    mask: number,
-    stencil: number,
-    hasDepth: boolean,
-  ): void {
-    const gl = this.gl;
-    let bits = 0;
-    if (mask & 1) {
-      // A float target too: AIR clears through Direct3D's 8-bit colour.
-      gl.clearColor(
-        clearChannel(red),
-        clearChannel(green),
-        clearChannel(blue),
-        clearChannel(alpha),
-      );
-      bits |= gl.COLOR_BUFFER_BIT;
-    }
-    if (mask & 2) {
-      gl.clearDepth(depth);
-      bits |= gl.DEPTH_BUFFER_BIT;
-    }
-    if (mask & 4) {
-      gl.clearStencil(Math.min(stencil >>> 0, 255));
-      bits |= gl.STENCIL_BUFFER_BIT;
-    }
-    if (bits === 0) {
-      // Chrome warns of each clear of nothing, and stops reporting anything after 256.
-      return;
-    }
-
-    // Flash clear writes depth even while draw-time depth writes are masked.
-    const overrideDepth = hasDepth && (mask & 2) !== 0 && !this.depthWrite;
-    if (overrideDepth) {
-      gl.depthMask(true);
-    }
-
-    const overrideStencil = hasDepth && (mask & 4) !== 0 && this.stencilWrite !== 255;
-    if (overrideStencil) {
-      gl.stencilMask(255);
-    }
-
-    // AIR clears every color channel regardless of the draw-time mask.
-    const overrideColor = (mask & 1) !== 0 && this.colorWrite !== 15;
-    if (overrideColor) {
-      gl.colorMask(true, true, true, true);
-    }
-
-    if (this.scissor) {
-      gl.disable(gl.SCISSOR_TEST);
-    }
-    gl.clear(bits);
-    if (this.scissor) {
-      gl.enable(gl.SCISSOR_TEST);
-    }
-    if (overrideDepth) {
-      gl.depthMask(false);
-    }
-    if (overrideColor) {
-      this.applyColorMask();
-    }
-    if (overrideStencil) {
-      gl.stencilMask(this.stencilWrite);
-    }
+    clearBuffers(this, red, green, blue, alpha, depth, mask, stencil, hasDepth);
   }
 
   setStencilActions(
@@ -554,7 +458,8 @@ export class WebGLContext3D implements Context3D {
     this.applyColorMask();
   }
 
-  private applyColorMask(): void {
+  /** @internal */
+  applyColorMask(): void {
     const mask = this.colorWrite;
     this.gl.colorMask((mask & 1) !== 0, (mask & 2) !== 0, (mask & 4) !== 0, (mask & 8) !== 0);
   }
@@ -573,74 +478,7 @@ export class WebGLContext3D implements Context3D {
   }
 
   setScissor(x: number | null, y = 0, width = 0, height = 0): void {
-    this.alive();
-    if (
-      x !== null &&
-      (!Number.isFinite(x) ||
-        !Number.isFinite(y) ||
-        !Number.isFinite(width) ||
-        !Number.isFinite(height))
-    ) {
-      throw new Context3DError("operation", "Context3D experiment: non-finite scissor rectangle");
-    }
-
-    this.scissor = x !== null;
-    if (x !== null) {
-      // AIR rounds the edges, not the width/height, and copies the rectangle.
-      this.scissorLeft = Math.floor(x + 0.5);
-      this.scissorTop = Math.floor(y + 0.5);
-      this.scissorRight = Math.floor(x + width + 0.5);
-      this.scissorBottom = Math.floor(y + height + 0.5);
-      this.scissor = this.scissorRight > this.scissorLeft && this.scissorBottom > this.scissorTop;
-    }
-
-    this.applyScissor();
-  }
-
-  /** @internal */
-  applyScissor(): void {
-    const gl = this.gl;
-    if (!this.scissor) {
-      this.scissorOutside = false;
-      gl.disable(gl.SCISSOR_TEST);
-      return;
-    }
-
-    const width = this.renderTexture?.width ?? this.width;
-    const height = this.renderTexture?.height ?? this.height;
-    let left = Math.max(0, Math.min(width, this.scissorLeft));
-    let top = Math.max(0, Math.min(height, this.scissorTop));
-    let right = Math.max(0, Math.min(width, this.scissorRight));
-    let bottom = Math.max(0, Math.min(height, this.scissorBottom));
-    // AIR tells a rectangle outside from its own unit, then scales it to a back buffer
-    // configured for best resolution, whose pixels are the screen's.
-    this.scissorOutside = right <= left || bottom <= top;
-    if (!this.renderTexture && this.scale !== 1) {
-      const scale = this.scale;
-      left = Math.max(0, Math.min(width, screenPixels(this.scissorLeft, scale)));
-      top = Math.max(0, Math.min(height, screenPixels(this.scissorTop, scale)));
-      right = Math.max(0, Math.min(width, screenPixels(this.scissorRight, scale)));
-      bottom = Math.max(0, Math.min(height, screenPixels(this.scissorBottom, scale)));
-    }
-    let drawnHeight = height;
-    if (!this.renderTexture && (this.drawnWidth !== width || this.drawnHeight !== height)) {
-      // The back buffer's storage is smaller than its size: the rectangle shrinks with it.
-      const x = this.drawnWidth / width;
-      const y = this.drawnHeight / height;
-      left = Math.round(left * x);
-      right = Math.round(right * x);
-      top = Math.round(top * y);
-      bottom = Math.round(bottom * y);
-      drawnHeight = this.drawnHeight;
-    }
-
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(
-      left,
-      this.renderTexture ? top : drawnHeight - bottom,
-      Math.max(0, right - left),
-      Math.max(0, bottom - top),
-    );
+    placeScissor(this, x, y, width, height);
   }
 
   setBlend(source: BlendFactor, destination: BlendFactor): void {
@@ -712,87 +550,11 @@ export class WebGLContext3D implements Context3D {
   }
 
   createProgram(): Program3D {
-    this.alive();
-    if (this.programs.size >= this.limits.maxPrograms) {
-      throw new Context3DError("limit", "Context3D experiment: program limit");
-    }
-
-    const state: ProgramState = {
-      handle: null,
-      targetY: null,
-      targetYValue: Number.NaN,
-      attributes: [],
-      attributeMask: 0,
-      vertex: [],
-      vertexBank: null,
-      outputs: 1,
-      fragment: [],
-      samplers: [],
-      samplerMask: 0,
-      samplersSet: false,
-      level: 0,
-      agal: null,
-      vertexVersions: new Float64Array(0),
-      fragmentVersions: new Float64Array(0),
-      vertexValues: new Uint32Array(0),
-      fragmentValues: new Uint32Array(0),
-      vertexVersion: -1,
-      fragmentVersion: -1,
-    };
-    const program: Program3D = {
-      get outputs() {
-        return state.outputs;
-      },
-      get attributes() {
-        return state.attributeMask;
-      },
-      upload: (vertex, fragment) => {
-        this.alive();
-        this.program(program);
-        this.drawState.forget();
-        uploadProgram(this.gl, state, vertex, fragment, this.profile);
-
-        if (this.selected === program) {
-          this.setProgram(program);
-        }
-      },
-      dispose: () => {
-        if (!this.programs.delete(program)) {
-          return;
-        }
-
-        // WebGL keeps a deleted program alive while it is still current.
-        this.drawState.forget();
-        if (this.gl.getParameter(this.gl.CURRENT_PROGRAM) === state.handle) {
-          this.gl.useProgram(null);
-        }
-
-        this.gl.deleteProgram(state.handle);
-        state.handle = null;
-        state.targetY = null;
-        state.attributes.length = 0;
-        state.attributeMask = 0;
-        state.vertex.length = 0;
-        state.vertexBank = null;
-        state.fragment.length = 0;
-        state.samplers.length = 0;
-        state.samplerMask = 0;
-        state.level = 0;
-        state.agal = null;
-        state.vertexVersions = new Float64Array(0);
-        state.fragmentVersions = new Float64Array(0);
-        state.vertexValues = new Uint32Array(0);
-        state.fragmentValues = new Uint32Array(0);
-        if (this.selected === program) {
-          this.selected = null;
-        }
-      },
-    };
-    this.programs.set(program, state);
-    return program;
+    return allocateProgram(this);
   }
 
-  private program(program: Program3D): ProgramState {
+  /** @internal */
+  program(program: Program3D): ProgramState {
     const state = this.programs.get(program);
     if (!state) {
       throw new Context3DError(
@@ -811,284 +573,15 @@ export class WebGLContext3D implements Context3D {
     format: TextureFormat = "bgra",
     streaming = 0,
   ): Texture3D {
-    return this.allocateTexture(width, height, cube, false, format, streaming);
+    return allocateTexture(this, width, height, cube, false, format, streaming);
   }
 
   createRectangleTexture(width: number, height: number, format: TextureFormat = "bgra"): Texture3D {
-    return this.allocateTexture(width, height, false, true, format);
+    return allocateTexture(this, width, height, false, true, format);
   }
 
-  /** GL's internal format for a compressed texture's S3TC, or 0 where the context takes none. */
-  private s3tcFormat(format: TextureFormat): number {
-    if (this.s3tc === undefined) {
-      this.s3tc = this.gl.getExtension("WEBGL_compressed_texture_s3tc");
-    }
-    if (!this.s3tc || !compressedFormat(format)) {
-      return 0;
-    }
-
-    // AIR's DXT1 has DXT1's one bit of alpha: a block of three colours has transparent black.
-    return format === "compressed"
-      ? this.s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
-      : this.s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT;
-  }
-
-  /**
-   * Bytes a mip chain of `format` takes, its faces' every level: S3TC's
-   * blocks for a compressed texture whatever its storage, as AIR counts
-   * them, so that a GPU without S3TC allocates no less than one with it.
-   */
-  private chainBytes(
-    width: number,
-    height: number,
-    levels: number,
-    faces: number,
-    format: TextureFormat,
-  ): number {
-    let size = 0;
-    for (let level = 0; level < levels; level++) {
-      const w = Math.max(1, width >> level);
-      const h = Math.max(1, height >> level);
-      size += compressedFormat(format)
-        ? blockBytes(w, h, format === "compressedAlpha")
-        : w * h * (TEXEL_BYTES[format] ?? 4);
-    }
-
-    return size * faces;
-  }
-
-  private allocateTexture(
-    width: number,
-    height: number,
-    cube: boolean,
-    rectangle: boolean,
-    format: TextureFormat,
-    streaming = 0,
-  ): Texture3D {
-    this.alive();
-    const limits = profileLimits(this.profile);
-    const most = rectangle ? limits.rectangleSize : limits.textureSize;
-    const relaxed = this.ignoreResourceLimits && most !== 0;
-    range(1, width - 1, relaxed ? 0x7fffffff : most);
-    range(1, height - 1, relaxed ? 0x7fffffff : most);
-    if (cube && width !== height) {
-      throw new Context3DError("textureShape", "Context3D cube faces must be square");
-    }
-    if (!relaxed && cube && width > MOST_CUBE) {
-      throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
-    }
-
-    const faces = cube ? 6 : 1;
-    const levels = rectangle ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
-    range(streaming, 1, levels);
-    if (!rectangle && ((width & (width - 1)) !== 0 || (height & (height - 1)) !== 0)) {
-      throw new Context3DError(
-        "texturePowerOfTwo",
-        "Context3D texture size must be a power of two",
-      );
-    }
-    const oversized = width > most || height > most || (cube && width > MOST_CUBE);
-    if (relaxed && oversized) {
-      // AIR can back larger rectangles. For mipped and cube textures it reports a
-      // texture creation failure at the profile's backing size even with quotas off.
-      if (rectangle) {
-        this.rectangleLimit ??= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
-      }
-      if (!rectangle || Math.max(width, height) > (this.rectangleLimit ?? 0)) {
-        throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
-      }
-    }
-    if (compressedFormat(format) && rectangle) {
-      throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
-    }
-
-    const gl = this.gl;
-    // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
-    const blocks = width >= 4 && height >= 4;
-    const storage = (blocks && this.s3tcFormat(format)) || storageFormat(gl, format);
-    const size = this.chainBytes(width, height, levels, faces, format);
-    const kind = cube ? 2 : rectangle ? 1 : 0;
-    const countLimit = cube
-      ? this.limits.maxCubeTextures
-      : rectangle
-        ? this.limits.maxRectangleTextures
-        : this.limits.max2DTextures;
-    const byteLimit = cube
-      ? this.limits.maxCubeTextureBytes
-      : rectangle
-        ? this.limits.maxRectangleTextureBytes
-        : this.limits.max2DTextureBytes;
-    // AIR reserves half the base size for mips, independently of the exact
-    // chain storage, and charges DXT1 an eighth of BGRA and DXT5 a quarter.
-    const quotaBytes =
-      (width * height * faces * (rectangle ? 4 : 6) * (TEXEL_BYTES[format] ?? 4)) /
-      4 /
-      (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1);
-    if (
-      this.textures.size >= this.limits.maxTextures ||
-      this.textureCounts[kind] >= countLimit ||
-      this.textureQuotaBytes[kind] + quotaBytes > byteLimit ||
-      this.textureBytes + size > this.limits.maxTextureBytes
-    ) {
-      throw new Context3DError("limit", "Context3D experiment: texture count or memory limit");
-    }
-
-    const handle = gl.createTexture();
-    if (!handle) {
-      throw new Context3DError("textureAllocation", "Context3D experiment: cannot create texture");
-    }
-
-    this.texturesApplied[0] = 0;
-    gl.activeTexture(gl.TEXTURE0);
-    const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-    gl.bindTexture(target, handle);
-    gl.texStorage2D(target, levels, storage, width, height);
-    if (oversized && !gl.getTexParameter(target, gl.TEXTURE_IMMUTABLE_FORMAT)) {
-      gl.deleteTexture(handle);
-      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
-    }
-
-    const state: TextureState = {
-      handle,
-      storage,
-      bytes: new Uint8Array(0),
-      uploaded: new Uint16Array(faces),
-      framebuffer: null,
-      depthBuffer: null,
-      dirty: false,
-      halvingDue: false,
-      mipsRead: false,
-      face: 0,
-      mipFramebuffer: null,
-      depthAttached: false,
-      multisample: null,
-      samples: 0,
-      antiAlias: 0,
-      outputs: 0,
-      output: false,
-      base: 0,
-    };
-    const texture: Texture3D = {
-      width,
-      height,
-      levels,
-      cube,
-      rectangle,
-      format,
-      streaming,
-      upload: (pixels, level = 0, face = 0, sourceWidth, sourceHeight) => {
-        this.alive();
-        this.textureState(texture);
-        this.halveDrawn(state, 0);
-        try {
-          uploadTexture(
-            gl,
-            texture,
-            state,
-            pixels,
-            level,
-            face,
-            sourceWidth,
-            sourceHeight,
-            this.dxtEncoder,
-          );
-        } finally {
-          // An encoder can draw before the upload replaces unit zero's binding.
-          this.texturesApplied[0] = 0;
-        }
-      },
-      uploadBytes: (data, offset, level = 0, face = 0) => {
-        this.alive();
-        this.textureState(texture);
-        this.halveDrawn(state, 0);
-        try {
-          uploadTextureBytes(gl, texture, state, data, offset, level, face, this.dxtEncoder);
-        } finally {
-          this.texturesApplied[0] = 0;
-        }
-      },
-      uploadCompressed: (blocks, level = 0, face = 0) => {
-        this.alive();
-        this.textureState(texture);
-        if (!compressedFormat(format)) {
-          throw new Context3DError(
-            "textureUpload",
-            "Context3D experiment: uncompressed texture given blocks",
-          );
-        }
-
-        try {
-          uploadCompressedLevel(gl, texture, state, blocks, level, face);
-        } finally {
-          this.texturesApplied[0] = 0;
-        }
-      },
-      dispose: () => {
-        if (!this.textures.delete(texture)) {
-          return;
-        }
-
-        this.textureCounts[kind]--;
-        this.drawState.forget();
-        this.textureQuotaBytes[kind] -= quotaBytes;
-
-        if (this.renderTexture === texture) {
-          this.renderTexture = null;
-          this.renderDepth = false;
-          this.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-          gl.frontFace(gl.CW);
-          this.applyScissor();
-        }
-        gl.deleteFramebuffer(state.framebuffer);
-        gl.deleteFramebuffer(state.mipFramebuffer);
-        gl.deleteRenderbuffer(state.depthBuffer);
-        if (state.multisample) {
-          this.deleteMultisample(texture, state.multisample);
-          state.multisample = null;
-        }
-        if (state.depthBuffer) {
-          this.targetDepthBytes -= width * height * 4;
-        }
-        state.framebuffer = null;
-        state.mipFramebuffer = null;
-        state.depthBuffer = null;
-
-        for (let i = 0; i < this.outputs.length; i++) {
-          if (this.outputs[i] === texture) {
-            this.outputs[i] = null;
-            this.outputsChanged = true;
-            this.outputsBound = this.outputMask() !== 0;
-          }
-        }
-        if (state.output) {
-          this.detachOutputs();
-        }
-        for (let i = 0; i < this.textureSlots.length; i++) {
-          if (this.textureSlots[i] === texture) {
-            this.texturesApplied[i] = 0;
-            this.textureSlots[i] = null;
-            this.textureMask &= ~(1 << i);
-            gl.activeTexture(gl.TEXTURE0 + i);
-            gl.bindTexture(target, null);
-            gl.bindSampler(i, null);
-          }
-        }
-
-        gl.deleteTexture(handle);
-        state.bytes = new Uint8Array(0);
-        this.textureBytes -= size;
-      },
-    };
-    this.textures.set(texture, state);
-    this.textureCounts[kind]++;
-    this.textureQuotaBytes[kind] += quotaBytes;
-    this.textureOwners.add(texture);
-    this.textureBytes += size;
-
-    return texture;
-  }
-
-  private textureState(texture: Texture3D): TextureState {
+  /** @internal */
+  textureState(texture: Texture3D): TextureState {
     const state = this.textures.get(texture);
     if (!state) {
       throw new Context3DError(
@@ -1100,556 +593,12 @@ export class WebGLContext3D implements Context3D {
     return state;
   }
 
-  private copyProgram(cube: boolean): CopyProgram {
-    const cached = cube ? this.copyCube : this.copy2D;
-    if (cached) {
-      return cached;
-    }
-
-    const program = createCopyProgram(this.gl, cube);
-    if (cube) {
-      this.copyCube = program;
-    } else {
-      this.copy2D = program;
-    }
-
-    return program;
-  }
-
-  private seedTarget(texture: Texture3D, state: TextureState): void {
-    const target = state.multisample;
-    if (!target) {
-      return;
-    }
-
-    const gl = this.gl;
-    const program = this.copyProgram(texture.cube);
-    this.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-    gl.viewport(0, 0, texture.width, texture.height);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.STENCIL_TEST);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.colorMask(true, true, true, true);
-    this.texturesApplied[0] = 0;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, state.handle);
-    gl.bindSampler(0, this.sampler(0));
-    gl.bindVertexArray(this.vao);
-    gl.useProgram(program.handle);
-    if (texture.cube) {
-      gl.uniform2f(program.size, texture.width, texture.height);
-      gl.uniform1i(program.face, this.renderFace);
-    }
-    // WebGL cannot blit single-sample color into a multisample framebuffer.
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.enable(gl.DEPTH_TEST);
-    if (this.stencilEnabled) {
-      gl.enable(gl.STENCIL_TEST);
-    }
-    if (this.blendEnabled) {
-      gl.enable(gl.BLEND);
-    }
-    if (this.cullFace !== "none") {
-      gl.enable(gl.CULL_FACE);
-    }
-    if (this.scissor) {
-      gl.enable(gl.SCISSOR_TEST);
-    }
-    this.applyColorMask();
-    target.valid = true;
-  }
-
-  private multisamples(quality: number, depth: boolean): number {
-    if (!Number.isInteger(quality)) {
-      throw new Context3DError("operation", "Context3D experiment: invalid antialiasing quality");
-    }
-
-    const key = Math.max(0, Math.min(quality, 4)) * 2 + Number(depth);
-    if (this.targetSamples[key] < 0) {
-      this.targetSamples[key] = selectSamples(this.gl, quality, depth);
-    }
-
-    return this.targetSamples[key];
-  }
-
-  private deleteMultisample(texture: Texture3D, target: MultisampleTarget): void {
-    this.drawState.forget();
-    deleteMultisample(this.gl, target);
-
-    const bytes = texture.width * texture.height * 4 * target.samples;
-    this.targetColorBytes -= bytes + (target.texture ? texture.width * texture.height * 4 : 0);
-    if (target.depth) {
-      this.targetDepthBytes -= bytes;
-    }
-  }
-
-  private prepareMultisample(
-    texture: Texture3D,
-    state: TextureState,
-    samples: number,
-    depth: boolean,
-  ): void {
-    const old = state.multisample;
-    const same = old?.samples === samples;
-    const bytes = texture.width * texture.height * 4 * samples;
-    const previous = old ? texture.width * texture.height * 4 * old.samples : 0;
-    const resolveBytes = texture.cube ? texture.width * texture.height * 4 : 0;
-    const newDepth = depth && (!same || !old.depth);
-    if (
-      this.targetColorBytes + (same ? 0 : bytes - previous + (old ? 0 : resolveBytes)) >
-        this.limits.maxTargetColorBytes ||
-      this.targetDepthBytes + (newDepth ? bytes : 0) - (!same && old?.depth ? previous : 0) >
-        this.limits.maxTargetDepthBytes
-    ) {
-      throw new Context3DError("limit", "Context3D experiment: multisample target memory limit");
-    }
-
-    this.copyProgram(texture.cube);
-    this.sampler(0);
-    this.drawState.forget();
-    this.texturesApplied[0] = 0;
-    const target = allocateMultisample(
-      this.gl,
-      texture,
-      old,
-      samples,
-      depth,
-      this.depthWrite,
-      this.stencilWrite,
-      state.storage,
-    );
-    if (same) {
-      if (newDepth) {
-        this.targetDepthBytes += bytes;
-      }
-    } else {
-      if (old) {
-        this.deleteMultisample(texture, old);
-      }
-      state.multisample = target;
-      this.targetColorBytes += bytes + resolveBytes;
-      if (target.depth) {
-        this.targetDepthBytes += bytes;
-      }
-    }
-  }
-
   setRenderTarget(texture: Texture3D | null, depth = false, face = 0, antiAlias = 0): void {
-    this.alive();
-    if (texture) {
-      range(face, 1, texture.cube ? 6 : 1);
-    }
-    if (
-      texture === this.renderTexture &&
-      (!texture ||
-        (depth === this.renderDepth &&
-          face === this.renderFace &&
-          antiAlias === this.textureState(texture).antiAlias))
-    ) {
-      return;
-    }
-
-    const gl = this.gl;
-    if (texture) {
-      this.textureState(texture);
-      if (compressedFormat(texture.format)) {
-        throw new Context3DError(
-          "operation",
-          "Context3D experiment: compressed textures are no render targets",
-        );
-      }
-      this.renderFormat(texture.format);
-    }
-    const samples = texture ? this.multisamples(antiAlias, depth) : 0;
-    this.finishTarget();
-    if (texture) {
-      const state = this.textureState(texture);
-      const singleDepth = depth && samples === 0;
-
-      let framebuffer = state.framebuffer;
-      let mipFramebuffer = state.mipFramebuffer;
-      let depthBuffer = state.depthBuffer;
-      try {
-        framebuffer ??= gl.createFramebuffer();
-        if (!framebuffer) {
-          throw new Context3DError(
-            "operation",
-            "Context3D experiment: cannot create texture framebuffer",
-          );
-        }
-        if (texture.cube && !mipFramebuffer) {
-          mipFramebuffer = gl.createFramebuffer();
-          if (!mipFramebuffer) {
-            throw new Context3DError(
-              "operation",
-              "Context3D experiment: cannot create cube mip framebuffer",
-            );
-          }
-        }
-        this.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          texture.cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + face : gl.TEXTURE_2D,
-          state.handle,
-          0,
-        );
-        if (singleDepth && !depthBuffer) {
-          if (
-            this.targetDepthBytes + texture.width * texture.height * 4 >
-            this.limits.maxTargetDepthBytes
-          ) {
-            throw new Context3DError("limit", "Context3D experiment: target depth memory limit");
-          }
-          depthBuffer = gl.createRenderbuffer();
-          if (!depthBuffer) {
-            throw new Context3DError(
-              "operation",
-              "Context3D experiment: cannot create texture depth buffer",
-            );
-          }
-          gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
-          gl.renderbufferStorage(
-            gl.RENDERBUFFER,
-            gl.DEPTH24_STENCIL8,
-            texture.width,
-            texture.height,
-          );
-        }
-        gl.framebufferRenderbuffer(
-          gl.FRAMEBUFFER,
-          gl.DEPTH_STENCIL_ATTACHMENT,
-          gl.RENDERBUFFER,
-          singleDepth ? depthBuffer : null,
-        );
-        if (
-          (!state.framebuffer || (singleDepth && !state.depthBuffer)) &&
-          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
-        ) {
-          throw new Context3DError(
-            "operation",
-            "Context3D experiment: incomplete texture framebuffer",
-          );
-        }
-        if (samples) {
-          this.prepareMultisample(texture, state, samples, depth);
-        }
-      } catch (error) {
-        if (framebuffer !== state.framebuffer) {
-          gl.deleteFramebuffer(framebuffer);
-        } else if (framebuffer) {
-          this.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-          gl.framebufferTexture2D(
-            gl.FRAMEBUFFER,
-            gl.COLOR_ATTACHMENT0,
-            texture.cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + state.face : gl.TEXTURE_2D,
-            state.handle,
-            0,
-          );
-          // Restore the attachment if this was the currently selected target.
-          gl.framebufferRenderbuffer(
-            gl.FRAMEBUFFER,
-            gl.DEPTH_STENCIL_ATTACHMENT,
-            gl.RENDERBUFFER,
-            state.depthAttached ? state.depthBuffer : null,
-          );
-        }
-        if (mipFramebuffer !== state.mipFramebuffer) {
-          gl.deleteFramebuffer(mipFramebuffer);
-        }
-        if (depthBuffer !== state.depthBuffer) {
-          gl.deleteRenderbuffer(depthBuffer);
-        }
-        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-        this.restoreTargetFramebuffer();
-        this.applyScissor();
-        throw error;
-      }
-
-      if (depthBuffer && !state.depthBuffer) {
-        this.targetDepthBytes += texture.width * texture.height * 4;
-        gl.disable(gl.SCISSOR_TEST);
-        gl.depthMask(true);
-        gl.clearDepth(1);
-        gl.clearStencil(0);
-        gl.stencilMask(255);
-        gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-        gl.depthMask(this.depthWrite);
-        gl.stencilMask(this.stencilWrite);
-      }
-      state.framebuffer = framebuffer;
-      state.mipFramebuffer = mipFramebuffer;
-      state.face = face;
-      state.depthAttached = singleDepth;
-      state.depthBuffer = depthBuffer;
-      state.samples = samples;
-      state.antiAlias = antiAlias;
-      if (samples && state.multisample && state.multisample.face !== face) {
-        state.multisample.face = face;
-        state.multisample.valid = false;
-      }
-      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-    }
-
-    this.renderTexture = texture;
-    this.renderFace = texture ? face : 0;
-    this.renderDepth = texture !== null && depth;
-    gl.frontFace(texture ? gl.CCW : gl.CW);
-    this.applyScissor();
-  }
-
-  private changedTarget(): void {
-    for (let i = 0; this.outputsBound && i < this.outputs.length; i++) {
-      const output = this.outputs[i];
-      if (output) {
-        this.textureState(output).dirty = true;
-      }
-    }
-    if (this.renderTexture) {
-      const state = this.textureState(this.renderTexture);
-      state.dirty = true;
-      if (state.multisample) {
-        if (state.samples) {
-          state.multisample.dirty = true;
-        } else {
-          state.multisample.valid = false;
-        }
-      }
-    } else {
-      this.resolveDirty = true;
-    }
-  }
-
-  private finishTarget(): void {
-    if (this.renderTexture) {
-      this.finishTexture(this.renderTexture, this.renderFace);
-    }
-    for (let i = 0; i < this.outputs.length; i++) {
-      const output = this.outputs[i];
-      if (output) {
-        this.finishTexture(output, this.outputFaces[i]);
-      }
-    }
-  }
-
-  /** A texture drawn into made whole again: resolved, and its smaller levels made or due. */
-  private finishTexture(texture: Texture3D, renderFace: number): void {
-    const state = this.textureState(texture);
-    if (state.dirty) {
-      const gl = this.gl;
-      this.drawState.forget();
-      this.texturesApplied[0] = 0;
-      resolveTarget(this.gl, texture, state, renderFace, this.scissor);
-      gl.activeTexture(gl.TEXTURE0);
-      if (texture.cube) {
-        // An extra colour output may never have been a target of its own.
-        state.framebuffer ??= gl.createFramebuffer();
-        state.mipFramebuffer ??= gl.createFramebuffer();
-        // generateMipmap(CUBE_MAP) would overwrite manually uploaded mips on
-        // untouched faces. AIR regenerates only the face just rendered.
-        gl.disable(gl.SCISSOR_TEST);
-        const face = gl.TEXTURE_CUBE_MAP_POSITIVE_X + renderFace;
-        // The base-size depth attachment cannot accompany smaller mip images.
-        this.bindFramebuffer(gl.FRAMEBUFFER, state.framebuffer);
-        if (state.depthAttached) {
-          gl.framebufferRenderbuffer(
-            gl.FRAMEBUFFER,
-            gl.DEPTH_STENCIL_ATTACHMENT,
-            gl.RENDERBUFFER,
-            null,
-          );
-        }
-        for (let level = 1; level < texture.levels; level++) {
-          this.bindFramebuffer(gl.READ_FRAMEBUFFER, state.framebuffer);
-          gl.framebufferTexture2D(
-            gl.READ_FRAMEBUFFER,
-            gl.COLOR_ATTACHMENT0,
-            face,
-            state.handle,
-            level - 1,
-          );
-          this.bindFramebuffer(gl.DRAW_FRAMEBUFFER, state.mipFramebuffer);
-          gl.framebufferTexture2D(
-            gl.DRAW_FRAMEBUFFER,
-            gl.COLOR_ATTACHMENT0,
-            face,
-            state.handle,
-            level,
-          );
-          const size = texture.width >> level;
-          gl.blitFramebuffer(
-            0,
-            0,
-            size * 2,
-            size * 2,
-            0,
-            0,
-            size,
-            size,
-            gl.COLOR_BUFFER_BIT,
-            gl.LINEAR,
-          );
-        }
-        this.bindFramebuffer(gl.FRAMEBUFFER, state.framebuffer);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          gl.TEXTURE_CUBE_MAP_POSITIVE_X + state.face,
-          state.handle,
-          0,
-        );
-        if (state.depthAttached) {
-          gl.framebufferRenderbuffer(
-            gl.FRAMEBUFFER,
-            gl.DEPTH_STENCIL_ATTACHMENT,
-            gl.RENDERBUFFER,
-            state.depthBuffer,
-          );
-        }
-      } else if (!texture.rectangle) {
-        state.halvingDue = true;
-        if (state.mipsRead) {
-          this.halveDrawn(state, 0);
-        }
-      }
-      state.uploaded[renderFace] = (1 << texture.levels) - 1;
-      state.dirty = false;
-    }
-  }
-
-  /**
-   * The smaller levels of a texture drawn into, which AIR makes as the drawing ends. They are
-   * put off until a draw reads them or an upload may replace one, as most such textures are
-   * read at their full size alone; it leaves the texture bound to `unit`.
-   */
-  private halveDrawn(state: TextureState, unit: number): void {
-    if (!state.halvingDue) {
-      return;
-    }
-
-    const gl = this.gl;
-    state.halvingDue = false;
-    this.texturesApplied[unit] = 0;
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, state.handle);
-    // GL halves from the base level down, and what was drawn is level 0.
-    if (state.base !== 0) {
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
-      state.base = 0;
-    }
-    gl.generateMipmap(gl.TEXTURE_2D);
-  }
-
-  /** Half floats are drawn into where the GPU's WebGL renders float colour, as every desktop one does. */
-  private renderFormat(format: TextureFormat): void {
-    if (format !== "rgbaHalfFloat") {
-      return;
-    }
-
-    this.floatTargets ??= this.gl.getExtension("EXT_color_buffer_float") !== null;
-    if (!this.floatTargets) {
-      throw new Context3DError("unsupported", "Context3D: this GPU draws into no half floats");
-    }
+    selectRenderTarget(this, texture, depth, face, antiAlias);
   }
 
   setColorOutput(index: number, texture: Texture3D | null, face = 0): void {
-    this.alive();
-    range(index - 1, 1, this.outputs.length);
-    if (texture) {
-      this.textureState(texture);
-      range(face, 1, texture.cube ? 6 : 1);
-      if (compressedFormat(texture.format)) {
-        throw new Context3DError(
-          "operation",
-          "Context3D experiment: compressed textures are no render targets",
-        );
-      }
-      this.renderFormat(texture.format);
-    }
-    if (this.outputs[index - 1] === texture && this.outputFaces[index - 1] === face) {
-      return;
-    }
-
-    const previous = this.outputs[index - 1];
-    if (previous) {
-      this.finishTexture(previous, this.outputFaces[index - 1]);
-    }
-    this.outputs[index - 1] = texture;
-    this.outputFaces[index - 1] = texture ? face : 0;
-    this.outputsChanged = true;
-    this.outputsBound = this.outputMask() !== 0;
-  }
-
-  /**
-   * The current target's framebuffer with the extra colour outputs attached, or without
-   * them: its draws write every output bound, and a program's unwritten ones are refused
-   * before they draw.
-   */
-  private attachOutputs(state: TextureState | null): void {
-    const want = state ? this.outputMask() : 0;
-    if (!state || (!this.outputsChanged && state.outputs === want)) {
-      return;
-    }
-    if (want && state.samples) {
-      throw new Context3DError("unsupported", "Context3D: antialiased colour outputs");
-    }
-
-    const gl = this.gl;
-    const buffers: number[] = [gl.COLOR_ATTACHMENT0];
-    for (let i = 0; i < this.outputs.length; i++) {
-      const output = this.outputs[i];
-      const attached = output ? this.textureState(output) : null;
-      gl.framebufferTexture2D(
-        gl.FRAMEBUFFER,
-        gl.COLOR_ATTACHMENT1 + i,
-        output?.cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + this.outputFaces[i] : gl.TEXTURE_2D,
-        attached?.handle ?? null,
-        0,
-      );
-      if (attached) {
-        attached.output = true;
-      }
-
-      buffers.push(output ? gl.COLOR_ATTACHMENT1 + i : gl.NONE);
-    }
-    gl.drawBuffers(buffers);
-    state.outputs = want;
-    this.outputsChanged = false;
-  }
-
-  /**
-   * The extra colour outputs taken off every target drawn into with some, as one of them is
-   * disposed: a target not drawn into since would keep its storage, as WebGL does a deleted
-   * texture's while a framebuffer has it.
-   */
-  private detachOutputs(): void {
-    const gl = this.gl;
-    for (const state of this.textures.values()) {
-      if (state.outputs > 0 && state.framebuffer) {
-        this.bindFramebuffer(gl.FRAMEBUFFER, state.framebuffer);
-        for (let i = 0; i < this.outputs.length; i++) {
-          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1 + i, gl.TEXTURE_2D, null, 0);
-        }
-
-        state.outputs = -1;
-      }
-    }
-
-    this.restoreTargetFramebuffer();
-  }
-
-  /** The extra colour outputs bound, a bit each from output 1. */
-  private outputMask(): number {
-    let mask = 0;
-    for (let i = 0; i < this.outputs.length; i++) {
-      if (this.outputs[i]) {
-        mask |= 1 << i;
-      }
-    }
-
-    return mask;
+    selectColorOutput(this, index, texture, face);
   }
 
   setTexture(index: number, texture: Texture3D | null): void {
@@ -1694,58 +643,6 @@ export class WebGLContext3D implements Context3D {
     }
   }
 
-  private sampler(index: number): WebGLSampler {
-    let sampler = this.samplers[index];
-    if (!sampler) {
-      const gl = this.gl;
-      sampler = gl.createSampler();
-      if (!sampler) {
-        throw new Context3DError("operation", "Context3D experiment: cannot create sampler");
-      }
-
-      const mode = (index >>> 2) & 7;
-      const linear = mode !== 0;
-      const filter = linear ? gl.LINEAR : gl.NEAREST;
-      let minFilter: number = filter;
-      switch (index >>> 5) {
-        case 1:
-          minFilter = linear ? gl.LINEAR_MIPMAP_NEAREST : gl.NEAREST_MIPMAP_NEAREST;
-          break;
-        case 2:
-          minFilter = linear ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_LINEAR;
-          break;
-      }
-      gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, minFilter);
-      gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, filter);
-      if (mode > 1) {
-        if (this.anisotropy === undefined) {
-          this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
-          if (this.anisotropy) {
-            this.maxAnisotropy = gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-          }
-        }
-
-        if (this.anisotropy) {
-          gl.samplerParameterf(
-            sampler,
-            this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
-            Math.min(1 << (mode - 1), this.maxAnisotropy),
-          );
-        }
-      }
-      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, index & 1 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, index & 2 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-      gl.samplerParameteri(
-        sampler,
-        gl.TEXTURE_WRAP_R,
-        (index & 3) === 3 ? gl.REPEAT : gl.CLAMP_TO_EDGE,
-      );
-      this.samplers[index] = sampler;
-    }
-
-    return sampler;
-  }
-
   setProgram(program: Program3D | null): void {
     this.alive();
     if (!program) {
@@ -1764,31 +661,6 @@ export class WebGLContext3D implements Context3D {
         );
       }
     }
-  }
-
-  /**
-   * A program whose conditionals read samplers at level 0 alone, held to the samplers' state:
-   * one that now filters between mip levels or is anisotropic has it linked again to read
-   * them so, once, and it stays so whatever their state comes to. One that does not link so
-   * is not tried again.
-   */
-  private relinkForSamplerStates(state: ProgramState): void {
-    let mask = 0;
-    for (let i = 0; i < state.samplers.length; i++) {
-      const slot = state.samplers[i].source.index;
-      const sampler = this.samplerStates[slot];
-      if (state.level & (1 << slot) && (sampler >>> 5 !== 0 || ((sampler >>> 2) & 7) > 1)) {
-        mask |= 1 << slot;
-      }
-    }
-
-    if (!mask) {
-      return;
-    }
-
-    // As an upload: the program it replaces may be the one current.
-    this.drawState.forget();
-    deriveSamplers(this.gl, state, mask);
   }
 
   setVertex(index: number, buffer: Buffer3D | null, offset: number, format: VertexFormat): void {
@@ -1896,7 +768,7 @@ export class WebGLContext3D implements Context3D {
       throw new TextureBindingError("unused", 31 - Math.clz32(unused & -unused));
     }
     if (state.level) {
-      this.relinkForSamplerStates(state);
+      relinkForSamplerStates(this, state);
     }
 
     for (let i = 0; i < state.samplers.length; i++) {
@@ -2030,7 +902,7 @@ export class WebGLContext3D implements Context3D {
           throw new TextureBindingError("unuploaded", slot);
         }
       }
-      const base = texture.streaming ? this.streamingBase(texture, resource, slot) : 0;
+      const base = texture.streaming ? streamingBase(this, texture, resource, slot) : 0;
       for (let face = 0; !texture.streaming && face < resource.uploaded.length; face++) {
         if (!texture.cube && !(resource.uploaded[face] & 1)) {
           throw new TextureBindingError("unuploaded", slot);
@@ -2050,12 +922,12 @@ export class WebGLContext3D implements Context3D {
 
       if (!resource.mipsRead && this.samplerStates[slot] >>> 5 !== 0) {
         resource.mipsRead = true;
-        this.halveDrawn(resource, slot);
+        halveDrawn(this, resource, slot);
       }
       if (!this.texturesApplied[slot]) {
         gl.activeTexture(gl.TEXTURE0 + slot);
         gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, resource.handle);
-        gl.bindSampler(slot, this.sampler(this.samplerStates[slot]));
+        gl.bindSampler(slot, samplerOf(this, this.samplerStates[slot]));
         this.texturesApplied[slot] = 1;
       }
       if (resource.base !== base) {
@@ -2109,48 +981,27 @@ export class WebGLContext3D implements Context3D {
     this.changedTarget();
   }
 
-  /**
-   * The level a streaming texture is drawn from, as AIR 51 draws one: with mip filtering, the
-   * finest whose levels down to the smallest are uploaded on every face, which must reach its
-   * streaming level (#3700 before); without, its level 0 alone (#3713), as a texture that
-   * does not stream.
-   */
-  private streamingBase(texture: Texture3D, resource: TextureState, slot: number): number {
-    const faces = resource.uploaded.length;
-    let uploaded = 0;
-    for (let face = 0; face < faces; face++) {
-      uploaded |= resource.uploaded[face];
+  /** Notes that what draws go to has changed: it is to be resolved, and halved, once it is read. */
+  private changedTarget(): void {
+    for (let i = 0; this.outputsBound && i < this.outputs.length; i++) {
+      const output = this.outputs[i];
+      if (output) {
+        this.textureState(output).dirty = true;
+      }
     }
-    if (!uploaded) {
-      throw new TextureBindingError("unuploaded", slot);
-    }
-    if (this.samplerStates[slot] >>> 5 === 0) {
-      for (let face = 0; face < faces; face++) {
-        if (!(resource.uploaded[face] & 1)) {
-          throw new TextureBindingError("streaming", slot);
+    if (this.renderTexture) {
+      const state = this.textureState(this.renderTexture);
+      state.dirty = true;
+      if (state.multisample) {
+        if (state.samples) {
+          state.multisample.dirty = true;
+        } else {
+          state.multisample.valid = false;
         }
       }
-
-      return 0;
+    } else {
+      this.resolveDirty = true;
     }
-
-    let base = texture.levels;
-    while (base > 0) {
-      let whole = true;
-      for (let face = 0; face < faces; face++) {
-        whole &&= (resource.uploaded[face] & (1 << (base - 1))) !== 0;
-      }
-      if (!whole) {
-        break;
-      }
-
-      base--;
-    }
-    if (base > texture.streaming) {
-      throw new TextureBindingError("mipmaps", slot);
-    }
-
-    return base;
   }
 
   private uniforms(

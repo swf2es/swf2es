@@ -1,7 +1,7 @@
 import { BitmapKernel, type RasterKernel, type RasterTexture } from "@swf2es/native/render";
 import type { Filters } from "../filters.js";
 import type { Keeps } from "../keeps.js";
-import type { Textures } from "../textures.js";
+import { LITTLE_ENDIAN, type Textures } from "../textures.js";
 import { runChain } from "./filters.js";
 
 /** Limit all the filtered textures retained by a draw to one render arena (arena.zig). */
@@ -9,9 +9,6 @@ export const OUTPUT_BYTES = 128 << 20;
 
 /** The input to one 512 × 512 layer at most, reused until the backend goes idle. */
 const FILTER_INPUT_BYTES = 1 << 20;
-
-/** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
-export const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 /**
  * A filtered layer or a projected plane becomes a texture. Its copy in
@@ -69,8 +66,10 @@ export class LayerOutputs {
     if (this.owner && this.owner !== keeps) {
       this.forgetKept();
     }
-    for (const id of keeps.removed) {
-      this.dropKept(id);
+
+    const removed = keeps.removed;
+    for (let i = 0; i < removed.length; i++) {
+      this.dropKept(removed[i]);
     }
   }
 
@@ -223,11 +222,12 @@ export class LayerOutputs {
   }
 
   private forgetOutputs(): void {
-    for (const id of this.named) {
-      this.kernel.dropTexture(id);
+    const named = this.named;
+    for (let i = 0; i < named.length; i++) {
+      this.kernel.dropTexture(named[i]);
     }
 
-    this.named.length = 0;
+    named.length = 0;
   }
 
   /** Count the pixels covered by one or more filtered layers, including overlaps only once. */

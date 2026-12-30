@@ -329,7 +329,7 @@ function walkDrawn(
   // A blend over what Flash keeps a bitmap of, it or the chain of only children it holds, where
   // that is fills that meet: Flash blends the bitmap as one picture, which the fills drawn
   // straight onto what is below would not be, each blended by what it covers
-  // (WebGLBackend.blendDirect, SceneList.groups). One fill or a bitmap draws alike either way.
+  // (DirectBlends.blendDirect, SceneList.groups). One fill or a bitmap draws alike either way.
   const grouped = !hidden && blendsDirect(mode) && cachedChain(o) && severalFills(o);
   let drawnFrom = 0;
   let output: KeptOutput | null = null;
@@ -507,7 +507,7 @@ function walkDrawn(
     const smoothing = view.smoothing;
     const fine = finenessOf(a, b, c, d, least);
     // A layer of a part of several fills alone, its own or an ancestor's that holds it alone,
-    // drawn without the layer where they do not overlap (WebGLBackend.blendDirect): looked into
+    // drawn without the layer where they do not overlap (DirectBlends.blendDirect): looked into
     // only then, as it tessellates them again.
     const alone =
       ((layer >= 0 && blendsDirect(mode) && !grouped) ||

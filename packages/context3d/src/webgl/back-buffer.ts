@@ -4,9 +4,12 @@
 import { MOST_BACK_BUFFER } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
+import { clearBuffers } from "./clearing.js";
 import type { WebGLContext3D } from "./context.js";
-import { range } from "./state.js";
-import { selectSamples } from "./targets.js";
+import { selectSamples } from "./gpu.js";
+import { applyScissor } from "./scissor.js";
+import { restoreTargetFramebuffer } from "./targets.js";
+import { range } from "./validation.js";
 
 export function configureBackBuffer(
   ctx: WebGLContext3D,
@@ -33,7 +36,7 @@ export function configureBackBuffer(
     if (scale !== ctx.scale) {
       ctx.scale = scale;
       showAt(ctx);
-      ctx.applyScissor();
+      applyScissor(ctx);
     }
 
     return;
@@ -41,7 +44,7 @@ export function configureBackBuffer(
 
   const samples = selectSamples(ctx.gl, antiAlias, depth);
   const gl = ctx.gl;
-  const most = storageLimit(ctx);
+  const most = ctx.gpu.backBufferSize();
   const drawnWidth = Math.min(width, most[0]);
   const drawnHeight = Math.min(height, most[1]);
   const texture = gl.createTexture();
@@ -129,15 +132,11 @@ export function configureBackBuffer(
     gl.deleteRenderbuffer(depthBuffer);
     gl.deleteRenderbuffer(colorBuffer);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-    ctx.restoreTargetFramebuffer();
+    restoreTargetFramebuffer(ctx);
     throw error;
   }
 
-  gl.deleteTexture(ctx.texture);
-  gl.deleteFramebuffer(ctx.framebuffer);
-  gl.deleteFramebuffer(ctx.resolveFramebuffer);
-  gl.deleteRenderbuffer(ctx.depthBuffer);
-  gl.deleteRenderbuffer(ctx.colorBuffer);
+  deleteStorage(ctx);
   ctx.texture = texture;
   ctx.framebuffer = framebuffer;
   ctx.resolveFramebuffer = resolveFramebuffer;
@@ -155,8 +154,15 @@ export function configureBackBuffer(
   // Readback's storage waits for a read: a back buffer as large as a 4K screen is 33 MB each.
   ctx.pixels = new Uint8Array(0);
   ctx.topDown = new Uint8Array(0);
-  ctx.applyScissor();
-  ctx.clearBackBuffer(initialAlpha);
+  applyScissor(ctx);
+  clearBackBuffer(ctx, initialAlpha);
+}
+
+/** Initialize the new back buffer while keeping the selected texture target. */
+function clearBackBuffer(ctx: WebGLContext3D, alpha: number): void {
+  ctx.target(true);
+  ctx.resolveDirty = true;
+  clearBuffers(ctx, 0, 0, 0, alpha, 1, 7, 0, ctx.depthBuffer !== null);
 }
 
 /**
@@ -174,30 +180,10 @@ function showAt(ctx: WebGLContext3D): void {
   style.height = plain && ctx.drawnHeight === ctx.height ? "" : `${ctx.height / ctx.scale}px`;
 }
 
-/** The largest back buffer storage the GPU gives: a texture, a renderbuffer and a viewport. */
-function storageLimit(ctx: WebGLContext3D): Int32Array {
-  if (!ctx.gpuMost) {
-    const gl = ctx.gl;
-    const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
-    const side = Math.min(
-      gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
-      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
-    );
-    ctx.gpuMost = Int32Array.of(Math.min(side, viewport[0]), Math.min(side, viewport[1]));
-  }
-
-  return ctx.gpuMost;
-}
-
 export function unconfigureBackBuffer(ctx: WebGLContext3D): void {
   ctx.alive();
 
-  const gl = ctx.gl;
-  gl.deleteTexture(ctx.texture);
-  gl.deleteFramebuffer(ctx.framebuffer);
-  gl.deleteFramebuffer(ctx.resolveFramebuffer);
-  gl.deleteRenderbuffer(ctx.depthBuffer);
-  gl.deleteRenderbuffer(ctx.colorBuffer);
+  deleteStorage(ctx);
   ctx.drawState.forget();
   ctx.texture = null;
   ctx.framebuffer = null;
@@ -213,6 +199,15 @@ export function unconfigureBackBuffer(ctx: WebGLContext3D): void {
   ctx.drawnHeight = 0;
   ctx.pixels = new Uint8Array(0);
   ctx.topDown = new Uint8Array(0);
+}
+
+function deleteStorage(ctx: WebGLContext3D): void {
+  const gl = ctx.gl;
+  gl.deleteTexture(ctx.texture);
+  gl.deleteFramebuffer(ctx.framebuffer);
+  gl.deleteFramebuffer(ctx.resolveFramebuffer);
+  gl.deleteRenderbuffer(ctx.depthBuffer);
+  gl.deleteRenderbuffer(ctx.colorBuffer);
 }
 
 export function resolveBackBuffer(ctx: WebGLContext3D): void {

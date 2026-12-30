@@ -11,7 +11,7 @@ export const SHARED_MOST = 64;
 export const SPREAD = 2;
 
 /**
- * Which consecutive blends drawn direct (WebGLBackend.blendDirect) share
+ * Which consecutive blends drawn direct (DirectBlends.blendDirect) share
  * one copy of what is below (Compositor.copyBoxes), and the boxes it
  * copies. The copy made before the first is still what is below each one
  * after it whose rectangle meets none drawn since: a blend drawn direct
