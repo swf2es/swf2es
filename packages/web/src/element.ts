@@ -11,50 +11,26 @@ import {
   readSwf,
   tags,
 } from "@swf2es/format";
-import {
-  Avm1,
-  type Avm1Movie,
-  avm1Controls,
-  nativeMemory,
-  Player,
-  Scripting,
-  type WebSocketHost,
-  type WorkerHost,
-} from "@swf2es/player";
+import { type Avm1, type Avm1Movie, avm1Controls, nativeMemory, Player } from "@swf2es/player";
 import { AIR_DIRECTORIES, AirApp, airAppForSwf, elementWindow, namesAir } from "./air.js";
 import { airFiles } from "./air-files.js";
 import { airItems } from "./air-items.js";
-import {
-  apiVersion,
-  parseColor,
-  parseFlashVars,
-  quality,
-  relativeBase,
-  relativeUrls,
-} from "./attributes.js";
-import {
-  captureHost,
-  codegenForPlayer,
-  configuration,
-  jpegXrDecode,
-  moduleCacheOptions,
-  playerLibraries,
-  socketHost,
-} from "./config.js";
+import { parseColor, quality, relativeBase, relativeUrls } from "./attributes.js";
+import { codegenForPlayer, configuration, moduleCacheOptions, playerLibraries } from "./config.js";
 import { attribute, connected, dispatch, focus, hasAttribute, setAttribute } from "./dom.js";
-import { fetchFor, fetchMovie } from "./fetching.js";
-import { fullScreenHost } from "./full-screen.js";
+import { fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
 import { LOADING_SCREEN_STYLE, LoadingOverlay } from "./loading-screen.js";
-import { log, logWarningOnce } from "./logging.js";
+import { log } from "./logging.js";
 import { METER_STYLE, type MeterCorner } from "./meter.js";
 import { MeterControl } from "./meter-control.js";
-import { fsCommandHost, pageAccess, pageInterface, removeCallbacks } from "./page-access.js";
+import { removeCallbacks } from "./page-access.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import { Session } from "./session.js";
 import { cssLength, TAG } from "./tags.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
+import { cached, makeAvm1, makeScripting } from "./vms.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
 
 /** What `load` takes: a URL, relative to the page, or the SWF's bytes. */
@@ -559,7 +535,7 @@ export class Swf2esPlayerElement extends ElementBase {
       // Made now, the module cache opens its database while the compiler and
       // the libraries load: open by the first read, or, hanging, a miss.
       if (scripted) {
-        moduleCacheOptions(this.#cached());
+        moduleCacheOptions(cached(this));
       }
 
       // A SWF that names what only AIR has plays as an AIR application, as
@@ -622,13 +598,11 @@ export class Swf2esPlayerElement extends ElementBase {
 
         session.workers = host;
         session.codegen = codegen;
-        session.scripting = this.#scripting(
+        session.scripting = makeScripting(
+          this,
           session,
           codegen,
-          url,
-          baseUrl,
-          pageUrl,
-          opaqueUrl,
+          { url, base: baseUrl, pageUrl, opaqueUrl },
           host,
           swf.header.version,
         );
@@ -664,36 +638,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
         session.codegen = codegen;
 
-        // Its URL keys its SharedObjects, as a page's AS3 SWFs' are. Its
-        // fscommand, getURL and ExternalInterface reach the page as an AS3
-        // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
-        // nothing.
-        const access = pageAccess(this, pageUrl, opaqueUrl);
-        avm1 = new Avm1(codegen, {
-          capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
-          url,
-          parameters: parseFlashVars(attribute(this, "flashvars")),
-          // Without a base of the page's, its own URL.
-          base: baseUrl ?? undefined,
-          // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
-          fetch: fetchFor(session, access.offline),
-          socket: access.offline ? undefined : socketHost(logWarningOnce),
-          allowNetworking: access.networking,
-          onUncaught: (error) => session.report(error),
-          print: (line) => log("info", line),
-          debugger: configuration().debugger,
-          warnings: avm1Warnings(),
-          fsCommand: fsCommandHost(this, access),
-          navigate: access.internal ? null : undefined,
-          openPage: configuration().openPage,
-          fileHost: configuration().fileHost,
-          imageDecoding: configuration().imageDecoding,
-          decodeJpegXr: jpegXrDecode(logWarningOnce),
-          externalInterface: pageInterface(this, session, access),
-          storage: configuration().storage ?? undefined,
-          sandboxType: session.air ? "application" : configuration().sandboxType,
-          loadPolicyFile: configuration().loadPolicyFile,
-        });
+        avm1 = makeAvm1(this, session, codegen, { url, base: baseUrl, pageUrl, opaqueUrl });
       }
 
       session.player = new Player(
@@ -872,87 +817,6 @@ export class Swf2esPlayerElement extends ElementBase {
     this.#session?.player?.audio?.resume?.();
   }
 
-  /**
-   * The scripting of a load from `url`, a root SWF of `swfVersion`, its
-   * ExternalInterface and fscommand the page's only for the SWFs it lets
-   * script it.
-   */
-  #scripting(
-    session: Session,
-    codegen: Awaited<ReturnType<typeof codegenForPlayer>>,
-    url: string,
-    base: string | null,
-    pageUrl: string,
-    opaqueUrl: string | null,
-    workerHost: WorkerHost | null,
-    swfVersion: number,
-  ): Scripting {
-    const access = pageAccess(this, pageUrl, opaqueUrl);
-    const scripting = new Scripting(codegen, {
-      url,
-      base: base ?? undefined,
-      parameters: parseFlashVars(attribute(this, "flashvars")),
-      fetch: fetchFor(session, access.offline),
-      loadPolicyFile: configuration().loadPolicyFile,
-      debugger: configuration().debugger,
-      avm1Warnings: avm1Warnings(),
-      memory: configuration().memory ?? null,
-      storage: configuration().storage ?? undefined,
-      sandboxType: session.air ? "application" : configuration().sandboxType,
-      // An AIR application's: AIR's API, its application and its file system.
-      air: session.air !== null || !!configuration().air,
-      application: session.air?.application ?? configuration().air?.application,
-      fileSystem: session.air?.fileSystem ?? configuration().air?.fileSystem,
-      encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
-      socket: access.offline ? undefined : socketHost(logWarningOnce),
-      webSocket: this.#webSocket(session, access.offline),
-      capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
-      navigate: access.internal ? null : undefined,
-      openPage: configuration().openPage,
-      fileHost: configuration().fileHost,
-      imageDecoding: configuration().imageDecoding,
-      decodeJpegXr: jpegXrDecode(logWarningOnce),
-      allowNetworking: access.networking,
-      externalInterface: pageInterface(this, session, access),
-      fsCommand: fsCommandHost(this, access),
-      onUncaught: (error) => session.report(error),
-      print: (line) => log("info", line),
-      warn: (message) => log("warn", message),
-      fullScreen: fullScreenHost(this, session),
-      apiVersion: apiVersion(attribute(this, "apiversion"), configuration().apiVersion),
-      swfVersion,
-      workerHost,
-      ...moduleCacheOptions(this.#cached()),
-    });
-    if (
-      attribute(this, "allowcapture")?.toLowerCase() === "false" ||
-      configuration().allowCapture === false ||
-      configuration().capture === null
-    ) {
-      scripting.captureLifetime.abort();
-    }
-
-    return scripting;
-  }
-
-  /** The WebSocketHost for `session`: null when offline or auto-promoted AIR without opt-in. */
-  #webSocket(session: Session, offline: boolean): WebSocketHost | null | undefined {
-    if (offline) {
-      return null;
-    }
-
-    const configured = configuration().webSockets;
-    if (configured !== undefined) {
-      return configured;
-    }
-
-    if (session.air?.auto && !configuration().autoAirWebSockets) {
-      return null;
-    }
-
-    return undefined;
-  }
-
   /** Whether the SWFs the element plays next have workers: its `workers` attribute, else the page's configuration. */
   #workers(): boolean {
     switch (attribute(this, "workers")?.trim().toLowerCase()) {
@@ -963,16 +827,6 @@ export class Swf2esPlayerElement extends ElementBase {
       default:
         return configuration().workers !== false;
     }
-  }
-
-  /**
-   * Whether the SWFs the element plays next may use the page's module
-   * cache: not with `cache="false"`, which a page whose players are in its
-   * markup, and so start before its scripts could configure them, needs;
-   * any other value leaves it to the page's configuration.
-   */
-  #cached(): boolean {
-    return attribute(this, "cache")?.trim().toLowerCase() !== "false";
   }
 
   #look(): Look {
@@ -1058,12 +912,6 @@ export class Swf2esPlayerElement extends ElementBase {
       dispatch(this, new Event("audiounblocked"));
     }
   }
-}
-
-/** Whether AVM1 writes what nothing catches: as asked, else as the debugger player does. */
-function avm1Warnings(): boolean | undefined {
-  const { avm1Warnings: asked, debugger: debug } = configuration();
-  return asked ?? debug;
 }
 
 /** Whether `value` parses as an http: or https: URL. */
