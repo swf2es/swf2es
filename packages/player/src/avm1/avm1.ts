@@ -9,9 +9,10 @@
 import type { Codegen } from "@swf2es/codegen";
 import { isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
 import { JpegXrThreads } from "../bitmap/jpegxr.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import {
   BitmapObject,
   Container,

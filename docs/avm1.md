@@ -815,9 +815,11 @@ first and then in the other set.
 
 ### Array and String
 
-An array keeps its elements apart from its other properties while it is
-dense, so that `a[i]` with a number and Array's methods need no name and
-no `Map`; its first hole moves them into the `Map`. Each property has
+An array keeps its elements apart from its other properties, by index,
+so that `a[i]` with a number and Array's methods need no name and no
+`Map`. One filled from its end or with an element deleted has holes
+there. Only where most are missing, as with ids for indices, do they
+move into the `Map`, and back once enough were filled. Each property has
 the sequence number of its adding, which for..in lists them by: adl
 lists an array's names in the order they were set, and its methods set
 elements again in their own orders.

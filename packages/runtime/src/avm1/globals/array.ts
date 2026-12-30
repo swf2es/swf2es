@@ -8,8 +8,9 @@
 // tells the element's watcher, and an array's `length`'s watcher as it
 // grows, then stores the value unless it is read-only, no setter called.
 // Most writes delete the element first, so that it comes last in for..in's
-// order, and its attributes go with it unless it cannot be deleted. A dense array no watcher looks at takes the same steps directly
-// on its elements, without names.
+// order, and its attributes go with it unless it cannot be deleted. An array
+// that keeps its elements apart and that no watcher looks at takes the same
+// steps directly on them, without names.
 
 import { lowerCase } from "../case.js";
 import {
@@ -62,7 +63,7 @@ function step(realm: Realm, i: number): void {
 function element(a: Avm1Object, i: number): Value {
   const elems = a.elems;
   if (elems !== null) {
-    return i >= 0 && i < elems.length ? elems[i].value : undefined;
+    return i >= 0 && i < elems.length ? elems[i]?.value : undefined;
   }
 
   const p = a.props.get(String(i));
@@ -80,8 +81,9 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
 
   const elems = a.elems;
   if (elems !== null && a.watchers === null && i >= 0 && i <= elems.length) {
-    if (i < elems.length) {
-      store(elems[i], value);
+    const p = i < elems.length ? elems[i] : undefined;
+    if (p !== undefined) {
+      store(p, value);
     } else {
       a.add(String(i), value, 0);
     }
@@ -118,7 +120,7 @@ function deleteElement(a: Avm1Object, i: number): void {
     removeOwn(a, String(i), 7);
   } else if (i >= 0 && i < elems.length) {
     const p = elems[i];
-    if ((p.flags & DONT_DELETE) === 0) {
+    if (p !== undefined && (p.flags & DONT_DELETE) === 0) {
       a.remove(p);
       a.watchers?.changed?.(p.name);
     }
@@ -134,7 +136,9 @@ function replaceElement(a: Avm1Object, i: number, value: Value, version: number)
     }
 
     const p = elems[i];
-    if (p.flags & DONT_DELETE) {
+    if (p === undefined) {
+      a.add(String(i), value, 0);
+    } else if (p.flags & DONT_DELETE) {
       store(p, value);
     } else {
       a.renew(p, value);
@@ -235,7 +239,7 @@ export function arrayClass(realm: Realm): { constr: Avm1Function; proto: Avm1Obj
   };
 
   define("push", (self, args, version) => {
-    // A dense array no watcher looks at takes its new elements at its end.
+    // An array no watcher looks at takes its new elements at its end.
     const elems = self.elems;
     const p = self.props.get("length");
     if (
@@ -707,10 +711,11 @@ function rebuild(realm: Realm, self: Avm1Object, values: Value[], version: numbe
     self.array &&
     p !== undefined &&
     typeof p.value === "number" &&
-    elems.every((e) => (e.flags & DONT_DELETE) === 0)
+    self.holes === 0 &&
+    elems.every((e) => ((e as Property).flags & DONT_DELETE) === 0)
   ) {
     // The same steps, the elements' properties kept and renewed in order.
-    const kept = elems.splice(0, elems.length);
+    const kept = elems.splice(0, elems.length) as Property[];
     for (let i = 0; i < values.length; i++) {
       step(realm, i);
 

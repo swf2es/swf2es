@@ -1,6 +1,8 @@
 {
   "avm1-draw-erase": 11,
   "avm1-drawing-swf8": 33,
+  "avm1-drawn-bitmap-edges-swf8": 80,
+  "avm1-drawn-bitmap-edges-swf9": 80,
   "avm1-embedded-video": 21,
   "avm1-embedded-vp6-alpha-placed": 1,
   "avm1-shape-masks": 1,
@@ -17,6 +19,7 @@
   "draw-scroll": 25,
   "draw-triangles": 1,
   "draw-triangles-culling": 3,
+  "drawn-bitmap-edges": 226,
   "embedded-video": 48,
   "embedded-video-frames": 80,
   "embedded-video-gaps": 69,

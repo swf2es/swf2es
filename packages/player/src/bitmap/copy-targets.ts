@@ -59,9 +59,56 @@ const FRAME_MS = 30;
  * of now from earlier ones. It only moves as a player's frame begins, so
  * that the copies of one never lie in two.
  */
-export let copyFrames = 0;
+let copyFrames = 0;
 /** When the last was counted. */
 let countedAt = Number.NEGATIVE_INFINITY;
+
+/**
+ * The least that copyPixels wrote into a store in the frames before, in
+ * pixels, for its own to move into a native memory (copyTargetFor) at a
+ * frame's first copy, and at least twice the store's: the move costs an
+ * instance and a copy of the store.
+ */
+const COPIED_LEAST = 1 << 20;
+/**
+ * The frames after which what was copied counts for nothing, and less each
+ * frame till then: some 30 sprites of 32 by 32 a frame reach COPIED_LEAST.
+ */
+const COPIED_FRAMES = 32;
+/**
+ * The least within one frame, and at least COPIED_STORES times the store's.
+ * A bitmap made and filled in a frame is often done with then, so its pixels
+ * move only where that costs a twentieth of the copies it took, or less.
+ */
+const COPIED_AT_ONCE = 1 << 22;
+const COPIED_STORES = 8;
+/** What a call to copyPixels counts as beside its pixels, which cost a small copy less than the call. */
+const COPY_CALL = 64;
+
+/** How much copyPixels wrote into a store of late, the less the longer ago: whether its pixels are worth moving into a target. */
+export class RecentCopies {
+  private copied = 0;
+  /** The frame (copyFrames) of the last copy. */
+  private frame = -1;
+
+  /**
+   * Whether the `size` pixels of the store are to move before a copy that
+   * counts for `count`: at a frame's first copy, where the frames before
+   * copied more than the move costs, or within a frame that copies far more.
+   */
+  moves(count: number, size: number): boolean {
+    let often = false;
+    if (this.frame !== copyFrames) {
+      const since = Math.min(copyFrames - this.frame, COPIED_FRAMES);
+      this.copied -= Math.ceil((this.copied * since) / COPIED_FRAMES);
+      this.frame = copyFrames;
+      often = this.copied >= COPIED_LEAST && this.copied >= 2 * size;
+    }
+
+    this.copied += count + COPY_CALL;
+    return often || (this.copied >= COPIED_AT_ONCE && this.copied >= COPIED_STORES * size);
+  }
+}
 
 /** A target of `pixels`, `width` a row, for `owner`; null for too many pixels, past MOST targets, or once refused. */
 export function copyTargetFor(

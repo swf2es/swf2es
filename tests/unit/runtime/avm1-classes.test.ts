@@ -35,7 +35,7 @@ function frame(version: number) {
 
 const text = (a: Value) => call(a, "join", ["|"]);
 
-test("an array keeps its elements apart while dense, in the Map from its first hole", () => {
+test("an array keeps its elements apart, a hole among them, in the Map once most are missing", () => {
   const a = array(1, 2, 3);
   assert.equal(a.elems?.length, 3);
   assert.equal(a.props.has("0"), false);
@@ -47,10 +47,15 @@ test("an array keeps its elements apart while dense, in the Map from its first h
   assert.equal(text(a), "1|2|3|4|5");
 
   set(a, "7", 8, 7);
-  assert.equal(a.elems, null);
-  assert.equal(a.props.get("7")?.value, 8);
+  assert.equal(a.elems?.length, 8);
+  assert.equal(a.holes, 2);
   assert.equal(call(a, "join", []), "1,2,3,4,5,undefined,undefined,8");
   assert.deepEqual(keys(a, 7), ["7", "4", "3", "2", "1", "0"]);
+
+  set(a, "1000", 9, 7);
+  assert.equal(a.elems, null);
+  assert.equal(a.props.get("7")?.value, 8);
+  assert.deepEqual(keys(a, 7), ["1000", "7", "4", "3", "2", "1", "0"]);
 });
 
 test("for..in lists elements and other names in the order they were set, as Flash does", () => {
