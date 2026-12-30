@@ -64,6 +64,45 @@ function arrayWrite() {
   return s;
 }
 
+// The same numbers in arrays filled from the end, from index 1, and far apart.
+var fromEnd = new Array(1000);
+for (var e = 999; e >= 0; e--) {
+  fromEnd[e] = e;
+}
+
+var fromOne = [];
+fromOne[1] = 1;
+for (var g = 0; g < 1000; g++) {
+  fromOne[g] = g;
+}
+
+var farApart = [];
+for (var f = 0; f < 1000; f++) {
+  farApart[f * 50] = f;
+}
+
+function sumOf(a, step) {
+  var s = 0;
+  for (var r = 0; r < 10; r++) {
+    for (var i = 0; i < 1000; i++) {
+      s += a[i * step];
+    }
+  }
+  return s;
+}
+
+function arrayFromEnd() {
+  return sumOf(fromEnd, 1);
+}
+
+function arrayFromOne() {
+  return sumOf(fromOne, 1);
+}
+
+function arrayFarApart() {
+  return sumOf(farApart, 50);
+}
+
 function arrayPush() {
   var a = [];
   for (var i = 0; i < 5000; i++) {
@@ -98,5 +137,8 @@ bench("object-named", 40, objectNamed);
 bench("object-keyed", 40, objectKeyed);
 bench("array-read", 40, arrayRead);
 bench("array-write", 40, arrayWrite);
+bench("array-from-end", 40, arrayFromEnd);
+bench("array-from-one", 40, arrayFromOne);
+bench("array-far-apart", 40, arrayFarApart);
 bench("array-push-pop", 40, arrayPush);
 bench("for-in", 100, forIn);

@@ -9,6 +9,7 @@ import { argbOf } from "../bitmap/pixel-format.js";
 import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { allowResets, MOST, resetSegments, store as saffronStore } from "../text/saffron.js";
+import { drawnBy } from "./bitmap-box.js";
 import type { RenderView } from "./view.js";
 
 /** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
@@ -347,6 +348,8 @@ export function drawAlone<T>(
   view.resolution = 1;
   view.screenScale = zoom;
   view.drawRoot = o;
+  // At the stage's zoom the edges Flash's pixels cut are drawn as fine as the rest.
+  view.bitmapRule = whole ? { grid: Math.min(4, n), old: drawnBy.old } : null;
   view.snapshotting = true;
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
   view.paints.choice?.begin();

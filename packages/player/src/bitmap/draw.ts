@@ -10,6 +10,7 @@ import { holdsBackground, ownBox } from "../display/opaque-box.js";
 import { drawnAsStage } from "../display/perspective.js";
 import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
+import { drawnBy } from "../scene/bitmap-box.js";
 import { filtersPadding, needsBitmapEdges } from "../scene/filters.js";
 import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
@@ -280,12 +281,15 @@ export function drawDisplayObject(
   blend: string,
   r: PixelRect | null,
   samples: number,
+  old = false,
 ): void {
   // What a draw keeps by the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
   noticesRead();
+  drawnBy.old = old;
   try {
     drawDisplayObjectNow(drawer, store, d, m, c, blend, r, samples);
   } finally {
+    drawnBy.old = false;
     noticesRead();
   }
 }

@@ -361,7 +361,8 @@ export class FilterLayers {
    * texture has, again only as one of those or their values change: null
    * where it has none drawn. a, b, c and d are its transform to the target
    * in stage pixels, and `resolution` the pixels its layers are cut to a
-   * stage pixel, which where its edges land goes by (bitmapEdges).
+   * stage pixel, which where its edges land goes by (bitmapEdges). `boxed`
+   * where its layer covers its bitmap as it is (SceneList.boxes).
    */
   filterPlan(
     o: DisplayObject,
@@ -373,13 +374,14 @@ export class FilterLayers {
     c = 0,
     d = 1,
     resolution = 1,
+    boxed = false,
   ): FilterPlan | null {
     const records = o.filters;
     const units = unitsOf(filterUnits, scale);
     // A row's width alone is not worth walking a container for each frame: that is a level at most,
     // in three pixels.
     const edges =
-      needsBitmapEdges(records) || (o instanceof ShapeObject && mapsRows(records))
+      !boxed && (needsBitmapEdges(records) || (o instanceof ShapeObject && mapsRows(records)))
         ? bitmapEdges(o, a, b, c, d, resolution)
         : NO_EDGES;
     const kept = this.filterPlans.get(o);
@@ -397,6 +399,7 @@ export class FilterLayers {
         : planFilters(records, units, Number.POSITIVE_INFINITY, kept?.plan ?? null, {
             drawing: true,
             edges,
+            boxed,
           });
     }
 
@@ -468,13 +471,19 @@ export class FilterLayers {
     filterUnits: number | null,
     drawing: boolean,
     textureLimit: number,
+    box: ArrayLike<number> | null,
   ): FilterPlan | null {
     const f = target.filterPixel ?? 1;
     const res = target.resolution;
     const units = unitsOf(filterUnits, scale);
-    const drawn = this.drawn;
-    // Past its own layer's begin.
-    contentArea(scene, rows, this.geometries, target, from + 1, drawn);
+    let drawn: ArrayLike<number> = this.drawn;
+    if (box) {
+      drawn = box;
+    } else {
+      // Past its own layer's begin.
+      contentArea(scene, rows, this.geometries, target, from + 1, this.drawn);
+    }
+
     // In the pixels its filters run at, as filteredRect has them.
     const area: Box = [drawn[0] / f, drawn[1] / f, drawn[2] / f, drawn[3] / f];
     const width = target.width / f;
@@ -522,6 +531,7 @@ export class FilterLayers {
     const planned = planFilters(o.filters, units, Number.POSITIVE_INFINITY, kept?.capped ?? plan, {
       drawing,
       edges: plan.edges,
+      boxed: plan.boxed,
       sides,
     });
     if (kept) {
@@ -541,7 +551,8 @@ export class FilterLayers {
    * for the area. `textureLimit` is the view's, the largest texture side the context makes.
    * The padding is in the pixels the filters run at, each several of the
    * target's in a draw into a bitmap (MeasureTarget.filterPixel), where the
-   * layer's texture takes that many texels for each.
+   * layer's texture takes that many texels for each. `box` is what the
+   * layer is measured as where it is known (SceneList.boxes).
    */
   fitFilters(
     o: DisplayObject,
@@ -555,6 +566,7 @@ export class FilterLayers {
     filterUnits: number | null,
     drawing: boolean,
     textureLimit: number,
+    box: ArrayLike<number> | null = null,
   ): FilterPlan {
     if (plan.far) {
       // A blend shader's runs over its layer's whole rectangle, clear or not (kernelChain).
@@ -572,6 +584,7 @@ export class FilterLayers {
               filterUnits,
               drawing,
               textureLimit,
+              box,
             );
       if (covering) {
         return covering;
@@ -603,7 +616,7 @@ export class FilterLayers {
 
     // A draw for BitmapData's own plan, at its own units, which the stage's kept plan is not at.
     if (drawing) {
-      const planFor = { drawing: true, edges: plan.edges };
+      const planFor = { drawing: true, edges: plan.edges, boxed: plan.boxed };
       return planFilters(o.filters, unitsOf(filterUnits, scale), cap, plan, planFor) ?? plan;
     }
 

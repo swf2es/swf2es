@@ -8,6 +8,7 @@ import { ShapeObject } from "../display/shapeobject.js";
 import type { ShapeLayer } from "../display/shapes.js";
 import { TextLineObject } from "../display/textline.js";
 import { TextObject } from "../display/textobjects.js";
+import { drawnBy } from "./bitmap-box.js";
 
 // At most 128 KiB of pixels per view. A small output can still have a
 // large display list, so limit the work to check it too.
@@ -23,6 +24,8 @@ class Snapshot {
   width = 0;
   samples = 0;
   quality = "";
+  /** Whether for a SWF up to version 8, whose draws cut otherwise (drawnBy). */
+  old = false;
   /** The sum of the versions of the drawings in the tree, as saved. */
   inks = 0;
   pixels: Uint32Array = EMPTY;
@@ -179,6 +182,7 @@ export class SnapshotCache {
       slot.pixels.length !== width * height ||
       slot.samples !== samples ||
       slot.quality !== quality ||
+      slot.old !== drawnBy.old ||
       isProjective(m) ||
       !sameLinear(slot.matrix, m) ||
       slot.matrix.tx !== m.tx ||
@@ -234,6 +238,7 @@ export class SnapshotCache {
     slot.width = width;
     slot.samples = samples;
     slot.quality = quality;
+    slot.old = drawnBy.old;
     slot.inks = this.inks;
     if (slot.pixels.length === pixels.length) {
       slot.pixels.set(pixels);
