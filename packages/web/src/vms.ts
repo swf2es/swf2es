@@ -14,7 +14,7 @@ import { attribute } from "./dom.js";
 import { fetchFor } from "./fetching.js";
 import { fullScreenHost } from "./full-screen.js";
 import { log, logWarningOnce } from "./logging.js";
-import { fsCommandHost, pageAccess, pageInterface } from "./page-access.js";
+import { fsCommandHost, type PageAccess, pageAccess, pageInterface } from "./page-access.js";
 import type { Session } from "./session.js";
 
 /** The URLs a movie goes by. */
@@ -37,40 +37,22 @@ export function makeScripting(
   element: HTMLElement,
   session: Session,
   codegen: Codegen,
-  { url, base, pageUrl, opaqueUrl }: MovieUrls,
+  urls: MovieUrls,
   workerHost: WorkerHost | null,
   swfVersion: number,
 ): Scripting {
-  const access = pageAccess(element, pageUrl, opaqueUrl);
+  const access = pageAccess(element, urls);
+  const { air } = configuration();
   const scripting = new Scripting(codegen, {
-    url,
-    base: base ?? undefined,
-    parameters: parseFlashVars(attribute(element, "flashvars")),
-    fetch: fetchFor(session, access.offline),
-    loadPolicyFile: configuration().loadPolicyFile,
-    debugger: configuration().debugger,
+    ...movieOptions(element, session, urls, access),
     avm1Warnings: avm1Warnings(),
     memory: configuration().memory ?? null,
-    storage: configuration().storage ?? undefined,
-    sandboxType: session.air ? "application" : configuration().sandboxType,
     // An AIR application's: AIR's API, its application and its file system.
-    air: session.air !== null || !!configuration().air,
-    application: session.air?.application ?? configuration().air?.application,
-    fileSystem: session.air?.fileSystem ?? configuration().air?.fileSystem,
-    encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
-    socket: access.offline ? undefined : socketHost(logWarningOnce),
+    air: session.air !== null || !!air,
+    application: session.air?.application ?? air?.application,
+    fileSystem: session.air?.fileSystem ?? air?.fileSystem,
+    encryptedStore: session.air?.items ?? air?.encryptedStore,
     webSocket: webSocketHost(session, access.offline),
-    capture: captureHost(attribute(element, "allowcapture")?.toLowerCase() !== "false"),
-    navigate: access.internal ? null : undefined,
-    openPage: configuration().openPage,
-    fileHost: configuration().fileHost,
-    imageDecoding: configuration().imageDecoding,
-    decodeJpegXr: jpegXrDecode(logWarningOnce),
-    allowNetworking: access.networking,
-    externalInterface: pageInterface(element, session, access),
-    fsCommand: fsCommandHost(element, access),
-    onUncaught: (error) => session.report(error),
-    print: (line) => log("info", line),
     warn: (message) => log("warn", message),
     fullScreen: fullScreenHost(element, session),
     apiVersion: apiVersion(attribute(element, "apiversion"), configuration().apiVersion),
@@ -99,34 +81,55 @@ export function makeAvm1(
   element: HTMLElement,
   session: Session,
   codegen: Codegen,
-  { url, base, pageUrl, opaqueUrl }: MovieUrls,
+  urls: MovieUrls,
 ): Avm1 {
-  const access = pageAccess(element, pageUrl, opaqueUrl);
   return new Avm1(codegen, {
-    capture: captureHost(attribute(element, "allowcapture")?.toLowerCase() !== "false"),
-    url,
-    parameters: parseFlashVars(attribute(element, "flashvars")),
-    // Without a base of the page's, its own URL.
-    base: base ?? undefined,
-    // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
-    fetch: fetchFor(session, access.offline),
-    socket: access.offline ? undefined : socketHost(logWarningOnce),
-    allowNetworking: access.networking,
-    onUncaught: (error) => session.report(error),
-    print: (line) => log("info", line),
-    debugger: configuration().debugger,
+    ...movieOptions(element, session, urls, pageAccess(element, urls)),
     warnings: avm1Warnings(),
-    fsCommand: fsCommandHost(element, access),
-    navigate: access.internal ? null : undefined,
-    openPage: configuration().openPage,
-    fileHost: configuration().fileHost,
-    imageDecoding: configuration().imageDecoding,
-    decodeJpegXr: jpegXrDecode(logWarningOnce),
-    externalInterface: pageInterface(element, session, access),
-    storage: configuration().storage ?? undefined,
-    sandboxType: session.air ? "application" : configuration().sandboxType,
-    loadPolicyFile: configuration().loadPolicyFile,
   });
+}
+
+/**
+ * What both VMs are given. AVM1's XML, LoadVars and XMLSocket reach the
+ * network as an AS3 SWF's loads and sockets do.
+ */
+function movieOptions(
+  element: HTMLElement,
+  session: Session,
+  { url, base }: MovieUrls,
+  access: PageAccess,
+) {
+  const {
+    debugger: debug,
+    fileHost,
+    imageDecoding,
+    loadPolicyFile,
+    openPage,
+    sandboxType,
+    storage,
+  } = configuration();
+  return {
+    url,
+    base: base ?? undefined,
+    parameters: parseFlashVars(attribute(element, "flashvars")),
+    fetch: fetchFor(session, access.offline),
+    loadPolicyFile,
+    debugger: debug,
+    storage: storage ?? undefined,
+    sandboxType: session.air ? "application" : sandboxType,
+    socket: access.offline ? undefined : socketHost(logWarningOnce),
+    capture: captureHost(attribute(element, "allowcapture")?.toLowerCase() !== "false"),
+    navigate: access.internal ? null : undefined,
+    openPage,
+    fileHost,
+    imageDecoding,
+    decodeJpegXr: jpegXrDecode(logWarningOnce),
+    allowNetworking: access.networking,
+    externalInterface: pageInterface(element, session, access),
+    fsCommand: fsCommandHost(element, access),
+    onUncaught: (error: unknown) => session.report(error),
+    print: (line: string) => log("info", line),
+  };
 }
 
 /** The WebSocketHost for `session`: null when offline or auto-promoted AIR without opt-in. */

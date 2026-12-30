@@ -25,8 +25,7 @@ export interface PageAccess {
 /** What the element's attributes let a SWF reach of its page and the network. */
 export function pageAccess(
   element: HTMLElement,
-  pageUrl: string,
-  opaqueUrl: string | null,
+  { pageUrl, opaqueUrl }: { pageUrl: string; opaqueUrl: string | null },
 ): PageAccess {
   const access = attribute(element, "allowscriptaccess");
   // Flash's allowNetworking: "internal" takes the page's scripting and
