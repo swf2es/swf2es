@@ -5,12 +5,9 @@ import {
   type CompareMode,
   type Context3D,
   type CullFace,
-  compressedFormat,
   FRAGMENT_CONSTANTS,
-  MOST_CUBE,
   type Profile,
   type Program3D,
-  profileLimits,
   SAMPLER_FILTERS,
   SAMPLER_MIPS,
   SAMPLER_SLOTS,
@@ -20,7 +17,6 @@ import {
   type SamplerWrap,
   ScissorBoundsError,
   type StencilAction,
-  TEXEL_BYTES,
   type Texture3D,
   TextureBindingError,
   type TextureFormat,
@@ -31,16 +27,16 @@ import {
   VertexOffsetError,
 } from "../backend.js";
 import { GlState } from "../device/state.js";
-import { blockBytes, type DxtEncoder } from "../dxt.js";
+import type { DxtEncoder } from "../dxt.js";
 import { Context3DError } from "../errors.js";
 
 import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from "./back-buffer.js";
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
 import { clearBuffers } from "./clearing.js";
-import { attachOutputs, detachOutputs, outputMask, selectColorOutput } from "./color-outputs.js";
+import { attachOutputs, selectColorOutput } from "./color-outputs.js";
 import { constants, uploadConstants, writeConstants } from "./constants.js";
 import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
-import { releaseMultisample, seedTarget, targetFramebuffer } from "./multisample.js";
+import { seedTarget, targetFramebuffer } from "./multisample.js";
 import {
   allocateProgram,
   type CopyProgram,
@@ -49,7 +45,7 @@ import {
 } from "./programs.js";
 import { readBackBuffer } from "./readback.js";
 import { samplerOf } from "./samplers.js";
-import { applyScissor, placeScissor } from "./scissor.js";
+import { placeScissor } from "./scissor.js";
 import {
   BLEND_FUNCTIONS,
   DEPTH_FUNCTIONS,
@@ -58,8 +54,7 @@ import {
   StencilState,
 } from "./state.js";
 import { changedTarget, halveDrawn, selectRenderTarget } from "./targets.js";
-import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
-import { storageFormat, type TextureState } from "./textures.js";
+import { allocateTexture, type TextureState } from "./textures.js";
 import { validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
 
@@ -113,10 +108,14 @@ export class WebGLContext3D implements Context3D {
   readonly programs = new Map<Program3D, ProgramState>();
   /** @internal */
   readonly textures = new Map<Texture3D, TextureState>();
-  private readonly textureCounts = new Float64Array(3);
-  private readonly textureQuotaBytes = new Float64Array(3);
-  private readonly textureOwners = new WeakSet<Texture3D>();
-  private textureBytes = 0;
+  /** @internal */
+  readonly textureCounts = new Float64Array(3);
+  /** @internal */
+  readonly textureQuotaBytes = new Float64Array(3);
+  /** @internal */
+  readonly textureOwners = new WeakSet<Texture3D>();
+  /** @internal */
+  textureBytes = 0;
   /** @internal */
   targetDepthBytes = 0;
   /** @internal */
@@ -145,8 +144,10 @@ export class WebGLContext3D implements Context3D {
   outputsBound = false;
   /** @internal */
   floatTargets: boolean | undefined;
-  private readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
-  private textureMask = 0;
+  /** @internal */
+  readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
+  /** @internal */
+  textureMask = 0;
   /** @internal */
   readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
   // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
@@ -154,7 +155,8 @@ export class WebGLContext3D implements Context3D {
   readonly samplerStates = new Uint8Array(16);
   /** @internal */
   anisotropy: EXT_texture_filter_anisotropic | null | undefined;
-  private s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
+  /** @internal */
+  s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
   /** @internal */
   maxAnisotropy = 1;
   /** @internal */
@@ -229,7 +231,8 @@ export class WebGLContext3D implements Context3D {
   private readonly budgets: ReturnType<typeof resourceLimits>;
   /** @internal */
   ignoreResourceLimits = false;
-  private rectangleLimit: number | undefined;
+  /** @internal */
+  rectangleLimit: number | undefined;
 
   /** @internal */
   get limits(): Readonly<WebGLContext3DLimits> {
@@ -240,7 +243,8 @@ export class WebGLContext3D implements Context3D {
     this.ignoreResourceLimits = ignore;
   }
 
-  private dxtEncoder: DxtEncoder | null = null;
+  /** @internal */
+  dxtEncoder: DxtEncoder | null = null;
 
   /** The host's whole-level encoder; a refusal retains the TypeScript path. */
   setDxtEncoder(encoder: DxtEncoder): void {
@@ -571,281 +575,11 @@ export class WebGLContext3D implements Context3D {
     format: TextureFormat = "bgra",
     streaming = 0,
   ): Texture3D {
-    return this.allocateTexture(width, height, cube, false, format, streaming);
+    return allocateTexture(this, width, height, cube, false, format, streaming);
   }
 
   createRectangleTexture(width: number, height: number, format: TextureFormat = "bgra"): Texture3D {
-    return this.allocateTexture(width, height, false, true, format);
-  }
-
-  /** GL's internal format for a compressed texture's S3TC, or 0 where the context takes none. */
-  private s3tcFormat(format: TextureFormat): number {
-    if (this.s3tc === undefined) {
-      this.s3tc = this.gl.getExtension("WEBGL_compressed_texture_s3tc");
-    }
-    if (!this.s3tc || !compressedFormat(format)) {
-      return 0;
-    }
-
-    // AIR's DXT1 has DXT1's one bit of alpha: a block of three colours has transparent black.
-    return format === "compressed"
-      ? this.s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
-      : this.s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT;
-  }
-
-  /**
-   * Bytes a mip chain of `format` takes, its faces' every level: S3TC's
-   * blocks for a compressed texture whatever its storage, as AIR counts
-   * them, so that a GPU without S3TC allocates no less than one with it.
-   */
-  private chainBytes(
-    width: number,
-    height: number,
-    levels: number,
-    faces: number,
-    format: TextureFormat,
-  ): number {
-    let size = 0;
-    for (let level = 0; level < levels; level++) {
-      const w = Math.max(1, width >> level);
-      const h = Math.max(1, height >> level);
-      size += compressedFormat(format)
-        ? blockBytes(w, h, format === "compressedAlpha")
-        : w * h * (TEXEL_BYTES[format] ?? 4);
-    }
-
-    return size * faces;
-  }
-
-  private allocateTexture(
-    width: number,
-    height: number,
-    cube: boolean,
-    rectangle: boolean,
-    format: TextureFormat,
-    streaming = 0,
-  ): Texture3D {
-    this.alive();
-    const limits = profileLimits(this.profile);
-    const most = rectangle ? limits.rectangleSize : limits.textureSize;
-    const relaxed = this.ignoreResourceLimits && most !== 0;
-    range(1, width - 1, relaxed ? 0x7fffffff : most);
-    range(1, height - 1, relaxed ? 0x7fffffff : most);
-    if (cube && width !== height) {
-      throw new Context3DError("textureShape", "Context3D cube faces must be square");
-    }
-    if (!relaxed && cube && width > MOST_CUBE) {
-      throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
-    }
-
-    const faces = cube ? 6 : 1;
-    const levels = rectangle ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
-    range(streaming, 1, levels);
-    if (!rectangle && ((width & (width - 1)) !== 0 || (height & (height - 1)) !== 0)) {
-      throw new Context3DError(
-        "texturePowerOfTwo",
-        "Context3D texture size must be a power of two",
-      );
-    }
-    const oversized = width > most || height > most || (cube && width > MOST_CUBE);
-    if (relaxed && oversized) {
-      // AIR can back larger rectangles. For mipped and cube textures it reports a
-      // texture creation failure at the profile's backing size even with quotas off.
-      if (rectangle) {
-        this.rectangleLimit ??= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
-      }
-      if (!rectangle || Math.max(width, height) > (this.rectangleLimit ?? 0)) {
-        throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
-      }
-    }
-    if (compressedFormat(format) && rectangle) {
-      throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
-    }
-
-    const gl = this.gl;
-    // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
-    const blocks = width >= 4 && height >= 4;
-    const storage = (blocks && this.s3tcFormat(format)) || storageFormat(gl, format);
-    const size = this.chainBytes(width, height, levels, faces, format);
-    const kind = cube ? 2 : rectangle ? 1 : 0;
-    const countLimit = cube
-      ? this.limits.maxCubeTextures
-      : rectangle
-        ? this.limits.maxRectangleTextures
-        : this.limits.max2DTextures;
-    const byteLimit = cube
-      ? this.limits.maxCubeTextureBytes
-      : rectangle
-        ? this.limits.maxRectangleTextureBytes
-        : this.limits.max2DTextureBytes;
-    // AIR reserves half the base size for mips, independently of the exact
-    // chain storage, and charges DXT1 an eighth of BGRA and DXT5 a quarter.
-    const quotaBytes =
-      (width * height * faces * (rectangle ? 4 : 6) * (TEXEL_BYTES[format] ?? 4)) /
-      4 /
-      (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1);
-    if (
-      this.textures.size >= this.limits.maxTextures ||
-      this.textureCounts[kind] >= countLimit ||
-      this.textureQuotaBytes[kind] + quotaBytes > byteLimit ||
-      this.textureBytes + size > this.limits.maxTextureBytes
-    ) {
-      throw new Context3DError("limit", "Context3D experiment: texture count or memory limit");
-    }
-
-    const handle = gl.createTexture();
-    if (!handle) {
-      throw new Context3DError("textureAllocation", "Context3D experiment: cannot create texture");
-    }
-
-    this.texturesApplied[0] = 0;
-    gl.activeTexture(gl.TEXTURE0);
-    const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-    gl.bindTexture(target, handle);
-    gl.texStorage2D(target, levels, storage, width, height);
-    if (oversized && !gl.getTexParameter(target, gl.TEXTURE_IMMUTABLE_FORMAT)) {
-      gl.deleteTexture(handle);
-      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
-    }
-
-    const state: TextureState = {
-      handle,
-      storage,
-      bytes: new Uint8Array(0),
-      uploaded: new Uint16Array(faces),
-      framebuffer: null,
-      depthBuffer: null,
-      dirty: false,
-      halvingDue: false,
-      mipsRead: false,
-      face: 0,
-      mipFramebuffer: null,
-      depthAttached: false,
-      multisample: null,
-      samples: 0,
-      antiAlias: 0,
-      outputs: 0,
-      output: false,
-      base: 0,
-    };
-    const texture: Texture3D = {
-      width,
-      height,
-      levels,
-      cube,
-      rectangle,
-      format,
-      streaming,
-      upload: (pixels, level = 0, face = 0, sourceWidth, sourceHeight) => {
-        this.alive();
-        this.textureState(texture);
-        halveDrawn(this, state, 0);
-        try {
-          uploadTexture(
-            gl,
-            texture,
-            state,
-            pixels,
-            level,
-            face,
-            sourceWidth,
-            sourceHeight,
-            this.dxtEncoder,
-          );
-        } finally {
-          // An encoder can draw before the upload replaces unit zero's binding.
-          this.texturesApplied[0] = 0;
-        }
-      },
-      uploadBytes: (data, offset, level = 0, face = 0) => {
-        this.alive();
-        this.textureState(texture);
-        halveDrawn(this, state, 0);
-        try {
-          uploadTextureBytes(gl, texture, state, data, offset, level, face, this.dxtEncoder);
-        } finally {
-          this.texturesApplied[0] = 0;
-        }
-      },
-      uploadCompressed: (blocks, level = 0, face = 0) => {
-        this.alive();
-        this.textureState(texture);
-        if (!compressedFormat(format)) {
-          throw new Context3DError(
-            "textureUpload",
-            "Context3D experiment: uncompressed texture given blocks",
-          );
-        }
-
-        try {
-          uploadCompressedLevel(gl, texture, state, blocks, level, face);
-        } finally {
-          this.texturesApplied[0] = 0;
-        }
-      },
-      dispose: () => {
-        if (!this.textures.delete(texture)) {
-          return;
-        }
-
-        this.textureCounts[kind]--;
-        this.drawState.forget();
-        this.textureQuotaBytes[kind] -= quotaBytes;
-
-        if (this.renderTexture === texture) {
-          this.renderTexture = null;
-          this.renderDepth = false;
-          this.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-          gl.frontFace(gl.CW);
-          applyScissor(this);
-        }
-        gl.deleteFramebuffer(state.framebuffer);
-        gl.deleteFramebuffer(state.mipFramebuffer);
-        gl.deleteRenderbuffer(state.depthBuffer);
-        if (state.multisample) {
-          releaseMultisample(this, texture, state.multisample);
-          state.multisample = null;
-        }
-        if (state.depthBuffer) {
-          this.targetDepthBytes -= width * height * 4;
-        }
-        state.framebuffer = null;
-        state.mipFramebuffer = null;
-        state.depthBuffer = null;
-
-        for (let i = 0; i < this.outputs.length; i++) {
-          if (this.outputs[i] === texture) {
-            this.outputs[i] = null;
-            this.outputsChanged = true;
-            this.outputsBound = outputMask(this) !== 0;
-          }
-        }
-        if (state.output) {
-          detachOutputs(this);
-        }
-        for (let i = 0; i < this.textureSlots.length; i++) {
-          if (this.textureSlots[i] === texture) {
-            this.texturesApplied[i] = 0;
-            this.textureSlots[i] = null;
-            this.textureMask &= ~(1 << i);
-            gl.activeTexture(gl.TEXTURE0 + i);
-            gl.bindTexture(target, null);
-            gl.bindSampler(i, null);
-          }
-        }
-
-        gl.deleteTexture(handle);
-        state.bytes = new Uint8Array(0);
-        this.textureBytes -= size;
-      },
-    };
-    this.textures.set(texture, state);
-    this.textureCounts[kind]++;
-    this.textureQuotaBytes[kind] += quotaBytes;
-    this.textureOwners.add(texture);
-    this.textureBytes += size;
-
-    return texture;
+    return allocateTexture(this, width, height, false, true, format);
   }
 
   /** @internal */
