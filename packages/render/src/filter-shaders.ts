@@ -206,6 +206,7 @@ out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform sampler2D uBlurred;
 uniform highp vec4 uInputSize;
+uniform highp vec4 uInputPixel;
 uniform vec3 uHighlight;
 uniform vec3 uShadow;
 uniform float uHighlightAlpha;
@@ -216,9 +217,8 @@ uniform float uType;
 uniform float uKnockout;
 ${PLACE}
 void main(void) {
-  // Keep source samples sharp; the bevel reads alpha at a stage pixel's centre.
-  vec2 at = (floor(vTextureCoord * uInputSize.xy) + 0.5) * uInputSize.zw;
-  vec4 src = texture(uTexture, vTextureCoord);
+  vec2 at = (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw;
+  vec4 src = texture(uTexture, at);
   vec2 step_ = uOffset * uInputSize.zw;
   // In 255ths, each read truncated, as adl's are.
   float on = floor(texture(uBlurred, at + step_).a * 255.0 + 0.001);
@@ -244,6 +244,7 @@ uniform sampler2D uTexture;
 uniform sampler2D uBlurred;
 uniform sampler2D uGradient;
 uniform highp vec4 uInputSize;
+uniform highp vec4 uInputPixel;
 uniform float uStrength;
 uniform vec2 uOffset;
 uniform float uType;
@@ -255,13 +256,13 @@ float alphaAt(vec2 at) {
   return floor(texture(uBlurred, at).a * 255.0 + 0.001);
 }
 void main(void) {
-  vec2 p = floor(vTextureCoord * uInputSize.xy) + 0.5;
+  vec2 p = floor(vTextureCoord * uInputPixel.xy) + 0.5;
   // Past the filter's rect it draws nothing, though its gradient may have colour at 0.
   if (any(lessThan(p, uRegion.xy)) || any(greaterThanEqual(p, uRegion.zw))) {
     finalColor = vec4(0.0);
     return;
   }
-  vec2 at = p * uInputSize.zw;
+  vec2 at = p * uInputPixel.zw;
   vec4 src = texture(uTexture, at);
   vec2 step_ = uOffset * uInputSize.zw;
   float index;
@@ -289,7 +290,7 @@ export const DISPLACE = `in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform sampler2D uMap;
-uniform highp vec4 uInputSize;
+uniform highp vec4 uInputPixel;
 uniform vec4 uBox;
 uniform vec4 uMapAt;
 uniform vec4 uComponentX;
@@ -313,11 +314,11 @@ vec4 read(vec2 at, vec2 own) {
       return uColor;
     }
   }
-  return texture(uTexture, (uBox.xy + i + 0.5) * uInputSize.zw);
+  return texture(uTexture, (uBox.xy + i + 0.5) * uInputPixel.zw);
 }
 void main(void) {
-  vec2 p = floor(vTextureCoord * uInputSize.xy);
-  vec4 own = texture(uTexture, (p + 0.5) * uInputSize.zw);
+  vec2 p = floor(vTextureCoord * uInputPixel.xy);
+  vec4 own = texture(uTexture, (p + 0.5) * uInputPixel.zw);
   vec2 m = p - uMapAt.xy;
   if (any(lessThan(p, uBox.xy)) || any(greaterThanEqual(p, uBox.zw))) {
     bool near = all(greaterThanEqual(p, uBox.xy - uGrow)) && all(lessThan(p, uBox.zw + uGrow));
@@ -450,7 +451,7 @@ void main(void) {
 export const CONVOLUTION = `in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
-uniform highp vec4 uInputSize;
+uniform highp vec4 uInputPixel;
 uniform highp sampler2D uWeights;
 uniform vec2 uSize;
 uniform vec4 uBox;
@@ -465,12 +466,11 @@ vec4 straight(vec2 p) {
     if (uClamp < 0.5) { return uEdge; }
     p = clamp(p, floor(uBox.xy) + 0.5, floor(uBox.zw) - 0.5);
   }
-  vec4 c = texture(uTexture, p * uInputSize.zw);
+  vec4 c = texture(uTexture, p * uInputPixel.zw);
   return c.a > 0.0 ? floor(vec4(c.rgb / c.a, c.a) * 255.0 + 0.5) : vec4(0.0);
 }
 void main(void) {
-  // The pixel's centre, which all its texels read alike, as adl's one pixel.
-  vec2 p = floor(vTextureCoord * uInputSize.xy) + 0.5;
+  vec2 p = floor(vTextureCoord * uInputPixel.xy) + 0.5;
   vec2 reach = floor(uSize * 0.5);
   if (any(lessThan(p, uBox.xy - reach)) || any(greaterThanEqual(p, uBox.zw + reach))) {
     finalColor = vec4(0.0);

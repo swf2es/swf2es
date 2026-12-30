@@ -470,6 +470,42 @@ test("the displacement kernel reads a thin map wider than a raster fill accepts"
   kernel.dispose();
 });
 
+test("a displacement on a stage shown larger reads its map as much larger", (t) => {
+  const kernel = new BitmapKernel();
+  const displace = t.mock.method(kernel, "displace");
+  const pixels = objectPixels(random(SEED), 5, 4);
+  const map = new BitmapStore(5, 4, true, 0);
+  map.texels.set(pixels);
+  const f = filterDefaults("displacementMap");
+  f.mapBitmap = { $store: map };
+  f.mapPoint = [-1, 1];
+  f.componentX = 1;
+  f.scaleX = 4;
+  const plan = planFilters([f], 3, 0);
+  assert.ok(plan);
+  const [pass] = plan.passes;
+  const filters = new Filters();
+  const textures = new Textures();
+  filters.add(pass.kind, pass.values, textures.add(5, 4, rgbaOf(pixels)).id);
+  const chain = filters.close();
+  assert.ok(chainRuns(filters, chain, textures, undefined, 3));
+  assert.ok(runChain(kernel, filters, chain, textures, new Uint32Array(18 * 15), 18, 15));
+  const call = displace.mock.calls.at(-1);
+  assert.ok(call);
+  const [, , , filter, input] = call.arguments;
+  // The three texels of its first column lie left of the layer.
+  assert.deepEqual([filter.mapPoint, filter.scaleX, filter.scaleY], [[0, 3], 12, 0]);
+  assert.deepEqual([input?.width, input?.height], [12, 12]);
+  for (let y = 0; y < 12; y++) {
+    for (let x = 0; x < 12; x++) {
+      const texel = pixels[Math.floor(y / 3) * 5 + Math.floor(x / 3) + 1];
+      assert.equal(input?.pixels[y * 12 + x], texel, `(${x}, ${y})`);
+    }
+  }
+
+  kernel.dispose();
+});
+
 test("a displacement copies only the map texels the layer can read", (t) => {
   const kernel = new BitmapKernel();
   const displace = t.mock.method(kernel, "displace");

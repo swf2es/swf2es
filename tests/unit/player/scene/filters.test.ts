@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type PbjKernel, PbjOp } from "@swf2es/format";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   type Filter,
   type FilterKind,
   filterDefaults,
   paddingCap,
 } from "../../../../packages/player/dist/display/filters.js";
-import { needsBitmapEdges, planFilters } from "../../../../packages/player/dist/scene/filters.js";
+import {
+  needsBitmapEdges,
+  planFilters,
+  texelsOf,
+} from "../../../../packages/player/dist/scene/filters.js";
 import {
   BEVEL,
   BLUR,
@@ -187,6 +192,50 @@ test("a gradient filter planned again keeps its texture where its colours are th
     first,
   );
   assert.equal(recoloured?.passes[0].texture, null);
+});
+
+test("a convolution reaches as many of the pixels it runs at, whatever the stage's scale", () => {
+  const convolution = { ...filterDefaults("convolution"), matrixX: 7, matrixY: 5 };
+  convolution.matrix = new Array(35).fill(1);
+  const color = filterDefaults("colorMatrix");
+  color.matrix = [...color.matrix.slice(0, 19), 10];
+  const at = (units: number, texels: number) => {
+    const plan = planFilters([convolution, color], units, Number.POSITIVE_INFINITY, null, {
+      texels,
+    });
+    assert.ok(plan);
+    // How far the convolution grew the object: the colour matrix's box.
+    return [plan.padding, ...plan.passes[1].values.slice(20, 24)].map((v) => Math.fround(v));
+  };
+
+  assert.deepEqual(at(1, 1), [4, 1, 2, 1, 2]);
+  // A host that shows the stage twice as large by its scale, a unit a pixel still.
+  assert.deepEqual(at(2, 1), [4, 1, 2, 1, 2]);
+  // By its resolution, 2 pixels to a unit, and one that shows it at half its size.
+  assert.deepEqual(at(1, 2), [3, 1.5, 2, 1.5, 2]);
+  assert.deepEqual(at(1, 0.5), [7, 1, 3, 1, 3]);
+  assert.equal(texelsOf([convolution], 6, 2), 3);
+  assert.equal(texelsOf([color], 6, 2), 1);
+});
+
+test("a displacement's moves, map and growth are as much larger as the stage", () => {
+  const f = {
+    ...filterDefaults("displacementMap"),
+    mapBitmap: { $store: new BitmapStore(20, 10, false, 0xff808080) },
+    mapPoint: [3, -4] as [number, number],
+    scaleX: 8,
+    scaleY: -6,
+    mode: "color",
+  };
+  const values = (units: number) => {
+    const plan = planFilters([f], units);
+    assert.ok(plan);
+    const v = Array.from(plan.passes[0].values);
+    return [plan.padding, ...v.slice(8, 10), ...v.slice(15, 17), ...v.slice(21, 25)];
+  };
+
+  assert.deepEqual(values(1), [5, 8, -6, 4, 3, 3, -4, 20, 10]);
+  assert.deepEqual(values(3), [13, 24, -18, 12, 9, 9, -12, 60, 30]);
 });
 
 test("a displacement map with no map leaves the object be", () => {

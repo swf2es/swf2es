@@ -84,6 +84,8 @@ export interface FilterPlan {
   edges: BitmapEdges;
   /** Whether for a layer that covers that bitmap as it is (PlanFor). */
   boxed: boolean;
+  /** The pixels they run at to a unit, where they go by them (PlanFor). */
+  texels: number;
   /** Whether one is cast so far that their layer covers what can show alone (castCover). */
   far: boolean;
   /** That layer's rectangle, in target pixels: x, y, width and height; null for a padded one. */
@@ -101,6 +103,12 @@ export interface PlanFor {
   edges?: BitmapEdges;
   /** Whether the layer covers that bitmap as it is, no pixel past it (SceneList.boxes). */
   boxed?: boolean;
+  /**
+   * The pixels the filters run at to a unit of the target (texelsOf): a
+   * convolution's matrix is of those, so that its reach in units is as
+   * much less.
+   */
+  texels?: number;
   /**
    * How far in from the layer's left, top, right and bottom edges the
    * object lies, in units, where it is not their padding: a layer that
@@ -178,6 +186,7 @@ export function planFilters(
   planFor: PlanFor = {},
 ): FilterPlan | null {
   const drawing = planFor.drawing ?? false;
+  const texels = planFor.texels ?? 1;
   // adl's bitmap of a Shape reaches a pixel past the object right and down, and a container's
   // past it where a Shape in it reaches its edge: past the layer's rectangle, which it pads for.
   const edges = planFor.edges ?? NO_EDGES;
@@ -188,8 +197,8 @@ export function planFilters(
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      const wanted = paddingOf(kind, record, units, extra, drawing);
-      differsInDraws ||= wanted !== paddingOf(kind, record, units, extra, !drawing);
+      const wanted = paddingOf(kind, record, units, texels, extra, drawing);
+      differsInDraws ||= wanted !== paddingOf(kind, record, units, texels, extra, !drawing);
       planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0, box: [] });
     }
   }
@@ -225,8 +234,8 @@ export function planFilters(
     p.box = grown.map((g, side) => (planFor.sides ? planFor.sides[side] : inset) - g);
     differsInDraws ||=
       p.kind === GRADIENT || (readsBox(p.kind) && grown.some((g, side) => g !== other[side]));
-    const growth = growthOf(p, units, drawing);
-    const otherGrowth = growthOf(p, units, !drawing);
+    const growth = growthOf(p, units, texels, drawing);
+    const otherGrowth = growthOf(p, units, texels, !drawing);
     for (let side = 0; side < 4; side++) {
       grown[side] += growth[side];
       other[side] += otherGrowth[side];
@@ -250,9 +259,30 @@ export function planFilters(
     differsInDraws,
     edges,
     boxed: planFor.boxed ?? false,
+    texels,
     far: castsFar(passes),
     cover: null,
   };
+}
+
+/**
+ * The pixels `records` run at to a unit, for planFilters, at `resolution`
+ * of them and `units` to a stage pixel: 1 where none is a convolution, as
+ * the others go by units alone and their plan is the same at any.
+ */
+export function texelsOf(
+  records: readonly FilterRecord[],
+  resolution: number,
+  units: number,
+): number {
+  for (const f of records) {
+    if (f.kind === "convolution") {
+      const texels = resolution / units;
+      return Number.isFinite(texels) && texels > 0 ? texels : 1;
+    }
+  }
+
+  return 1;
 }
 
 /** Whether a filter of `kind` reads its box (Planned.box): where its input lies in the layer. */
@@ -279,7 +309,7 @@ export function filtersPadding(records: readonly FilterRecord[], units: number, 
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      padding += paddingOf(kind, record, units, extra, true);
+      padding += paddingOf(kind, record, units, 1, extra, true);
     }
   }
 
@@ -426,6 +456,7 @@ function paddingOf(
   kind: number,
   f: FilterRecord,
   units: number,
+  texels: number,
   extra: number,
   drawing: boolean,
 ): number {
@@ -451,10 +482,10 @@ function paddingOf(
 
       break;
     case CONVOLUTION:
-      return Math.max(f.matrixX >> 1, f.matrixY >> 1) + 1;
+      return Math.ceil(Math.max(f.matrixX >> 1, f.matrixY >> 1) / texels) + 1;
     case DISPLACEMENT:
       // Its colour mode's fill round the object, and the pixel right and down adl's bitmap has.
-      return Math.max(...displacementGrowth(f)) + 1;
+      return Math.ceil(Math.max(...displacementGrowth(f)) * units) + 1;
     case SHADER:
       reach = Math.max(...f.extensions);
       break;
@@ -476,7 +507,7 @@ function paddingOf(
  * taps' reach, a ShaderFilter's by its extensions, each its side, an inner
  * one's and a colour matrix by nothing, the rest by their padding.
  */
-function growthOf(p: Planned, units: number, drawing: boolean): number[] {
+function growthOf(p: Planned, units: number, texels: number, drawing: boolean): number[] {
   switch (p.kind) {
     case COLOR_MATRIX:
       return [0, 0, 0, 0];
@@ -495,7 +526,7 @@ function growthOf(p: Planned, units: number, drawing: boolean): number[] {
       });
     case CONVOLUTION: {
       const reach = [p.record.matrixX >> 1, p.record.matrixY >> 1];
-      return [0, 1, 0, 1].map((axis) => Math.min(p.padding, Math.ceil(reach[axis] * units) || 0));
+      return [0, 1, 0, 1].map((axis) => Math.min(p.padding, reach[axis] / texels || 0));
     }
 
     case SHADER:
@@ -630,17 +661,17 @@ function passOf(
       pass.values = Float32Array.from([
         ...channelWeights(f.componentX),
         ...channelWeights(f.componentY),
-        f.scaleX || 0,
-        f.scaleY || 0,
+        (f.scaleX || 0) * units,
+        (f.scaleY || 0) * units,
         ["wrap", "clamp", "ignore", "color"].indexOf(f.mode),
         ...rgb(f.color).map((c) => c * alpha),
         alpha,
-        ...displacementGrowth(f),
+        ...displacementGrowth(f).map((g) => g * units),
         ...plainBox,
-        f.mapPoint[0],
-        f.mapPoint[1],
-        map.width,
-        map.height,
+        f.mapPoint[0] * units,
+        f.mapPoint[1] * units,
+        map.width * units,
+        map.height * units,
       ]);
       pass.map = map;
       break;

@@ -198,8 +198,8 @@ export class RenderView implements Drawer {
   /**
    * Screen pixels a stage pixel, which hairlines will be drawn a pixel of; the scale's if null.
    * Set, it also says that the host averages each screen pixel's canvas pixels down, as the test
-   * page draws Flash's grid: where it is 1, the scale 1 and the resolution a power of two, filters
-   * run at the screen's pixels, each filtered layer halved to them first (Target.filterPixel). The
+   * page draws Flash's grid: where the scale is 1 and those are a power of two a side, filters run
+   * at the screen's pixels, each filtered layer halved to them first (Target.filterPixel). The
    * web element sets none, its multisampled layers resolved to its pixels before they are filtered.
    */
   screenScale: number | null = null;
@@ -879,8 +879,7 @@ export class RenderView implements Drawer {
     // black where Flash's pixel took the glow's colour, 23 a channel off.
     const pixel = target.pixel;
     target.filterPixel =
-      this.scale === this.screenScale &&
-      (this.scale === 1 || !this.webgl) &&
+      (this.scale === 1 || (this.scale === this.screenScale && !this.webgl)) &&
       pixel > 1 &&
       Number.isInteger(Math.log2(pixel)) &&
       target.width % pixel === 0 &&

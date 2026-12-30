@@ -792,6 +792,21 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Bevels, gradient filters, displacement maps and convolutions on an
+    // enlarged stage (scripts/EnlargedFilters.as), which blocks of a stage
+    // pixel showed in.
+    name: "enlarged-filters",
+    swf: (abc) => bare(abc, 2, "EnlargedFilters", 300, 220),
+    script: "EnlargedFilters",
+    frames: 2,
+    capture: [2],
+    zoom: 3,
+    shown: true,
+    flash: (abc) => bare(abc, 2, "EnlargedFilters", 900, 660),
+    tolerance: 12,
+    maxOutliers: 0,
+  },
+  {
     // A filtered submenu, batched as a group of its own, shown beside the
     // filtered menu it is a child of (scripts/FilterMenu.as).
     name: "filter-menu",

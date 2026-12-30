@@ -373,8 +373,8 @@ function gradient(
   const units = v[at + 3];
   const x0 = Math.max(0, pixelEdge(v[at + 10] - v[at + 14] * units));
   const y0 = Math.max(0, pixelEdge(v[at + 11] - v[at + 15] * units));
-  const x1 = Math.min(width, pixelEdge(width - v[at + 12] + units + v[at + 16] * units));
-  const y1 = Math.min(height, pixelEdge(height - v[at + 13] + units + v[at + 17] * units));
+  const x1 = Math.min(width, pixelEdge(width - v[at + 12] + 1 + v[at + 16] * units));
+  const y1 = Math.min(height, pixelEdge(height - v[at + 13] + 1 + v[at + 17] * units));
   if (!(x1 > x0 && y1 > y0)) {
     return out;
   }
@@ -487,19 +487,8 @@ function convolution(
   // to an empty axis selects its upper bound, the texel before the end.
   const clamp = v[at + 9] > 0.5;
   let input: BitmapSource;
-  let border = false;
   if (box.width > 0 && box.height > 0) {
-    // At a fractional scale a centre can be inside uBox but beyond
-    // floor(uBox.zw). A tap outside clamps BOTH axes to that floor.
-    // Supply one row and column of such taps, repeated by the kernel.
-    const right = Math.floor(Math.fround(width - v[at + 13]));
-    const bottom = Math.floor(Math.fround(height - v[at + 14]));
-    border = clamp && (box.x + box.width > right || box.y + box.height > bottom);
-    input = cut(source, box, border ? { right, bottom } : null);
-    if (border) {
-      area.x++;
-      area.y++;
-    }
+    input = cut(source, box);
   } else if (clamp) {
     input = cut(source, {
       x: box.width > 0 ? box.x : Math.max(0, box.x + box.width - 1),
@@ -530,7 +519,6 @@ function convolution(
       preserveAlpha: v[at + 10] > 0.5,
     },
     true,
-    border,
   );
   if (!convolved) {
     return null;
@@ -583,7 +571,7 @@ function displacement(
     const color =
       ((a << 24) | (byteOf(v[at + 11]) << 16) | (byteOf(v[at + 12]) << 8) | byteOf(v[at + 13])) >>>
       0;
-    fillRing(out, width, height, box, v[at + 15], v[at + 16], color);
+    fillRing(out, width, height, box, pixelEdge(v[at + 15]), pixelEdge(v[at + 16]), color);
   }
 
   if (box.width <= 0 || box.height <= 0 || box.x >= width || box.y >= height) {
@@ -608,16 +596,21 @@ function displacement(
   // Each output pixel reads just the map texel at its offset from the
   // map point. Convert only those texels, moving the point along by the
   // rows and columns cut from the start. A point off the layer in either
-  // direction may leave no map at all.
-  let px = v[at + 21];
-  let py = v[at + 22];
+  // direction may leave no map at all. On a stage shown larger the map is
+  // as much larger, its size the record's.
+  let px = pixelEdge(v[at + 21]);
+  let py = pixelEdge(v[at + 22]);
   const sx = Math.max(0, -px);
   const sy = Math.max(0, -py);
-  const w = Math.min(data.width - sx, area.width - Math.max(0, px));
-  const h = Math.min(data.height - sy, area.height - Math.max(0, py));
+  const w = Math.min(Math.ceil(v[at + 23]) - sx, area.width - Math.max(0, px));
+  const h = Math.min(Math.ceil(v[at + 24]) - sy, area.height - Math.max(0, py));
   let map: BitmapSource | null = null;
-  if (w > 0 && h > 0 && Number.isInteger(px) && Number.isInteger(py)) {
-    map = { width: w, height: h, transparent: true, pixels: wordsOf(data, w, h, sx, sy) };
+  if (w > 0 && h > 0) {
+    const pixels =
+      v[at + 23] === data.width && v[at + 24] === data.height
+        ? wordsOf(data, w, h, sx, sy)
+        : enlarged(data, w, h, sx, sy, v[at + 23], v[at + 24]);
+    map = { width: w, height: h, transparent: true, pixels };
     px += sx;
     py += sy;
   }
@@ -656,6 +649,46 @@ function channelOf(v: Float32Array, at: number): number {
   }
 
   return 0;
+}
+
+/**
+ * `width` by `height` pixels of `data` shown at `across` by `down`, from
+ * (x, y) of that on: each the texel its centre lies on, as the GPU's pass
+ * reads them.
+ */
+function enlarged(
+  data: TextureData,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  across: number,
+  down: number,
+): Uint32Array {
+  const words = new Uint32Array(width * height);
+  const texel = (at: number, size: number, shown: number) =>
+    Math.min(size - 1, Math.floor(((at + 0.5) / shown) * size));
+  const columns = new Uint32Array(width);
+  for (let i = 0; i < width; i++) {
+    columns[i] = texel(x + i, data.width, across);
+  }
+
+  let known = -1;
+  for (let j = 0; j < height; j++) {
+    const row = texel(y + j, data.height, down);
+    if (row === known) {
+      words.copyWithin(j * width, (j - 1) * width, j * width);
+      continue;
+    }
+
+    known = row;
+    const line = wordsOf(data, data.width, 1, 0, row);
+    for (let i = 0; i < width; i++) {
+      words[j * width + i] = line[columns[i]];
+    }
+  }
+
+  return words;
 }
 
 /** `color` over `box` grown by (gx, gy) within the layer, past `box`. */
@@ -717,11 +750,7 @@ function boxOf(
  * extra pixel reads clear in the unused margin, or the nearest texel if
  * the layer fills the texture (webgl/filters.ts, withinRects).
  */
-function cut(
-  source: BitmapSource,
-  rect: BitmapRect,
-  border: { right: number; bottom: number } | null = null,
-): BitmapSource {
+function cut(source: BitmapSource, rect: BitmapRect): BitmapSource {
   const { width, height, pixels } = source;
   const across = layerSide(width);
   const down = layerSide(height);
@@ -729,19 +758,17 @@ function cut(
   const top = Math.min(rect.y, down - 1);
   const w = Math.max(0, Math.min(rect.width, width - x));
   const h = Math.max(0, Math.min(rect.height, height - top));
-  if (!border && rect.width === width && w === width && h === rect.height) {
+  if (rect.width === width && w === width && h === rect.height) {
     const from = top * width;
     return { width, height: h, transparent: true, pixels: pixels.subarray(from, from + h * width) };
   }
 
-  const inset = border ? 1 : 0;
-  const stride = rect.width + 2 * inset;
-  const rows = rect.height + 2 * inset;
-  const out = new Uint32Array(stride * rows);
+  const stride = rect.width;
+  const out = new Uint32Array(stride * rect.height);
   const clampX = w < rect.width && width === across;
   for (let y = 0; y < h; y++) {
     const from = (top + y) * width + x;
-    const at = (y + inset) * stride + inset;
+    const at = y * stride;
     out.set(pixels.subarray(from, from + w), at);
     if (clampX) {
       out.fill(out[at + w - 1], at + w, at + rect.width);
@@ -750,30 +777,11 @@ function cut(
 
   if (h < rect.height && height === down) {
     for (let y = h; y < rect.height; y++) {
-      out.copyWithin((y + inset) * stride, (h - 1 + inset) * stride, (h + inset) * stride);
+      out.copyWithin(y * stride, (h - 1) * stride, h * stride);
     }
   }
 
-  if (border) {
-    const edge = (column: number, row: number) => {
-      const x = rect.x + Math.max(0, column - 1);
-      const y = rect.y + Math.max(0, row - 1);
-      const u = Math.max(0, Math.min(x, border.right - 1, across - 1));
-      const v = Math.max(0, Math.min(y, border.bottom - 1, down - 1));
-      return u < width && v < height ? pixels[v * width + u] : 0;
-    };
-    for (let i = 0; i < stride; i++) {
-      out[i] = edge(i, 0);
-      out[(rows - 1) * stride + i] = edge(i, rows - 1);
-    }
-
-    for (let j = 1; j < rows - 1; j++) {
-      out[j * stride] = edge(0, j);
-      out[j * stride + stride - 1] = edge(stride - 1, j);
-    }
-  }
-
-  return { width: stride, height: rows, transparent: true, pixels: out };
+  return { width: stride, height: rect.height, transparent: true, pixels: out };
 }
 
 /** `part`, covering `rect`, into `out`, `width` wide. */

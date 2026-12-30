@@ -500,7 +500,8 @@ function gradient(
   height: number,
 ): number {
   const units = v[at + 3];
-  const texels = plan.resolution * units;
+  const res = plan.resolution;
+  const texels = res * units;
   const blurred = blurredOf(
     plan,
     input,
@@ -526,10 +527,10 @@ function gradient(
   plan.uniform(
     "uRegion",
     4,
-    v[at + 10] - v[at + 14] * units,
-    v[at + 11] - v[at + 15] * units,
-    width / plan.resolution - v[at + 12] + units + v[at + 16] * units,
-    height / plan.resolution - v[at + 13] + units + v[at + 17] * units,
+    pixelEdge((v[at + 10] - v[at + 14] * units) * res),
+    pixelEdge((v[at + 11] - v[at + 15] * units) * res),
+    pixelEdge(width + 1 + (v[at + 16] * units - v[at + 12]) * res),
+    pixelEdge(height + 1 + (v[at + 17] * units - v[at + 13]) * res),
   );
   return out;
 }
@@ -576,6 +577,10 @@ function colorMatrix(
 /** A convolution's weights, its matrix by rows padded to the shader's line. */
 const weights = new Float32Array(CONVOLUTION_FLOATS);
 
+/**
+ * A convolution, its matrix over the input's texels: the screen's pixels,
+ * which Flash runs it over whatever the stage's scale.
+ */
 function convolution(
   plan: FilterPlan,
   v: Float32Array,
@@ -584,6 +589,7 @@ function convolution(
   width: number,
   height: number,
 ): number {
+  const res = plan.resolution;
   const columns = v[at];
   const rows = v[at + 1];
   weights.fill(0);
@@ -601,15 +607,19 @@ function convolution(
   plan.uniform(
     "uBox",
     4,
-    v[at + 11],
-    v[at + 12],
-    width / plan.resolution - v[at + 13],
-    height / plan.resolution - v[at + 14],
+    pixelEdge(v[at + 11] * res),
+    pixelEdge(v[at + 12] * res),
+    pixelEdge(width - v[at + 13] * res),
+    pixelEdge(height - v[at + 14] * res),
   );
   return out;
 }
 
-/** A displacement map: each of the object's pixels read from where its map, texture `id`, moves it. */
+/**
+ * A displacement map: each of the object's pixels read from where its map,
+ * texture `id`, moves it. As Flash runs it, at the screen's pixels, the map
+ * shown as much larger as the stage is and its moves as much longer.
+ */
 function displacement(
   plan: FilterPlan,
   v: Float32Array,
@@ -619,30 +629,31 @@ function displacement(
   width: number,
   height: number,
 ): number {
+  const res = plan.resolution;
   const out = plan.slot(width, height);
   const pass = plan.pass(DISPLACE_PASS, input, width, height, out, width, height);
   pass.texture = id;
   plan.uniformFrom("uComponentX", FLOATS, v, at, 4);
   plan.uniformFrom("uComponentY", FLOATS, v, at + 4, 4);
-  plan.uniformFrom("uScale", FLOATS, v, at + 8, 2);
+  plan.uniform("uScale", 2, v[at + 8] * res, v[at + 9] * res);
   plan.uniform("uMode", 1, v[at + 10]);
   plan.uniformFrom("uColor", FLOATS, v, at + 11, 4);
-  plan.uniformFrom("uGrow", FLOATS, v, at + 15, 2);
+  plan.uniform("uGrow", 2, pixelEdge(v[at + 15] * res), pixelEdge(v[at + 16] * res));
   plan.uniform(
     "uBox",
     4,
-    v[at + 17],
-    v[at + 18],
-    width / plan.resolution - v[at + 19] + 1,
-    height / plan.resolution - v[at + 20] + 1,
+    pixelEdge(v[at + 17] * res),
+    pixelEdge(v[at + 18] * res),
+    pixelEdge(width + 1 - v[at + 19] * res),
+    pixelEdge(height + 1 - v[at + 20] * res),
   );
   plan.uniform(
     "uMapAt",
     4,
-    v[at + 17] + v[at + 21],
-    v[at + 18] + v[at + 22],
-    v[at + 23],
-    v[at + 24],
+    pixelEdge(v[at + 17] * res) + pixelEdge(v[at + 21] * res),
+    pixelEdge(v[at + 18] * res) + pixelEdge(v[at + 22] * res),
+    v[at + 23] * res,
+    v[at + 24] * res,
   );
   return out;
 }
