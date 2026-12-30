@@ -182,8 +182,8 @@ export async function uniformUploads() {
     draw(1, "ffff0000");
     draw(0, "ffff0000");
 
-    // In AGAL 2 the indirect bank stops at vc127. Update it and the
-    // adjacent direct pair together, then change only the indexed value.
+    // An indexed read and direct ones of the same bank, past AGAL 1's registers: update
+    // them all together, then change only the indexed value.
     c.profile = "standard";
     first.upload(
       agal(false, [
@@ -196,11 +196,11 @@ export async function uniformUploads() {
     );
     c.setConstants("vertex", 1, red, 1);
     c.setConstants("vertex", 128, [...red, ...green], 2);
-    draw(2, "ff00ff00");
+    draw(1, "ff00ff00");
     draw(0, "ff00ff00");
     c.setConstants("vertex", 1, green, 1);
     c.setConstants("vertex", 128, [...green, ...blue], 2);
-    draw(2, "ff0000ff");
+    draw(1, "ff0000ff");
     c.setConstants("vertex", 1, red, 1);
     draw(1, "ffff00ff");
     check(gl.getError() === gl.NO_ERROR, "uniform reuse polluted GL state");
@@ -255,12 +255,12 @@ export async function indirectConstants() {
     gl.uniform4fv = (location, data, offset, length) => {
       calls++;
       check(data instanceof Float32Array, "constant upload is not typed storage");
-      // The context's 250 registers, of which an indirect program's bank is the first 128.
+      // The context's 250 registers, of which a bank's upload reaches the last one set, vc5.
       check(data.length === 1000, "constant upload allocated a temporary slice");
       check(!bank || data === bank, "draw replaced constant storage");
       bank = data;
       if (bankMode) {
-        check(offset === 0 && length === 512, "indexed draw did not upload one bank");
+        check(offset === 0 && length === 24, "indexed draw did not upload one bank");
       } else {
         check(offset === 20 && length === 4, "direct-only draw stopped uploading sparse constants");
       }

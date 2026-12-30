@@ -1,7 +1,7 @@
 // AGAL 1, 2 and 3 to GLSL ES 3.00, with AIR's validation.
 // Format: https://github.com/adobe/glsl2agal/blob/master/agalassembler/agal.h
 // Each version's registers and rules are as AIR 51 enforces them (tests/context3d/AGALProfiles.as).
-import { type Profile, profileLimits } from "./backend.js";
+import { type Profile, profileLimits, VERTEX_CONSTANTS } from "./backend.js";
 import { Context3DError, type Context3DErrorReason } from "./errors.js";
 
 export type ProgramType = "vertex" | "fragment";
@@ -69,7 +69,7 @@ function registers(version: number, profile: Profile): Registers {
   const constrained = profile === "standardConstrained";
   return {
     attributes: version === 2 ? 8 : 16,
-    vertexConstants: 250,
+    vertexConstants: VERTEX_CONSTANTS,
     fragmentConstants: version === 2 ? 64 : 200,
     temporaries: 26,
     varyings: constrained ? 8 : 10,
@@ -106,11 +106,10 @@ const RESERVED = 0x7ffcf0f0;
 const DESTINATION = "destination operand";
 /** The source operand that is `offset` bytes into a program: each instruction's are at 8 and 16. */
 const sourceName = (offset: number): string => `source operand ${((offset - 7) % 24) / 8}`;
-/**
- * The vertex constants an indirect read reaches: AIR's reach the first 128 in AGAL 2 and 3
- * too, and read 0 past them; the rest only direct reads reach.
- */
-export const INDIRECT_BANK = 128;
+/** The offsets an indirect read may add to its address: AIR reads 0 for one past them. */
+const INDIRECT_OFFSETS = 128;
+/** The constants of a program that reads some indirectly, which reach them all in every version. */
+const BANK = `uniform vec4 vc[${VERTEX_CONSTANTS}];`;
 /** The instructions a baselineConstrained fragment program may have. */
 const CONSTRAINED_FRAGMENT = 96;
 /** The deepest AIR nests conditionals. */
@@ -218,7 +217,6 @@ export function translateShader(
     }
   }
 
-  const bank = INDIRECT_BANK;
   const names = new Map<string, string>();
   const attributes = new Set<number>();
   const constants = new Set<number>();
@@ -266,8 +264,8 @@ export function translateShader(
           throw refusal("agalConstantWrite", "AGAL constant written");
         }
 
-        if (indirect && stage === "vertex" && index < bank) {
-          names.set("vc", `uniform vec4 vc[${bank}];`);
+        if (indirect && stage === "vertex") {
+          names.set("vc", BANK);
           return `vc[${index}]`;
         }
 
@@ -382,8 +380,11 @@ export function translateShader(
       if (type === 2) {
         readTemporary(low & 65535, 1 << component);
       }
-      names.set("vc", `uniform vec4 vc[${bank}];`);
-      name = `readConstant(${index}.${components[component]}, ${add + row}.0)`;
+      names.set("vc", BANK);
+      name =
+        add < INDIRECT_OFFSETS
+          ? `readConstant(${index}.${components[component]}, ${add + row}.0)`
+          : "vec4(0.0)";
     } else {
       if (high >>> 8 || ((low >>> 16) & 255) !== 0) {
         throw refusal("agalSourceEncoding", "AGAL indirect fields in a direct read");
@@ -949,7 +950,7 @@ ${
   indirect
     ? `vec4 readConstant(float address, float offset) {
   float index = roundEven(address) + offset;
-  if (!(index >= 0.0 && index < ${bank}.0)) { return vec4(0.0); }
+  if (!(index >= 0.0 && index < ${VERTEX_CONSTANTS}.0)) { return vec4(0.0); }
   return vc[int(index)];
 }`
     : ""
