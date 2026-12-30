@@ -34,6 +34,9 @@ interface ClipActions {
   corrupt: number;
 }
 
+/** From this version of its SWF on, a clip made with one a script attaches sits out a frame (PlayingClips.wait). */
+const WAITS_VERSION = 10;
+
 /** What makes the AVM1 objects of a movie's display list. */
 export class Faces {
   /** The clip actions of clips being placed, by their places, until they are made. */
@@ -145,6 +148,12 @@ export class Faces {
       if (h.events & ClipEvent.initialize) {
         movie.queue.enqueue(INITIALIZE, new Queued(BLOCK, d, native.swf, h.block));
       }
+    }
+
+    // What a clip a script makes has in its first frame is made with it (ScriptClips.scriptPlace).
+    const { scripted } = movie.scriptClips;
+    if (scripted !== null && d !== scripted && movie.swfOf(d).version >= WAITS_VERSION) {
+      movie.clips.wait(d);
     }
 
     // Placed by a timeline, its class's constructor and its construct events wait too;

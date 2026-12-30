@@ -87,7 +87,7 @@ export class Frames {
       const clips = movie.clips.list;
       for (let i = clips.length - 1; i >= 0; i--) {
         const clip = clips[i];
-        if (movie.removed(clip)) {
+        if (movie.removed(clip) || movie.clips.waits(clip)) {
           continue;
         }
 
@@ -109,6 +109,7 @@ export class Frames {
         }
       }
 
+      movie.clips.played();
       movie.clips.sweep(clips);
       movie.handlers.sweep();
       // The timers due come with the frame, once its clips have played on and before its actions
