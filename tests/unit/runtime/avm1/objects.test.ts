@@ -32,7 +32,7 @@ function call(a: Avm1Object, name: string, ...args: Value[]): Value {
 function mapped(): Avm1Object {
   const a = array();
   a.sparse();
-  (a as unknown as { retry: number }).retry = Number.POSITIVE_INFINITY;
+  a.holes = Number.POSITIVE_INFINITY;
   return a;
 }
 

@@ -303,10 +303,12 @@ export class Avm1Object {
    * for any other object.
    */
   elems: (Property | undefined)[] | null = null;
-  /** How many of `elems` are undefined. */
+  /**
+   * How many of `elems` are undefined. Once sparse, the size of `props` from
+   * which its elements are next looked at to move back: one field for the
+   * two, as every object has it.
+   */
   holes = 0;
-  /** The size of `props` from which a sparse array's elements are next looked at to move back. */
-  private retry = 0;
   /**
    * The primitive a String, Number or Boolean object boxes, a Date's
    * DateCell, undefined for any other.
@@ -433,7 +435,7 @@ export class Avm1Object {
     }
 
     this.props.set(name, p);
-    if (elems === null && this.array && this.props.size >= this.retry) {
+    if (elems === null && this.array && this.props.size >= this.holes) {
       this.dense();
     }
 
@@ -597,7 +599,7 @@ export class Avm1Object {
 
     const all = this.ownProperties();
     this.elems = null;
-    this.holes = 0;
+    this.holes = 2 * all.length;
     if (elems.length === 0) {
       return;
     }
@@ -606,8 +608,6 @@ export class Avm1Object {
     for (const p of all) {
       this.props.set(p.name, p);
     }
-
-    this.retry = 2 * this.props.size;
   }
 
   /**
@@ -630,7 +630,7 @@ export class Avm1Object {
     const holes = end - found.length;
     const length = this.props.get("length")?.value;
     if (holes > SOME_HOLES + found.length || !(typeof length === "number" && end <= length)) {
-      this.retry = 2 * this.props.size;
+      this.holes = 2 * this.props.size;
       return;
     }
 
