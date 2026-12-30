@@ -1,12 +1,12 @@
 // The colour outputs beside a target's own, 1 to 3: the textures they draw into, attached to the
 // target's framebuffer as it is next drawn into.
 
-import { compressedFormat, type Texture3D } from "../backend.js";
+import type { Texture3D } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
 import { range } from "./state.js";
-import { finishTexture, renderFormat, restoreTargetFramebuffer } from "./targets.js";
+import { checkDrawable, finishTexture, restoreTargetFramebuffer } from "./targets.js";
 import type { TextureState } from "./textures.js";
 
 export function selectColorOutput(
@@ -20,13 +20,7 @@ export function selectColorOutput(
   if (texture) {
     ctx.textureState(texture);
     range(face, 1, texture.cube ? 6 : 1);
-    if (compressedFormat(texture.format)) {
-      throw new Context3DError(
-        "operation",
-        "Context3D experiment: compressed textures are no render targets",
-      );
-    }
-    renderFormat(ctx, texture.format);
+    checkDrawable(ctx, texture.format);
   }
   if (ctx.outputs[index - 1] === texture && ctx.outputFaces[index - 1] === face) {
     return;
