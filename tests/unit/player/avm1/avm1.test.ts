@@ -8,12 +8,10 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
-import {
-  Avm1,
-  type Avm1Options,
-  avm1LabelFrame,
-} from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import { asciiLower } from "../../../../packages/player/dist/avm1/paths.js";
+import { avm1LabelFrame } from "../../../../packages/player/dist/avm1/timelines.js";
 import type { FrameName, Timeline } from "../../../../packages/player/dist/display/timeline.js";
 import { platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../packages/player/dist/player.js";
@@ -904,7 +902,7 @@ test("gotos that go back and forth in a frame keep no more than a few thousand o
   const { lines, avm1 } = await play(swf, 1);
 
   assert.deepEqual(lines, ["20000"]);
-  assert.ok((avm1 as unknown as { clips: unknown[] }).clips.length < 10000);
+  assert.ok(avm1.clips.list.length < 10000);
 });
 
 test("a clip the timeline removes, and its AVM1 object, are collected where no script keeps them", async () => {

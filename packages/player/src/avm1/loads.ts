@@ -13,7 +13,8 @@
 // are asked until they are done with: what the clip showed unloads as the
 // actions that asked end, and each arrives between frames in the order
 // asked and fills its clip, telling the loader's listeners as it goes.
-import { isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
+// loadVariables' texts it only asks for and sets.
+import { ClipEvent, isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
@@ -30,15 +31,27 @@ import { warmAudioFor } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
-import { formRequest } from "./globals/LoadVars.js";
-import { give, misses, nativeOf } from "./globals/MovieClip.js";
+import { give, misses, nativeOf } from "./clip-native.js";
+import { formRequest, parseForm } from "./globals/LoadVars.js";
+import { ON_DATA } from "./handlers.js";
 import type { Gathered } from "./imports.js";
-import { textFor } from "./net.js";
+import { loadedText, textFor, untilZero } from "./net.js";
 import { atNamePath, type NamePath, namePathOf } from "./paths.js";
-import { CALL, NORMAL, Queued } from "./queue.js";
+import { CALL, METHOD, NORMAL, Queued } from "./queue.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 
 type Value = avm1.Value;
+
+let windows1252: TextDecoder | undefined;
+
+/**
+ * SWF 5's text decoder, made at first use: an engine without the code
+ * page fails that load, not this module.
+ */
+function windows1252Decoder(): TextDecoder {
+  windows1252 ??= new TextDecoder("windows-1252");
+  return windows1252;
+}
 
 /** What a load brought, by what its bytes are. */
 type Arrival =
@@ -218,20 +231,70 @@ export class MovieLoads {
     }
 
     if (typeof into === "number") {
-      const level = this.movie.level(into);
+      const level = this.movie.levels.level(into);
       if (url !== "") {
-        this.startLoad(level ?? this.movie.levelToLoad(into), url, form, null);
+        this.startLoad(level ?? this.movie.levels.levelToLoad(into), url, form, null);
       } else if (level !== null) {
         this.unloadMovie(level);
       }
     } else if (into instanceof MovieClip) {
-      const directory = this.movie.version < 6 && this.movie.levelOf(into) === null;
+      const directory = this.movie.version < 6 && this.movie.levels.levelOf(into) === null;
       if (url !== "" || directory) {
         this.startLoad(into, url, form, null);
       } else {
         this.unloadMovie(into);
       }
     }
+  }
+
+  /**
+   * loadVariables and loadVariablesNum: the variables at `url` set on
+   * `clip`, or on what is at its path by then, between frames, then a
+   * clip's onData and its data event, as Ruffle's load_form_into_object
+   * has them. A main SWF up to 5 reads the text as Windows-1252, a later
+   * one as XML's and LoadVars' loads do; from 6 it asks nothing for an
+   * empty URL, but into a level (Flash Player 32).
+   */
+  loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
+    const { movie } = this;
+    // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
+    if (movie.hosted && clip === movie.root) {
+      return;
+    }
+
+    if (url === "" && movie.version > 5 && movie.levels.levelOf(clip) === null) {
+      return;
+    }
+
+    const request =
+      form === null
+        ? { url, method: "GET" as const, headers: [], body: null }
+        : formRequest(url, form.method, form.vars);
+    const to = this.destination(clip);
+    movie.net.fetch(request, (result) => {
+      const into = this.find(to);
+      const face = into?.avm1 ?? null;
+      if (result.bytes === null || into === null || face === null) {
+        return;
+      }
+
+      const v = movie.version;
+      const text =
+        v <= 5 && !movie.hosted
+          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
+          : loadedText(result.bytes, v, movie.hosted);
+      for (const [name, value] of parseForm(text, v)) {
+        avm1.set(face, name, value, v);
+      }
+
+      if (into instanceof MovieClip) {
+        if (movie.handlers.has(into, ON_DATA)) {
+          movie.queue.enqueue(NORMAL, new Queued(METHOD, into, null, 0, 0, false, "onData"));
+        }
+
+        movie.events.dispatch(into, ClipEvent.data, false);
+      }
+    });
   }
 
   /**
@@ -268,7 +331,7 @@ export class MovieLoads {
     const to = this.destination(target);
     // What the clip shows unloads as an unload's does, long before the answer, but a level's
     // stays until the answer begins (Flash Player 32, whatever the SWF's version).
-    if (this.movie.levelOf(target) === null) {
+    if (this.movie.levels.levelOf(target) === null) {
       this.unloads.push({ path: to.path, load: true });
     }
 
@@ -321,7 +384,7 @@ export class MovieLoads {
         warmAudioFor(this.movie.audio, a.library);
         // What it imports is in before its first frame, which may place it.
         const [blocks, imports] = await Promise.all([
-          this.movie.compile(a.swf, a.library.actions ?? null),
+          this.movie.code.compile(a.swf, a.library.actions ?? null),
           this.movie.imports.gather(a.swf, load.url),
         ]);
         return { ...a, blocks, imports };
@@ -392,26 +455,26 @@ export class MovieLoads {
   }
 
   /** Where a load asked into `d` now goes. */
-  destination(d: DisplayObject): Destination {
+  private destination(d: DisplayObject): Destination {
     const to = { path: this.pathOf(d), lost: false };
     this.asked.push(to);
     return to;
   }
 
   /** What a load for `to` whose answer comes now goes into, null for nothing. */
-  find(to: Destination): DisplayObject | null {
+  private find(to: Destination): DisplayObject | null {
     return to.lost ? null : this.at(to.path);
   }
 
   private pathOf(d: DisplayObject): NamePath {
-    return namePathOf(d, (o) => this.movie.levelOf(o));
+    return namePathOf(d, (o) => this.movie.levels.levelOf(o));
   }
 
   /** What is at `path` now: a clip removed, but kept its frame for unload handlers, is passed by. */
   private at(path: NamePath): DisplayObject | null {
     return atNamePath(
       path,
-      (n) => this.movie.level(n),
+      (n) => this.movie.levels.level(n),
       this.movie.version > 6,
       (child) => !nativeOf(child)?.pending,
     );
@@ -498,14 +561,14 @@ export class MovieLoads {
 
     load.started = true;
     const { version, late } = this.movie.swfOf(target);
-    if (!this.movie.empty(target)) {
+    if (!this.movie.contents.empty(target)) {
       return false;
     }
 
     const loading = new Avm1Swf(null, null, version, load.url, 0);
     loading.late = late;
     loading.loading = { loaded: 0, total: -1 };
-    this.movie.fill(target, loading, NO_FRAMES);
+    this.movie.contents.fill(target, loading, NO_FRAMES);
     if (!failed) {
       const native = nativeOf(target);
       const tell = () => this.tell(load, "onLoadStart", [face]);
@@ -562,7 +625,7 @@ export class MovieLoads {
 
     // Flash's error state: no frames, none loaded, no version, and -1 bytes (the corpus's
     // movieclip_state_values).
-    const error = () => this.movie.fill(target, this.standIn(load, -1), NO_FRAMES);
+    const error = () => this.movie.contents.fill(target, this.standIn(load, -1), NO_FRAMES);
     let going = true;
     switch (arrived.type) {
       case "failed":
@@ -577,7 +640,7 @@ export class MovieLoads {
       case "image": {
         // An image is a movie of no version, its one frame the image at depth 1.
         const swf = this.standIn(load, arrived.size);
-        this.movie.fill(target, swf, IMAGE_FRAME);
+        this.movie.contents.fill(target, swf, IMAGE_FRAME);
         if (arrived.pixels !== null) {
           const { width, height } = arrived.pixels;
           swf.frameSize = { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };
@@ -602,9 +665,9 @@ export class MovieLoads {
         this.movie.external.ownCode(swf);
         this.movie.adopt(swf);
         readRootFrames(file, swf);
-        this.movie.fill(target, swf);
+        this.movie.contents.fill(target, swf);
         if (!load.settled) {
-          this.movie.givePrototype(target, swf);
+          this.movie.contents.givePrototype(target, swf);
         }
 
         // Given what it imports once it has its clip, which their #initclip runs on.
@@ -612,7 +675,7 @@ export class MovieLoads {
         // A level's new root has the player's version, as the main timeline has, then the URL's
         // query as its variables, as a movie's parameters.
         if (face !== undefined) {
-          if (this.movie.levelOf(target) !== null) {
+          if (this.movie.levels.levelOf(target) !== null) {
             this.movie.defineVersion(face);
           }
 
@@ -659,7 +722,7 @@ export class MovieLoads {
     if (load.loader !== null && !this.movie.halted) {
       // A class of SWF 7, its broadcaster hidden below (globals/MovieClipLoader.ts).
       const version = Math.max(avm1.broadcastVersion(this.movie.version), 7);
-      this.movie.broadcast(load.loader, name, args, version);
+      this.movie.callbacks.broadcast(load.loader, name, args, version);
     }
   }
 
@@ -771,17 +834,17 @@ export class MovieLoads {
       }
     }
 
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     const swf = parent === null ? this.movie.swfOf(d) : this.movie.swfOf(parent);
     const unloading = this.movie.swfOf(d);
-    if (!this.movie.empty(d)) {
+    if (!this.movie.contents.empty(d)) {
       return;
     }
 
     // The movie it played goes with it, and what codegen keeps of it: compiling its units again
     // copies it in again.
     if (unloading.root === d) {
-      this.movie.releaseCode(unloading);
+      this.movie.code.release(unloading);
     }
 
     const emptied = new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0);
@@ -791,7 +854,12 @@ export class MovieLoads {
       emptied.movie = swf;
     }
 
-    this.movie.fill(d, emptied, NO_FRAMES, load ? undefined : (parent?.library ?? undefined));
-    this.movie.givePrototype(d, emptied);
+    this.movie.contents.fill(
+      d,
+      emptied,
+      NO_FRAMES,
+      load ? undefined : (parent?.library ?? undefined),
+    );
+    this.movie.contents.givePrototype(d, emptied);
   }
 }

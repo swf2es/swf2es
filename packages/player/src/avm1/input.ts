@@ -15,8 +15,8 @@ import {
   TextObject,
 } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
 import type { InputState } from "./globals/Key.js";
-import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
 import { ON_BUTTON } from "./handlers.js";
 import { BLOCK, NO_ARGS, NORMAL, NOTIFY, Queued } from "./queue.js";
 import { handlersOfButton, NO_HANDLERS } from "./swf.js";
@@ -198,12 +198,12 @@ export class Avm1Input implements InputState {
         }
 
         if (d instanceof MovieClip) {
-          this.movie.dispatch(d, event, d === heard);
+          this.movie.events.dispatch(d, event, d === heard);
         } else if (d instanceof ButtonObject && d === heard) {
-          this.movie.method(d, event, false);
+          this.movie.events.method(d, event, false);
         }
       };
-      for (const level of this.movie.levelClips()) {
+      for (const level of this.movie.levels.levelClips()) {
         visit(level);
       }
 
@@ -301,7 +301,7 @@ export class Avm1Input implements InputState {
       return false;
     };
 
-    return this.movie.levelClips().some((level) => visit(level, false));
+    return this.movie.levels.levelClips().some((level) => visit(level, false));
   }
 
   /** Key's or Mouse's listeners told `name` with `args`, each set's, queued after what is queued now. */
@@ -458,7 +458,7 @@ export class Avm1Input implements InputState {
       // but not for a field's; a keyPress's, and Enter's or Space's press of what has the focus,
       // wait for the frame's end.
       if (events.some(([d]) => !(d instanceof TextObject))) {
-        this.movie.actionsRan();
+        this.movie.loads.actionsRan();
       }
     } finally {
       this.movie.timers.end();
@@ -481,7 +481,7 @@ export class Avm1Input implements InputState {
         timeline.goto(frame, false);
       }
 
-      this.movie.dispatch(d, event);
+      this.movie.events.dispatch(d, event);
     }
   }
 
@@ -504,7 +504,7 @@ export class Avm1Input implements InputState {
       button.setState(state, event !== ClipEvent.dragOut && event !== ClipEvent.dragOver);
     }
 
-    this.movie.method(button, event, false);
+    this.movie.events.method(button, event, false);
   }
 
   /**
@@ -519,10 +519,10 @@ export class Avm1Input implements InputState {
 
     this.movie.timers.begin();
     try {
-      for (let i = this.movie.clips.length - 1; i >= 0; i--) {
-        const clip = this.movie.clips[i];
+      for (let i = this.movie.clips.list.length - 1; i >= 0; i--) {
+        const clip = this.movie.clips.list[i];
         if (!this.movie.removed(clip)) {
-          this.movie.dispatch(clip, event);
+          this.movie.events.dispatch(clip, event);
         }
       }
 

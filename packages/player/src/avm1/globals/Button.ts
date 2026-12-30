@@ -6,14 +6,14 @@
 import { avm1 } from "@swf2es/runtime";
 import { ButtonObject } from "../../display/display.js";
 import type { Builtins } from "../builtins.js";
+import { scriptDepth } from "../depths.js";
 import { fillPrototype } from "../prototypes.js";
 import { filtersProperty } from "./filters.js";
 import {
   blendModeProperty,
   cacheAsBitmapProperty,
-  scriptDepth,
   tabIndexProperty,
-} from "./MovieClip.js";
+} from "./prototype-properties.js";
 import type { SwfHost } from "./touch.js";
 
 /**

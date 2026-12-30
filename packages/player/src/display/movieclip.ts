@@ -174,7 +174,7 @@ export class MovieClip extends Container {
   declare library: Library;
   /**
    * In an AVM1 movie, its latest frame entry, which its queued blocks are
-   * of (avm1/avm1.ts); 0 before.
+   * of (avm1/events.ts); 0 before.
    */
   avm1Entry = 0;
   private frame = 0;

@@ -17,7 +17,16 @@ import {
   postRequest,
   startLoad,
 } from "./LoadVars.js";
-import { bindNode, ELEMENT_NODE, serialize, TEXT_NODE, XmlNode, type XmlNodes } from "./XMLNode.js";
+import {
+  bindNode,
+  ELEMENT_NODE,
+  nodeOf,
+  serialize,
+  TEXT_NODE,
+  type Thrown,
+  XmlNode,
+  type XmlNodes,
+} from "./XMLNode.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -334,8 +343,22 @@ interface Document {
 const documents = new WeakMap<Obj, Document>();
 
 /** Whether XML's constructor made `o` a document. */
-export function isDocument(o: Obj): boolean {
+function isDocument(o: Obj): boolean {
   return documents.has(o);
+}
+
+/**
+ * An XML document's text, which a message writes it as: its toString's,
+ * but for what `thrown` keeps; undefined for an XMLNode that is none, null
+ * for anything else.
+ */
+export function documentText(o: Obj, version: number, thrown: Thrown): string | null | undefined {
+  const node = nodeOf(o);
+  if (node === null) {
+    return null;
+  }
+
+  return isDocument(o) ? serialize(node, version, thrown) : undefined;
 }
 
 /** `_global.XML`, given XMLNode's class. */
