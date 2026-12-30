@@ -6,14 +6,12 @@
 // LoaderInfo of each, the main SWF's too.
 import { definesImports, isAs3, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
-import type { Avm1 } from "../avm1/avm1.js";
 import type { Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
-import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, hasUndecoded, imageFormat } from "../bitmap/images.js";
 import { jpegXrArea } from "../bitmap/jpegxr-file.js";
-import { type Container, MovieClip, unloads } from "../display/display.js";
-import { type BitmapPixels, type Library, readLibrary } from "../display/timeline.js";
+import type { MovieClip } from "../display/display.js";
+import { type Library, readLibrary } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
 import { warmAudioFor } from "../media/sounds.js";
 import { piecesOf } from "../pieces.js";
@@ -21,6 +19,7 @@ import type { Scripting } from "../scripting.js";
 import { originOf } from "../urls.js";
 import { dispatchEvent } from "./events.js";
 import { type Load, live, newLoad } from "./load.js";
+import { dropContent, placeAvm1, placeImage, placeSwf } from "./load-content.js";
 import { allCame, lookAt, piecesFor, tellProgress } from "./load-progress.js";
 import { NO_BYTES, NO_PARAMETERS } from "./loader-infos.js";
 import { errorText, fetchRequest } from "./requests.js";
@@ -173,7 +172,7 @@ export class Loads {
     this.s.hostEvents.track(
       this.s.jpegXr.decode(load.bytes).then(
         (pixels) => {
-          load.ready = () => this.completeImage(load, pixels, "image/jpegxr");
+          load.ready = () => placeImage(this.s, load, pixels, "image/jpegxr");
         },
         () => this.noContent(load),
       ),
@@ -264,7 +263,7 @@ export class Loads {
       return;
     }
 
-    const end = this.complete(load, swf, library, null, movie, pending.imports);
+    const end = placeAvm1(this.s, load, swf, library, pending.imports, movie);
     (movie.$display as MovieClip).fresh = true;
     end();
   }
@@ -286,7 +285,7 @@ export class Loads {
   ): { info: AsObject; generation: number; name: string } | null {
     this.closeLoad(loader);
     const generation: number = loader.$generation;
-    this.dropContent(loader);
+    dropContent(this.s, loader);
     if (loader.$generation !== generation) {
       return null;
     }
@@ -449,7 +448,7 @@ export class Loads {
         throw new Error("Image decode failed");
       }
 
-      return () => this.completeImage(load, pixels, `image/${format}`);
+      return () => placeImage(this.s, load, pixels, `image/${format}`);
     }
 
     load.swf ??= readSwf(load.bytes);
@@ -464,7 +463,7 @@ export class Loads {
         // Its module, if the swf2es command compiled it, for its VM as its scripts start.
         findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
       ]);
-      return () => this.complete(load, swf, library, null, null, imports);
+      return () => placeAvm1(this.s, load, swf, library, imports);
     }
 
     const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
@@ -489,7 +488,7 @@ export class Loads {
       this.s.bind(swf, library);
     }
 
-    return () => this.complete(load, swf, library, run);
+    return () => placeSwf(this.s, load, swf, library, run);
   }
 
   /** A Loader's unload: a pending load dropped, its content out of the display list, its LoaderInfo empty, the Loader kept; stopped for good if `stop`, as unloadAndStop has it, else playing on as an orphan. */
@@ -500,40 +499,10 @@ export class Loads {
       this.s.avm1Movies.stop(content.$display);
     }
 
-    this.dropContent(loader);
+    dropContent(this.s, loader);
     this.s.rt.forgetCaches();
     if (stop && content) {
       this.s.lifecycle.stopAll(content.$display);
-    }
-  }
-
-  /**
-   * The content let go of, as unload() and a new load do: the Loader's and
-   * the LoaderInfo's first, so an unload a listener asks for finds none,
-   * then UNLOAD on the LoaderInfo with the child still attached, as Flash's
-   * trace has it (the `loads-init` case), then the child out.
-   */
-  private dropContent(loader: AsObject): void {
-    const content: AsObject | null = loader.$content ?? null;
-    loader.$content = null;
-    const info: AsObject | undefined = loader.$loaderInfo;
-    if (info) {
-      this.s.loaderInfos.forget(info);
-    }
-
-    if (content) {
-      this.s.avm1Movies.unload(content.$display);
-      unloads.count++;
-    }
-
-    if (content && info) {
-      dispatchEvent(this.s, info, this.s.event("unload"));
-    }
-
-    const display: Container = loader.$display;
-    if (content?.$display?.parent === display) {
-      this.s.lifecycle.removing(content.$display);
-      display.removeChild(content.$display);
     }
   }
 
@@ -620,125 +589,6 @@ export class Loads {
     }
 
     dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
-  }
-
-  /**
-   * A load's content, in the frame after its bytes came, after ENTER_FRAME
-   * and before FRAME_CONSTRUCTED, as Flash: the SWF's code run; its
-   * document class constructed, with parent and stage null; ADDED to it
-   * while it still has no parent, as Flash does; then the LoaderInfo's
-   * content, and the Loader's child, with ADDED again and ADDED_TO_STAGE
-   * if the loader is on the stage. Its first frame's script runs with
-   * the frame's, and INIT and COMPLETE follow EXIT_FRAME.
-   */
-  private complete(
-    load: Load,
-    swf: Swf,
-    library: Library,
-    run: (() => void) | null,
-    made: AsObject | null = null,
-    imports: Gathered[] = [],
-  ): () => void {
-    const info = this.startContent(load, swf);
-
-    let object: AsObject;
-    let root: MovieClip;
-    let avm1: Avm1 | null = null;
-    if (run) {
-      // Known before its code runs: an error of its own is its LoaderInfo's to tell.
-      this.s.uncaughtErrors.owns(library, info);
-      run();
-      this.s.symbols.addFontLibrary(library);
-      root = new MovieClip(library.root, library);
-      root.name = load.name;
-      root.loaderInfo = info;
-      root.placeFirstFrame();
-      const cls = this.s.rootClass(library, load.domain);
-      if (cls === null) {
-        return () => {};
-      }
-
-      object = this.s.constructAs(root, cls);
-      dispatchEvent(this.s, object, this.s.event("added", true));
-      // The SWF's own code has run by now, its document class's constructor
-      // among it, which reaches the Loader through loaderInfo.loader.
-      if (!live(load)) {
-        return () => {};
-      }
-    } else {
-      // Its scripts run in AVM1, sharing only the message broker and host services with AS3.
-      object = made ?? this.s.avm1Movies.object(library, load.name);
-      root = object.$display;
-      root.loaderInfo = info;
-      avm1 = this.s.avm1Movies.play(load, swf, library, root, imports);
-      root.enterFirstFrame();
-    }
-
-    const end = this.attachContent(load, object);
-    if (avm1 && load.url !== null) {
-      avm1.startScripts(swf);
-    }
-
-    return end;
-  }
-
-  /**
-   * The LoaderInfo as its content comes. A load from bytes told its
-   * progress in the call, one of a URL as the bytes came (piecesOf), and
-   * what they are once all had come (arrived).
-   */
-  private startContent(load: Load, swf: Swf | null): AsObject {
-    const info = this.s.loaderInfos.of(load.loader);
-    load.loader.$abort = null;
-    if (load.url === null && swf) {
-      this.s.loaderInfos.describe(info, load.bytes, swf);
-    }
-
-    return info;
-  }
-
-  private completeImage(load: Load, pixels: BitmapPixels, contentType: string): () => void {
-    const info = this.startContent(load, null);
-
-    info.$image = { width: pixels.width, height: pixels.height, contentType };
-    const rt = this.s.rt;
-    const data = rt.construct(rt.classNamed("flash.display::BitmapData"), 1, 1);
-    data.$store = BitmapStore.of(pixels);
-    const object = rt.construct(rt.classNamed("flash.display::Bitmap"), data);
-    object.$display.loaderInfo = info;
-    return this.attachContent(load, object);
-  }
-
-  private attachContent(load: Load, object: AsObject): () => void {
-    const info = this.s.loaderInfos.of(load.loader);
-    const root = object.$display;
-    info.$url = load.url ?? info.$dynamic ?? info.$loaderURL;
-    info.$typed = true;
-    info.$content = object;
-    load.loader.$content = object;
-    const display: Container = load.loader.$display;
-    display.addChildAt(root, display.children.length);
-    this.s.lifecycle.added(root);
-
-    return () => {
-      if (!live(load)) {
-        return;
-      }
-
-      dispatchEvent(this.s, info, this.s.event("init"));
-      if (!live(load)) {
-        return;
-      }
-
-      if (load.url !== null) {
-        dispatchEvent(this.s, info, this.s.httpStatus(load.status, load.redirected));
-      }
-
-      // An INIT or status listener that unloads has no COMPLETE, as Flash.
-      if (live(load)) {
-        dispatchEvent(this.s, info, this.s.event("complete"));
-      }
-    };
   }
 }
 
