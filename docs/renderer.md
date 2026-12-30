@@ -538,7 +538,7 @@ parts of a file each, which it owns and makes again with the context:
   the stage's way onto the canvas (`stage.ts`). A blend layer of one
   flat fill alone (a bitmap's quad or one fill of a shape, no part of it
   over another: `GeometryData.flat`) has no layer: the fill is drawn
-  straight onto what is below in its mode (`WebGLBackend.blendDirect`),
+  straight onto what is below in its mode (`DirectBlends.blendDirect`),
   as its layer composited would be, the modes that read what is below
   from the same copy of it, and multiply onto the opaque stage by GL's
   blending, as its composite. Blends drawn straight one after another

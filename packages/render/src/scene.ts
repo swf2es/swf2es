@@ -47,7 +47,7 @@ export const ALPHA_MASK = -2;
  * Whether a layer of one flat geometry (GeometryData.flat) in blend mode
  * `mode` may be drawn straight onto what is below instead: each pixel's
  * blend of what covers it in part then is that of its layer's pixel, as
- * adl's is (WebGLBackend.blendDirect).
+ * adl's is (DirectBlends.blendDirect).
  */
 export function blendsDirect(mode: number): boolean {
   switch (mode) {
@@ -219,7 +219,7 @@ export class SceneList {
   wholes = new Uint8Array(16);
   /**
    * Whether each layer is drawn as a layer whatever it holds, never straight
-   * onto what is below (WebGLBackend.blendDirect): a blend over what Flash
+   * onto what is below (DirectBlends.blendDirect): a blend over what Flash
    * keeps a bitmap of, which it blends as one picture.
    */
   groups = new Uint8Array(16);
