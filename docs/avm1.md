@@ -1226,7 +1226,9 @@ HTML a field already has changes nothing, its formats included, unless
 `TextField.StyleSheet` keeps each style copied in `_css` and its
 TextFormat in `_styles`; a field with a sheet reads its text as HTML
 styled by it and gives back the HTML as set, and a new sheet styles that
-HTML again. `StyleSheet.load` loads as `LoadVars.load` does, but with no
+HTML again, or what the first one found in the field, though the field
+has been without a sheet and given other text since (Flash Player 32).
+`StyleSheet.load` loads as `LoadVars.load` does, but with no
 `onHTTPStatus` (adl), its default `onData` calling the overridable
 `parse`, false for a missing or empty response or invalid CSS.
 
