@@ -8,8 +8,12 @@ property access, calls and construction, coercions, for-in, exceptions and
 domain memory, with the inline caches' hookup. Compiled code reaches those
 members by name, so they all stay on the class, but some are a line that
 calls a function of another file, which takes the runtime and holds the
-body (`errors.ts` and `runtime-xml.ts` below). Around it, each a model of
-its own or a stage the hot paths do not run through: `descriptors.ts`, the
+body (`errors.ts` and `runtime-xml.ts` below). What an operation runs
+through each time stays in the class, whole, and so does what reads the
+stack or runs a script: the engine keeps only the innermost frames of a
+stack, so none may be added on the way to a script's code. Around it, each
+a model of its own or a stage the hot paths do not run through:
+`descriptors.ts`, the
 values and descriptors a compiled module is built against; `options.ts`,
 what a host gives a runtime; `hooks.ts`, what a builtin or a player's class
 plugs in to allocate, index, resolve names or be called; `traits.ts`, the
@@ -17,10 +21,16 @@ layout model (`Traits`, the binding kinds, the class and Vector references);
 `domain.ts`, application domains and the lookup of a name along a domain's
 chain; `modules.ts`, the modules loaded into them and which module's code
 a stack is in; `definitions.ts`, definitions by qualified name, as a host
-and `ApplicationDomain.getDefinition` look them up; `method-factories.ts`,
-the natives and the methods with no generated body as a module binds them;
+and `ApplicationDomain.getDefinition` look them up; `type-refs.ts`, the
+type reference that stands for a class, and what `is` and `as` test
+against by a name; `scopes.ts`, which
+object of a captured scope chain has a name (`Runtime.findProperty`);
+`method-factories.ts`, the natives and the methods with no generated body
+as a module binds them, and the methods of a class or a script installed;
+`scripts.ts`, a script's global object;
 `classes.ts`, OP_newclass, which makes a class from its descriptor, and the
-Vector.<T> classes; `enumeration.ts`, the names a for-in goes through
+Vector.<T> classes; `interfaces.ts`, an interface's methods by the names
+it declares; `enumeration.ts`, the names a for-in goes through
 (an Array's elements by index, or, once a walk meets a gap too long to
 step through, by the Array's indices, taken anew at each walk as nothing
 tells of an element written since; where avmplus holds such an Array in

@@ -1,8 +1,18 @@
 // The factories of methods whose bodies are not generated, as a module binds
-// them through Runtime.native, noBody, unverified and verifyError: once,
-// when it loads, never on a call.
+// them through Runtime.native, noBody, unverified and verifyError; and the
+// methods any factory makes, installed on a class's or a script's prototype:
+// once, when a module loads or a class is made, never on a call.
 
-import type { Factory, Method, TypeRef, Value } from "./descriptors.js";
+import type {
+  AsObject,
+  Factory,
+  Method,
+  Scope,
+  TraitsDesc,
+  TypeRef,
+  Value,
+} from "./descriptors.js";
+import type { Namespace } from "./names.js";
 import type { Runtime } from "./runtime.js";
 import { boundKey, methodKey, type Traits, untypedSetKey } from "./traits.js";
 
@@ -144,6 +154,28 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
 /** Whether `factory` makes a native, not compiled code. */
 export function isNativeFactory(factory: Factory): boolean {
   return natives.has(factory);
+}
+
+/**
+ * Makes the methods a class or a script declares for `traits`, in scope
+ * chain `scope` and with base `sup`, and installs them (installMethod); the
+ * default XML namespace they see is `dxns`, or without it the current one.
+ */
+export function installMethods(
+  rt: Runtime,
+  traits: Traits,
+  methods: TraitsDesc["methods"],
+  scope: Scope,
+  sup: AsObject | null,
+  dxns?: Namespace,
+): void {
+  for (const [d, factory, id, , params] of methods) {
+    const method: Method & { $id?: number } = factory(scope, sup, dxns);
+    // A closure of the method keeps its id.
+    method.$id = id;
+    rt.keepStatic(factory, method);
+    installMethod(rt, traits, d, method, factory, params);
+  }
 }
 
 /**

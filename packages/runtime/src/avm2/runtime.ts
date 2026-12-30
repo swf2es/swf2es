@@ -17,7 +17,7 @@ import { AmfClasses } from "./amf-classes.js";
 import { ArrayConversion } from "./array-conversion.js";
 import type { MethodName, PropertyName, Ref, WritableName } from "./as3-types.js";
 import { fillCache } from "./cache-fill.js";
-import { newClass, specializeVector, withId } from "./classes.js";
+import { newClass, specializeVector } from "./classes.js";
 import { classNamed, classNamedByCode, definingAbc, definitionNamed } from "./definitions.js";
 import {
   type Abc,
@@ -79,9 +79,9 @@ import {
 import { FloatValue, floatValue } from "./float.js";
 import { type ClassHook, hookedBinding, type NativesProvider, type PropertyHook } from "./hooks.js";
 import { inspectType, type TypeDescription } from "./inspect.js";
+import { findInterfaceKey, interfaceMethod, methodAt } from "./interfaces.js";
 import {
   type CountedMethod,
-  installMethod,
   nativeFactory,
   noBodyFactory,
   unverifiedFactory,
@@ -151,7 +151,6 @@ import {
   NO_CACHE,
   NO_ENTRY,
   type PropertyCache,
-  ScopeFinds,
   UNFILLED,
 } from "./property-cache.js";
 import {
@@ -160,6 +159,8 @@ import {
   getDescendants,
   setDefaultXmlNamespace,
 } from "./runtime-xml.js";
+import { outerScopeOf, packScope, scopeHas } from "./scopes.js";
+import { newGlobal } from "./scripts.js";
 import {
   BIND_Const,
   BIND_Get,
@@ -167,7 +168,6 @@ import {
   BIND_Method,
   BIND_Set,
   BIND_Var,
-  boundKey,
   ClassRef,
   methodKey,
   slotKey,
@@ -175,6 +175,7 @@ import {
   untypedSetKey,
   VectorRef,
 } from "./traits.js";
+import { bindTestType, refOf } from "./type-refs.js";
 
 export { NOT_FOUND } from "./descriptors.js";
 
@@ -185,31 +186,6 @@ export { NOT_FOUND } from "./descriptors.js";
  */
 export const SEALED_ELEMENTS: Value[] = Object.freeze([]) as unknown as Value[];
 
-/**
- * The scopes a contested function's chain has past those all its creators'
- * chains share, in one entry of the chain (Runtime.packScope): `w` has a bit
- * for each that is a with scope, as a Scope's has.
- */
-class ScopePack {
-  constructor(
-    readonly scopes: Value[],
-    readonly w: number,
-  ) {}
-}
-
-/** Whether a chain or a pack, `scopes` with bits `w`, has a with scope, in a pack in it too. */
-function hasWith(scopes: Value[], w: number): boolean {
-  for (let i = 0; i < scopes.length; i++) {
-    const o = scopes[i];
-    if (o instanceof ScopePack ? hasWith(o.scopes, o.w) : (w >> i) & 1) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-/** The value of `o`'s dynamic property `name`, or NOT_FOUND. */
 /** Whether k is an int atom avmplus can take as a uint: an integer of 0 to 2^32-1, -0 not, as it is a double's. */
 function uintAtom(k: Value): k is number {
   return typeof k === "number" && k >>> 0 === k && (k !== 0 || 1 / k > 0);
@@ -258,6 +234,7 @@ function hasBracketKey(d: Map<string, Value>): boolean {
   return false;
 }
 
+/** The value of `o`'s dynamic property `name`, or NOT_FOUND. */
 function dynamicValue(o: AsObject, name: string): Value {
   const d: Map<string, Value> | null | undefined = o.$d;
   if (!d) {
@@ -481,49 +458,6 @@ export class Runtime {
     return mn;
   }
 
-  /** A domain whose definitions are looked up after `parent`'s, as `new ApplicationDomain(parent)`. */
-  childDomain(parent: Domain = this.root): Domain {
-    this.children = true;
-    return this.modules.newDomain(parent);
-  }
-
-  /**
-   * The domain of the innermost code on the stack that a module defines,
-   * as avmplus' AvmCore::codeContext; the root without one (see
-   * Modules.domainOf). The stack is taken here, so that it has as many of
-   * the caller's frames as the engine keeps, or more in debugger mode,
-   * whose natives have frames of their own above it (nativeFactory).
-   */
-  codeDomain(): Domain {
-    if (!this.children) {
-      return this.root;
-    }
-
-    const stack = this.debugger ? captureStack(DEBUGGER_FRAMES) : new Error().stack;
-    return this.modules.domainOf(stack) ?? this.root;
-  }
-
-  /**
-   * `f`, which loads modules, with what it loads going into `domain`;
-   * `builtin` for a player's own, whose code is not a domain's to
-   * codeDomain, as avmplus skips builtin frames for the code context.
-   */
-  loadInto<T>(domain: Domain, f: () => T, builtin = false): T {
-    const previous = this.loading;
-    const wasBuiltin = this.loadingBuiltin;
-    this.loading = domain;
-    this.loadingBuiltin = builtin;
-    try {
-      return f();
-    } finally {
-      this.loading = previous;
-      this.loadingBuiltin = wasBuiltin;
-      if (this.children) {
-        this.modules.locate();
-      }
-    }
-  }
-
   typeName(_N: Namespace[], _V: number[], _S: number[][], base: number, param: number): TypeName {
     return new TypeName(base, [param]);
   }
@@ -549,8 +483,8 @@ export class Runtime {
     let versions = mn.versions;
     let last = a;
     if (mn.runtimeNs) {
-      namespaces = [this.namespaceOf(a)];
-      versions = [255];
+      namespaces = aloneIn(this.namespaceOf(a));
+      versions = aloneAt(255);
       last = b;
     }
 
@@ -575,8 +509,8 @@ export class Runtime {
         // Bindings compare interned namespaces: an XML name's has a prefix.
         const qualified = new Multiname(
           CONSTANT_Qname,
-          [part.$ns ? part.$ns.interned : null],
-          [255],
+          aloneIn(part.$ns ? part.$ns.interned : null),
+          aloneAt(255),
           part.$local,
           mn.attribute || part.$attr === true,
         );
@@ -731,7 +665,61 @@ export class Runtime {
     return ref;
   }
 
-  // Modules and scripts.
+  // Domains, modules and scripts.
+
+  /** A domain whose definitions are looked up after `parent`'s, as `new ApplicationDomain(parent)`. */
+  childDomain(parent: Domain = this.root): Domain {
+    this.children = true;
+    return this.modules.newDomain(parent);
+  }
+
+  /**
+   * The domain of the innermost code on the stack that a module defines,
+   * as avmplus' AvmCore::codeContext; the root without one (see
+   * Modules.domainOf). The stack is taken here, so that it has as many of
+   * the caller's frames as the engine keeps, or more in debugger mode,
+   * whose natives have frames of their own above it (nativeFactory).
+   */
+  codeDomain(): Domain {
+    if (!this.children) {
+      return this.root;
+    }
+
+    const stack = this.debugger ? captureStack(DEBUGGER_FRAMES) : new Error().stack;
+    return this.modules.domainOf(stack) ?? this.root;
+  }
+
+  /**
+   * `f`, which loads modules, with what it loads going into `domain`;
+   * `builtin` for a player's own, whose code is not a domain's to
+   * codeDomain, as avmplus skips builtin frames for the code context.
+   */
+  loadInto<T>(domain: Domain, f: () => T, builtin = false): T {
+    const previous = this.loading;
+    const wasBuiltin = this.loadingBuiltin;
+    this.loading = domain;
+    this.loadingBuiltin = builtin;
+    try {
+      return f();
+    } finally {
+      this.loading = previous;
+      this.loadingBuiltin = wasBuiltin;
+      if (this.children) {
+        this.modules.locate();
+      }
+    }
+  }
+
+  /**
+   * avmshell's avmplus.Domain.currentDomain, as DomainClass::get_currentDomain:
+   * a new instance of Domain, without running its constructor, for the
+   * calling code's domain.
+   */
+  currentDomain(): AsObject {
+    const domain = this.resolve(this.cls(namespace(NS_Public, "avmplus"), "Domain")).$it.instance();
+    domain.$domain = this.codeDomain();
+    return domain;
+  }
 
   /** Load a module: its scripts' names become visible; the entry script of a non-builtin module runs. */
   abc(desc: AbcDesc): Abc {
@@ -770,35 +758,7 @@ export class Runtime {
 
   /** The global object of a script, made the first time it is needed. */
   globalOf(script: Script): AsObject {
-    if (!script.global) {
-      if (script.desc.traits.error) {
-        throw this.error("VerifyError", script.desc.traits.error);
-      }
-
-      const traits = new Traits("global", this.objectTraits);
-      traits.dynamic = true;
-      traits.isGlobal = true;
-      traits.abc = script.abc;
-      traits.describe(script.desc.traits);
-      const g = traits.instance();
-      // As the script's initializer, its methods run in an empty scope chain,
-      // as avmplus' script traits' declaring scope is, and as the compiler
-      // indexes the scopes their closures capture: the global object is
-      // only what they push. Their default XML namespace is the public one,
-      // whatever is set where the script is first needed, as avmplus makes a
-      // script's scope chain (ScriptEnv::createScriptScope).
-      for (const [d, factory, id, , params] of script.desc.traits.methods) {
-        const method = withId(factory(this.empty, this.scriptSuper, publicNs), id);
-        this.keepStatic(factory, method);
-        installMethod(this, traits, d, method, factory, params);
-      }
-
-      // Caches keep the methods.
-      invalidate();
-
-      script.global = g;
-    }
-
+    script.global ??= newGlobal(this, script);
     return script.global;
   }
 
@@ -884,20 +844,9 @@ export class Runtime {
     return chain;
   }
 
-  /**
-   * `chain` for a contested function whose creators' chains differ in
-   * length (the codegen's Scope.merged): its first `at` entries, which all
-   * of them have, then one entry holding the rest, a ScopePack, searched in
-   * its place. The function's chain is then as long whichever creator made
-   * it, and what it creates finds its own scopes where it was compiled to.
-   * Called by compiled code.
-   */
+  /** See packScope in scopes.ts. Called by compiled code. */
   packScope(chain: Scope, at: number): Scope {
-    const packed = chain.slice(0, at) as Scope;
-    packed.push(new ScopePack(chain.slice(at), chain.w >>> at) as never);
-    packed.w = (chain.w & ((1 << at) - 1)) | (1 << at);
-    packed.found = undefined;
-    return packed;
+    return packScope(chain, at);
   }
 
   /**
@@ -930,65 +879,17 @@ export class Runtime {
     strict = false,
   ): AsObject {
     for (let i = locals.length - 1; i >= 0; i--) {
-      if (this.scopeHas(locals[i], mn, (withs >> i) & 1)) {
+      if (scopeHas(this, locals[i], mn, (withs >> i) & 1)) {
         return locals[i];
       }
     }
 
-    const found = this.outerScopeOf(outer, mn);
+    const found = outerScopeOf(this, outer, mn);
     if (found !== null) {
       return found;
     }
 
     return this.global(mn, outer.length ? outer[0] : locals[0], strict);
-  }
-
-  /**
-   * The innermost object of a captured chain that has `mn`, or null: kept
-   * on a chain without a with scope (ScopeFinds), as a function whose
-   * chain the compiler could not type, such as one made where chains of
-   * different lengths meet, looks its names up each time it runs.
-   */
-  private outerScopeOf(outer: Scope, mn: Multiname): AsObject | null {
-    let finds = outer.found;
-    if (finds === undefined) {
-      finds = hasWith(outer, outer.w) ? null : new ScopeFinds();
-      outer.found = finds;
-    }
-
-    // A name made at run time is a new one each time: keeping it would only grow the map.
-    if (finds === null || mn.cache === NO_CACHE) {
-      return this.searchOuter(outer, mn);
-    }
-
-    if (finds.epoch !== epoch()) {
-      finds.clear();
-      finds.epoch = epoch();
-    }
-
-    let o = finds.get(mn);
-    if (o === undefined) {
-      o = this.searchOuter(outer, mn);
-      finds.set(mn, o);
-    }
-
-    return o;
-  }
-
-  private searchOuter(outer: Scope, mn: Multiname): AsObject | null {
-    for (let i = outer.length - 1; i >= 0; i--) {
-      const o = outer[i];
-      if (o instanceof ScopePack) {
-        const found = this.packHas(o, mn);
-        if (found !== undefined) {
-          return found;
-        }
-      } else if (this.scopeHas(o, mn, (outer.w >> i) & 1)) {
-        return o;
-      }
-    }
-
-    return null;
   }
 
   findPropertyStrict(mn: Multiname, outer: Scope, locals: Value[], withs: number): AsObject {
@@ -1002,23 +903,22 @@ export class Runtime {
    * what its type did not.
    */
   findLocal(mn: Multiname, locals: Value[], global: AsObject): AsObject {
-    for (let i = locals.length - 1; i >= 0; i--) {
-      if (this.traitsOf(locals[i]).find(mn) !== 0) {
-        return locals[i] as AsObject;
-      }
-    }
-
-    return this.global(mn, global, false);
+    return this.localWith(mn, locals) ?? this.global(mn, global, false);
   }
 
   findLocalStrict(mn: Multiname, locals: Value[], global: AsObject): AsObject {
+    return this.localWith(mn, locals) ?? this.global(mn, global, true);
+  }
+
+  /** The innermost of `locals` whose traits bind `mn`, null if none do. */
+  private localWith(mn: Multiname, locals: Value[]): AsObject | null {
     for (let i = locals.length - 1; i >= 0; i--) {
       if (this.traitsOf(locals[i]).find(mn) !== 0) {
-        return locals[i] as AsObject;
+        return locals[i];
       }
     }
 
-    return this.global(mn, global, true);
+    return null;
   }
 
   findGlobal(mn: Multiname, global: AsObject): AsObject {
@@ -1048,38 +948,14 @@ export class Runtime {
     return global;
   }
 
-  /** The innermost scope of a pack that has `mn`, a pack in it searched in turn; undefined if none has. */
-  private packHas(pack: ScopePack, mn: Multiname): AsObject | undefined {
-    for (let i = pack.scopes.length - 1; i >= 0; i--) {
-      const o = pack.scopes[i];
-      if (o instanceof ScopePack) {
-        const found = this.packHas(o, mn);
-        if (found !== undefined) {
-          return found;
-        }
-      } else if (this.scopeHas(o as AsObject, mn, (pack.w >> i) & 1)) {
-        return o as AsObject;
-      }
-    }
-
-    return undefined;
-  }
-
-  private scopeHas(o: AsObject, mn: Multiname, isWith: number): boolean {
-    if (isWith) {
-      return this.withHas(o, mn);
-    }
-
-    return this.traitsOf(o).find(mn) !== 0;
-  }
-
   /**
    * As MethodEnv::findWithProperty: a with scope has `mn` if it, or an
    * object on its prototype chain, binds it in its traits or has it itself.
    * An E4X filter asks this of every item, and finds XML's methods on
    * XML.prototype.
+   * @internal
    */
-  private withHas(o: Value, mn: Multiname): boolean {
+  withHas(o: Value, mn: Multiname): boolean {
     if (this.delegateHas(o, mn, true)) {
       return true;
     }
@@ -1870,10 +1746,6 @@ export class Runtime {
   }
 
   /**
-   * A prototype's own dynamic property `name`, or NOT_FOUND: an element
-   * too for one with elements, as Array.prototype, an Array, has them.
-   */
-  /**
    * Dynamic property `name` of a prototype of `o`, an object of dynamic
    * traits with no binding of it, or NOT_FOUND: as the full lookup goes on
    * from `o` to its prototypes.
@@ -1889,6 +1761,10 @@ export class Runtime {
     return NOT_FOUND;
   }
 
+  /**
+   * A prototype's own dynamic property `name`, or NOT_FOUND: an element
+   * too for one with elements, as Array.prototype, an Array, has them.
+   */
   private protoOwn(p: AsObject, name: string): Value {
     const a: Value[] | undefined = p.$a;
     if (a !== undefined) {
@@ -2621,6 +2497,39 @@ export class Runtime {
   }
 
   /**
+   * A bound method called with arguments the verifier did not see: a
+   * native's count checked, as MethodEnv's argcOk does. A compiled method
+   * checks its own.
+   */
+  callBound(f: CountedMethod, o: Value, args: Value[]): Value {
+    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
+    let r: Value;
+    const min = f.$min;
+    if (min !== undefined) {
+      const max = f.$max as number;
+      if (args.length < min || (max >= 0 && args.length > max)) {
+        throw this.argumentCountError(min, args.length, false, f);
+      }
+
+      // A native's typed parameters, coerced as avmplus coerces them on entry.
+      const types = f.$coerce;
+      if (types !== undefined) {
+        for (let i = 0; i < args.length && i < types.length; i++) {
+          const type = types[i];
+          if (typeof type === "string") {
+            args[i] = this.coerce(args[i], type);
+          } else if (type !== null) {
+            args[i] = this.coerceTo(args[i], type);
+          }
+        }
+      }
+    }
+
+    r = f.apply(o, args);
+    return r;
+  }
+
+  /**
    * A method that failed its one test on entry: given fewer arguments than
    * `required` or more than `max` (-1 for any), else called where the
    * default XML namespace is not its own (callInDxns).
@@ -2661,31 +2570,17 @@ export class Runtime {
   private execName: Multiname | null = null;
 
   callInterface(iface: TypeRef, disp: number, o: Value, ...args: Value[]): Value {
-    let r: Value;
-    const cls = this.classOf(iface);
     // The interface's layout names the method; the receiver binds that name.
-    const desc = cls.$desc as ClassDesc;
-    for (const [ns, , name, b] of desc.instance.bindings) {
-      if (b >> 3 === disp && (b & 7) === BIND_Method) {
-        r = this.callProperty(o, qname(ns, name), ...args);
-        return r;
-      }
-    }
-
-    throw this.error("TypeError", 1006, "method");
+    const mn = methodAt(this, this.classOf(iface), disp);
+    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
+    let r: Value;
+    r = this.callProperty(o, mn, ...args);
+    return r;
   }
 
-  /** Hosts know the declared method name. Its interface namespace can
-   * bind to a different implementation from the public method. */
+  /** See interfaceMethod in interfaces.ts. */
   interfaceMethod(iface: AsObject, member: string): Multiname {
-    const desc = iface.$desc as ClassDesc;
-    for (const [ns, , name, b] of desc.instance.bindings) {
-      if (name === member && (b & 7) === BIND_Method) {
-        return qname(ns, name);
-      }
-    }
-
-    throw this.error("TypeError", 1006, "method");
+    return interfaceMethod(this, iface, member);
   }
 
   /**
@@ -2710,51 +2605,15 @@ export class Runtime {
       }
     }
 
-    return this.findInterfaceKey(cls, disp, o);
-  }
-
-  private findInterfaceKey(cls: AsObject, disp: number, o: Value): string {
-    const it: Traits = cls.$it;
-    const traits = this.traitsOf(o);
-    traits.interfaceKeys ??= new Map();
-    let keys = traits.interfaceKeys.get(it);
-    if (!keys) {
-      keys = [];
-      traits.interfaceKeys.set(it, keys);
-    }
-
-    traits.lastInterface = it;
-    traits.lastInterfaceKeys = keys;
-    let key = keys[disp];
-    if (key === undefined) {
-      const desc = cls.$desc as ClassDesc;
-      for (const [ns, , name, b] of desc.instance.bindings) {
-        if (b >> 3 === disp && (b & 7) === BIND_Method) {
-          // A class that implements the interface binds its name to a
-          // method (checkInterfaces); anything else is not a function.
-          const own = traits.find(qname(ns, name));
-          if ((own & 7) !== BIND_Method) {
-            throw this.error("TypeError", 1006, name);
-          }
-
-          key = boundKey(own >> 3);
-          keys[disp] = key;
-          return key;
-        }
-      }
-
-      throw this.error("TypeError", 1006, "method");
-    }
-
-    return key;
+    return findInterfaceKey(this, cls, disp, o);
   }
 
   /**
    * The first method each factory made for a class's or a script's
    * traits, as avmplus' AbcEnv keeps the first MethodEnv of each method
    * a vtable makes (VTable::makeMethodEnv): what callstatic calls.
+   * @internal
    */
-  /** @internal */
   readonly staticMethods = new WeakMap<Factory, Method>();
 
   /** Keep `method`, made by `factory`, for callstatic, unless it made one before. */
@@ -2956,7 +2815,7 @@ export class Runtime {
       throw this.error("ArgumentError", 1112, args.length);
     }
 
-    return this.coerce(args[0], this.refOf(cls));
+    return this.coerce(args[0], refOf(this, cls));
   }
 
   /** A builtin class's hook; hooks are not inherited, but a specialized Vector has its base's. */
@@ -3065,8 +2924,8 @@ export class Runtime {
    * Where each installed method is, by the method and by its bound form,
    * for arguments.callee; and whether it is compiled, not a native, for
    * what a hook can replace (method-hooks.ts).
+   * @internal
    */
-  /** @internal */
   readonly homes = new WeakMap<Method, { traits: Traits; id: number; compiled: boolean }>();
 
   /**
@@ -3195,6 +3054,10 @@ export class Runtime {
     return this.resolve(ref);
   }
 
+  /**
+   * The class `ref` names. Whole, though all but its first lines run once a
+   * reference: with them imported from another module, `is` was 2–3% slower.
+   */
   resolve(ref: ClassRef | VectorRef): AsObject {
     if (ref.cls) {
       return ref.cls;
@@ -3285,24 +3148,9 @@ export class Runtime {
     return this.getProperty(this.initScript(script), mn);
   }
 
+  /** See refOf in type-refs.ts. */
   refOf(cls: AsObject): TypeRef {
-    const name: string = cls.$it.name;
-    // The builtins a coercion converts to go by name, as a module names them.
-    if (BUILTIN_REFS.has(name)) {
-      return name;
-    }
-
-    // The class's own reference: one by its name could find another class,
-    // as in a domain that defines the name again.
-    if (cls.$ref?.cls !== cls) {
-      const i = name.lastIndexOf("::");
-      const ns = i < 0 ? publicNs : namespace(NS_Public, name.slice(0, i));
-      const abc = cls.$it.abc as Abc | null;
-      cls.$ref = new ClassRef(ns, i < 0 ? name : name.slice(i + 2), abc?.domain ?? this.root);
-      cls.$ref.cls = cls;
-    }
-
-    return cls.$ref;
+    return refOf(this, cls);
   }
 
   /**
@@ -3447,35 +3295,13 @@ export class Runtime {
     return v;
   }
 
-  // The verifier checks these names before the method runs. Bind the type
-  // in its domain even for null, but leave the defining script uninitialized
-  // until a value needs the class object.
+  /**
+   * See bindTestType in type-refs.ts. A method, as the engine inlines isType
+   * into the loops that test, and reading an import there, even where a test
+   * never comes, made testing undefined 15% slower.
+   */
   private bindTestType(mn: Multiname | TypeName): TestType {
-    if (mn instanceof TypeName) {
-      const base = this.bindTestType(mn.baseName);
-      const param = mn.param(0);
-      const type = param ? this.bindTestType(param) : null;
-
-      // Like checkTypeName, only Vector specializes. Other bases give *.
-      return base instanceof ClassRef &&
-        base.name === "Vector" &&
-        base.ns === namespace(NS_Public, "__AS3__.vec")
-        ? new VectorRef(type)
-        : null;
-    }
-
-    if (mn.elementName && mn.name === "void") {
-      return "void";
-    }
-
-    const domain = mn.domain ?? this.root;
-    // The verifier can also see a class of the ABC's own that no script exports.
-    const ns = findDefinition(domain, mn, true)?.ns ?? mn.namespaces[0];
-    if (!ns || mn.name === null) {
-      throw this.error("ReferenceError", 1065, mn.errorName);
-    }
-
-    return new ClassRef(ns, mn.name, domain);
+    return bindTestType(this, mn);
   }
 
   isType(v: Value, mn: Multiname | TypeName): boolean {
@@ -3569,6 +3395,12 @@ export class Runtime {
             ? "xml"
             : "object";
     }
+  }
+
+  isPrimitive(v: Value): boolean {
+    return (
+      v instanceof FloatValue || v === null || (typeof v !== "object" && typeof v !== "function")
+    );
   }
 
   // Conversions.
@@ -4058,6 +3890,11 @@ export class Runtime {
     return this.getProperty(o, this.publicName(name));
   }
 
+  /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
+  enumerableNames(o: AsObject): string[] {
+    return ownNames(o).filter((n): n is string => typeof n === "string" && !o.$dontEnum?.has(n));
+  }
+
   // Errors.
 
   /** A new AS3 error of builtin class `name`, number `id`, with its message's arguments. */
@@ -4155,8 +3992,7 @@ export class Runtime {
     return caught(this, e);
   }
 
-  /** What a catch was told of already (unsupportedCaught in errors.ts). */
-  /** @internal */
+  /** @internal What a catch was told of already (unsupportedCaught in errors.ts). */
   readonly unsupportedTold = new Set<string>();
 
   catches(e: Value, type: TypeRef): boolean {
@@ -4171,7 +4007,7 @@ export class Runtime {
     return new UnsupportedError(`swf2es: ${what} is not supported yet`);
   }
 
-  // Class aliases and the classes AMF makes (amf-classes.ts).
+  // Class aliases and the classes AMF makes (amf-classes.ts), and the Vector classes made.
 
   registerClassAlias(name: string, cls: AsObject): void {
     this.amfClasses.registerClassAlias(name, cls);
@@ -4204,22 +4040,6 @@ export class Runtime {
   readonly vectorClasses = new WeakMap<AsObject, AsObject>();
   /** Vector.<*>'s, once made. */
   anyVectorClass: AsObject | null = null;
-
-  /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
-  enumerableNames(o: AsObject): string[] {
-    return ownNames(o).filter((n): n is string => typeof n === "string" && !o.$dontEnum?.has(n));
-  }
-
-  /**
-   * avmshell's avmplus.Domain.currentDomain, as DomainClass::get_currentDomain:
-   * a new instance of Domain, without running its constructor, for the
-   * calling code's domain.
-   */
-  currentDomain(): AsObject {
-    const domain = this.resolve(this.cls(namespace(NS_Public, "avmplus"), "Domain")).$it.instance();
-    domain.$domain = this.codeDomain();
-    return domain;
-  }
 
   // Domain memory, as avmplus' MOPS: little-endian, an address outside the
   // memory a RangeError.
@@ -4369,39 +4189,6 @@ export class Runtime {
     return nativeFactory(this, name, required, max);
   }
 
-  /**
-   * A bound method called with arguments the verifier did not see: a
-   * native's count checked, as MethodEnv's argcOk does. A compiled method
-   * checks its own.
-   */
-  callBound(f: CountedMethod, o: Value, args: Value[]): Value {
-    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
-    let r: Value;
-    const min = f.$min;
-    if (min !== undefined) {
-      const max = f.$max as number;
-      if (args.length < min || (max >= 0 && args.length > max)) {
-        throw this.argumentCountError(min, args.length, false, f);
-      }
-
-      // A native's typed parameters, coerced as avmplus coerces them on entry.
-      const types = f.$coerce;
-      if (types !== undefined) {
-        for (let i = 0; i < args.length && i < types.length; i++) {
-          const type = types[i];
-          if (typeof type === "string") {
-            args[i] = this.coerce(args[i], type);
-          } else if (type !== null) {
-            args[i] = this.coerceTo(args[i], type);
-          }
-        }
-      }
-    }
-
-    r = f.apply(o, args);
-    return r;
-  }
-
   noBody(name: string): Factory {
     return noBodyFactory(this, name);
   }
@@ -4413,12 +4200,4 @@ export class Runtime {
   verifyError(id: number, ...args: Value[]): Factory {
     return verifyErrorFactory(this, id, args);
   }
-
-  isPrimitive(v: Value): boolean {
-    return (
-      v instanceof FloatValue || v === null || (typeof v !== "object" && typeof v !== "function")
-    );
-  }
 }
-
-const BUILTIN_REFS = new Set(["int", "uint", "Number", "float", "String", "Boolean", "Object"]);
