@@ -56,6 +56,7 @@ import { LAYER_UNIT, TEXTURE_UNIT } from "./programs.js";
 import { RampBuilder } from "./ramps.js";
 import { Stage } from "./stage.js";
 import { cutOf, type Layer, type Open, objectOf, TargetPool } from "./targets.js";
+import { TexturePixels } from "./texture-pixels.js";
 
 export type { Target } from "../backend.js";
 
@@ -207,6 +208,7 @@ export class WebGLBackend implements Backend {
   private readonly pool: TargetPool;
   private readonly stage: Stage;
   private readonly gpu: GpuTextures;
+  private readonly pixels: TexturePixels;
   /** Ramps built from their records into the lines' texture (Textures.addRamp). */
   private readonly ramps: RampBuilder;
   private readonly atlas: GeometryAtlas;
@@ -296,6 +298,7 @@ export class WebGLBackend implements Backend {
     this.pool = new TargetPool(gl, this.state);
     this.stage = new Stage(gl, this.state, this.pool);
     this.gpu = new GpuTextures(gl, this.state);
+    this.pixels = new TexturePixels(gl, this.state, this.gpu, this.pool);
     this.ramps = new RampBuilder(gl, this.state);
     this.atlas = new GeometryAtlas(gl, this.state);
     this.compositor = new Compositor(
@@ -992,7 +995,7 @@ export class WebGLBackend implements Backend {
     const state = this.state;
     state.scissor(null);
     const below = this.pool.takeLayer(width, height);
-    this.blit(into, x, y, below.framebuffer, 0, 0, width, height);
+    this.pixels.blit(into, x, y, below.framebuffer, 0, 0, width, height);
     const over = this.overProgramFor(mode);
     state.bindFramebuffer(into);
     state.viewport(x, y, width, height);
@@ -1062,82 +1065,21 @@ export class WebGLBackend implements Backend {
     };
   }
 
-  /**
-   * Texture `id`'s `width` by `height` texels read back, premultiplied RGBA
-   * row by row; null on a lost context or without the texture.
-   */
+  /** Texture `id`'s texels read back (TexturePixels); null too on a lost context. */
   readTexture(id: number, width: number, height: number): Uint8Array | null {
-    const framebuffer = this.live ? this.gpu.framebuffer(id) : null;
-    if (!framebuffer) {
-      return null;
-    }
-
-    const bytes = new Uint8Array(width * height * 4);
-    this.state.bindFramebuffer(framebuffer);
-    this.gl.readPixels(0, 0, width, height, this.gl.RGBA, this.gl.UNSIGNED_BYTE, bytes);
-    return bytes;
+    return this.live ? this.pixels.readTexture(id, width, height) : null;
   }
 
-  /**
-   * Several textures read back as readTexture does one, into one buffer of
-   * the GPU's and from there at once: they wait for its queue once, where
-   * each read alone would. Null as well where the GPU has no memory for the
-   * buffer, or lost its context on the way.
-   */
+  /** Several textures read back at once (TexturePixels); null too on a lost context. */
   readTextures(
     reads: readonly { id: number; width: number; height: number }[],
   ): readonly Uint8Array[] | null {
-    if (!this.live) {
-      return null;
-    }
-
-    const { gl } = this;
-    let size = 0;
-    for (const { width, height } of reads) {
-      size += width * height * 4;
-    }
-
-    const all = new Uint8Array(size);
-    const buffer = gl.createBuffer();
-    let at = 0;
-    try {
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
-      for (const { id, width, height } of reads) {
-        const framebuffer = this.gpu.framebuffer(id);
-        if (!framebuffer) {
-          return null;
-        }
-
-        this.state.bindFramebuffer(framebuffer);
-        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, at);
-        at += width * height * 4;
-      }
-
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all);
-    } finally {
-      // Left bound, every later read into an array would be refused.
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      gl.deleteBuffer(buffer);
-    }
-
-    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
-      return null;
-    }
-
-    // Each its own bytes, so that one kept does not keep them all.
-    at = 0;
-    return reads.map(({ width, height }) => {
-      const start = at;
-      at += width * height * 4;
-      return all.slice(start, at);
-    });
+    return this.live ? this.pixels.readTextures(reads) : null;
   }
 
   /**
-   * Texture `id`'s `width` by `height` texels at (x, y) cleared to `pixel`,
-   * premultiplied ARGB, which comes back exactly; false on a lost context
-   * or without the texture.
+   * Texture `id`'s rectangle cleared to `pixel` (TexturePixels), pending
+   * textures uploaded first; false too on a lost context.
    */
   fillTexture(
     textures: Textures,
@@ -1153,13 +1095,7 @@ export class WebGLBackend implements Backend {
     }
 
     this.uploadTextures(textures);
-    const framebuffer = this.gpu.framebuffer(id);
-    if (!framebuffer) {
-      return false;
-    }
-
-    this.clearRect(framebuffer, x, y, width, height, pixel);
-    return true;
+    return this.pixels.fillTexture(id, x, y, width, height, pixel);
   }
 
   /**
@@ -1167,49 +1103,16 @@ export class WebGLBackend implements Backend {
    * from ramps' records built from them (RampBuilder).
    */
   private uploadTextures(textures: Textures): void {
-    this.gpu.uploadTextures(textures, this.clearTexture);
+    this.gpu.uploadTextures(textures, this.pixels.clearTexture);
     if (this.gpu.builds.length > 0) {
       this.ramps.build(this.gpu, this.gpu.sampler(0));
     }
   }
 
-  /** A texture of one colour, `width` by `height`, made: cleared to it (GpuTextures' uploadTextures). */
-  private readonly clearTexture = (id: number, width: number, height: number, pixel: number) => {
-    const framebuffer = this.gpu.framebuffer(id);
-    if (framebuffer) {
-      this.clearRect(framebuffer, 0, 0, width, height, pixel);
-    }
-  };
-
-  /** `width` by `height` texels at (x, y) of `framebuffer` cleared to `pixel`, premultiplied ARGB, exactly. */
-  private clearRect(
-    framebuffer: WebGLFramebuffer,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    pixel: number,
-  ): void {
-    const gl = this.gl;
-    this.state.bindFramebuffer(framebuffer);
-    this.state.colorMask(15);
-    this.state.scissor([x, y, width, height]);
-    gl.clearColor(
-      ((pixel >>> 16) & 0xff) / 255,
-      ((pixel >>> 8) & 0xff) / 255,
-      (pixel & 0xff) / 255,
-      (pixel >>> 24) / 255,
-    );
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    this.state.scissor(null);
-  }
-
   /**
-   * Texture `from`'s `width` by `height` texels at (x, y) copied to (dx, dy)
-   * of texture `to`, replacing what was there: as a memmove where they are
-   * one texture, through a layer of its own, as a texture copied into
-   * itself is GL's feedback loop. Pending textures are uploaded first.
-   * False on a lost context or without either texture.
+   * Texture `from`'s rectangle copied to (dx, dy) of texture `to`
+   * (TexturePixels), pending textures uploaded first; false too on a lost
+   * context.
    */
   copyTexture(
     textures: Textures,
@@ -1222,61 +1125,12 @@ export class WebGLBackend implements Backend {
     dx: number,
     dy: number,
   ): boolean {
-    const gl = this.gl;
     if (!this.live) {
       return false;
     }
 
     this.uploadTextures(textures);
-    const source = this.gpu.framebuffer(from);
-    const target = source ? this.gpu.framebuffer(to) : null;
-    if (!source || !target) {
-      return false;
-    }
-
-    this.state.scissor(null);
-    if (from !== to) {
-      this.blit(source, x, y, target, dx, dy, width, height);
-      return true;
-    }
-
-    const between = this.pool.takeLayer(width, height);
-    this.state.bindFramebuffer(between.framebuffer);
-    gl.invalidateSubFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0], 0, 0, width, height);
-    this.blit(source, x, y, between.framebuffer, 0, 0, width, height);
-    this.blit(between.framebuffer, 0, 0, target, dx, dy, width, height);
-    this.pool.giveLayer(between);
-    return true;
-  }
-
-  /** `width` by `height` texels at (x, y) of `from` blitted to (dx, dy) of `to`, the state cache's binding `to` after. */
-  private blit(
-    from: WebGLFramebuffer,
-    x: number,
-    y: number,
-    to: WebGLFramebuffer,
-    dx: number,
-    dy: number,
-    width: number,
-    height: number,
-  ): void {
-    const gl = this.gl;
-    this.state.bindFramebuffer(to);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
-    gl.blitFramebuffer(
-      x,
-      y,
-      x + width,
-      y + height,
-      dx,
-      dy,
-      dx + width,
-      dy + height,
-      gl.COLOR_BUFFER_BIT,
-      gl.NEAREST,
-    );
-    // Bound as the state cache has it.
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to);
+    return this.pixels.copyTexture(from, x, y, width, height, to, dx, dy);
   }
 
   /**
