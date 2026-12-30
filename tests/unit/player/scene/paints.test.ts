@@ -10,7 +10,8 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { BitmapStore, rgbaInto, rgbaOf } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { rgbaInto, rgbaOf } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import { Paints, paintSampler } from "../../../../packages/player/dist/scene/paints.js";
 import {
   CLAMP,

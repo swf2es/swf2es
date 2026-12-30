@@ -3,7 +3,7 @@
 // ArgumentError 2015 for a size it refuses and for a store disposed.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { BitmapStore, symbolStore } from "../../../bitmap/bitmap.js";
+import { BitmapStore } from "../../../bitmap/bitmap.js";
 import { type Affine, type BitmapQuality, drawBitmap } from "../../../bitmap/composite.js";
 import {
   drawBitmapBackground,
@@ -41,6 +41,7 @@ import {
 import { shaderFilter } from "../../../bitmap/pixel-bender.js";
 import { type PixelRect, pixelRect, spanRect } from "../../../bitmap/pixel-rect.js";
 import { encodePng } from "../../../bitmap/png.js";
+import { symbolStore } from "../../../bitmap/symbol-stores.js";
 import type { BitmapObject } from "../../../display/bitmapobject.js";
 import { takeScrollsWith } from "../../../display/displayobject.js";
 import type { Filter } from "../../../display/filters.js";
@@ -83,7 +84,7 @@ function writeWords(store: BitmapStore, rect: PixelRect, bytes: avm2.Bytes): voi
 }
 
 /**
- * A flash.geom.Rectangle as pixels (bitmap.ts pixelRect), NaN and Infinity
+ * A flash.geom.Rectangle as pixels (pixel-rect.ts pixelRect), NaN and Infinity
  * as adl takes them; with `span`, a negative size spanning back, as merge,
  * copyChannel, paletteMap, threshold and pixelDissolve take it (spanRect).
  * TypeError 2007 for null, by the parameter's name.

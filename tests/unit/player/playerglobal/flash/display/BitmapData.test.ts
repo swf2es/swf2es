@@ -120,7 +120,7 @@ const newBitmap = () => {
 for (let i = 0; i < 6; i++) {
   bitmaps.push(make("flash.display::BitmapData", 8 + i * 3, 5 + i * 2, i % 2 === 0, 0xff336699));
 }
-// Two whose pixels are a run long enough for the native module to set and read (bitmap.ts).
+// Two whose pixels are a run long enough for the native module to set and read (pixel-words.ts).
 bitmaps.push(make("flash.display::BitmapData", 64, 40, true, 0x80336699));
 bitmaps.push(make("flash.display::BitmapData", 64, 40, false, 0xff336699));
 const KEPT = bitmaps.length;

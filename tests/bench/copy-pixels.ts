@@ -133,7 +133,7 @@ interface Setup {
 function setup(b: Bitmaps, { mode, kind, size }: Case): Setup {
   const store = (width: number, height: number, transparent: boolean, argb: Uint32Array): Store => {
     const s = new b.BitmapStore(width, height, transparent, 0);
-    s.pixels.set(argb.map((v) => b.premultiply(transparent ? v : v | 0xff000000)));
+    s.setVector({ x: 0, y: 0, width, height }, argb);
     return s;
   };
 

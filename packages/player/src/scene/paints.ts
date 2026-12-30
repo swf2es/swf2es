@@ -17,15 +17,10 @@ import {
   type TextureHandle,
   type Textures,
 } from "@swf2es/render";
-import {
-  argbOf,
-  BitmapStore,
-  characterStore,
-  type GpuCopy,
-  LITTLE_ENDIAN,
-  rgbaInto,
-} from "../bitmap/bitmap.js";
+import { BitmapStore, type GpuCopy } from "../bitmap/bitmap.js";
+import { argbOf, LITTLE_ENDIAN, rgbaInto } from "../bitmap/pixel-format.js";
 import type { PixelRect } from "../bitmap/pixel-rect.js";
+import { characterStore } from "../bitmap/symbol-stores.js";
 import { sameColor } from "../display/color.js";
 import { rampRecord } from "../display/gradients.js";
 import type { GradientFill } from "../display/shapes.js";

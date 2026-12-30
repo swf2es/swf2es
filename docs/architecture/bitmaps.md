@@ -93,15 +93,25 @@ only has to notify a watcher again after the last change has been seen.
 `lock` and `unlock` validate the store. Rendering already batches the
 writes between frames.
 
-`bitmap/bitmap.ts` holds the store and premultiplied arithmetic,
-`bitmap/ops.ts` the pixel operations and `bitmap/pixel-rect.ts` the
-clipping and rounding rules. In `@swf2es/native`,
-the render module (`packages/native/src/render/pixels.zig`) runs the
-loops of `noise`, `perlinNoise`, `copyChannel`, `colorTransform`, `merge`,
-`paletteMap`, colour matrices, and eligible copies and thresholds.
-It stages bounded bands of rows. `transferRows` moves a contiguous band in
-one transfer and copies a strided region row by row. Overlapping inputs
-that need Flash's read order stay together or use the store's JS loops.
+In `packages/player/src/bitmap/`, `bitmap.ts` holds the store: who has its
+newest pixels, and who is told of a change. The rest has files of its own:
+
+- `pixel-format.ts`: the premultiplied arithmetic.
+- `pixel-rect.ts`: the rounding and clipping rules.
+- `pixel-words.ts`: `getVector`, `setPixels` and the like.
+- `copy-pixels.ts`: `copyPixels`, with the ways a copy can go listed at its
+  start, and `copy-targets.ts`: which stores keep their pixels in native
+  memory for it.
+- `ops.ts`: the other pixel operations.
+- `symbol-stores.ts`: the stores of a SWF's own bitmaps.
+
+In `@swf2es/native`, the render module
+(`packages/native/src/render/pixels.zig`) runs the loops of `noise`,
+`perlinNoise`, `copyChannel`, `colorTransform`, `merge`, `paletteMap`,
+colour matrices, and eligible copies and thresholds. It stages bounded
+bands of rows. `transferRows` moves a contiguous band in one transfer
+and copies a strided region row by row. Overlapping inputs that need
+Flash's read order stay together or use the store's JS loops.
 
 For repeated tile copies, each aligned row can reuse a typed view of its
 source. A table starts only after two passes' worth of rows with the same
@@ -135,7 +145,7 @@ straight into the view.
 
 A store moves there at a frame's first copy, once the frames before copied
 1,048,576 pixels into it, or twice its own if that is more
-(`BitmapStore.movesPixels`). Each call counts for 64 more, pixels moved as
+(`RecentCopies`). Each call counts for 64 more, pixels moved as
 they are for an eighth, since they gain less, and what was copied counts for
 a 32nd less with each frame that passes. Frames are counted at 30 ms apart or
 more, as one of any player begins, so that neither the display's rate nor

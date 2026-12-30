@@ -9,8 +9,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapKernel } from "@swf2es/native/render";
-import { BitmapStore, rgbaOf } from "../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore } from "../../../packages/player/dist/bitmap/bitmap.js";
 import { applyFilter } from "../../../packages/player/dist/bitmap/filters.js";
+import { rgbaOf } from "../../../packages/player/dist/bitmap/pixel-format.js";
 import { type Filter, filterDefaults } from "../../../packages/player/dist/display/filters.js";
 import { planFilters } from "../../../packages/player/dist/scene/filters.js";
 import { chainRuns, runChain } from "../../../packages/render/dist/cpu/filters.js";

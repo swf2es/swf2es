@@ -3,9 +3,9 @@
 // stage's, then drawn by the backend or by the CPU drawer beside it, which
 // the automatic drawer chooses between, and read back as ARGB.
 import { type Backend, DRAW, NORMAL, type Tint } from "@swf2es/render";
-import { argbOf } from "../bitmap/bitmap.js";
 import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
+import { argbOf } from "../bitmap/pixel-format.js";
 import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { allowResets, MOST, resetSegments, store as saffronStore } from "../text/saffron.js";
