@@ -98,7 +98,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       const target = new BitmapStore(16, 16, true, 0);
       const beforeRead = reads;
       const rt = { toString: String };
-      const natives = bitmapDataNatives({ rt });
+      const natives = bitmapDataNatives({ rt, scrolled: new Set() });
       const read = gl.readPixels;
       gl.readPixels = () => { throw new Error('video CPU copy used GPU readback'); };
       try {
@@ -141,7 +141,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
 
       // Flash's direct Video copies apply these effects (generated FLV adl probe).
       publish('#ff0000');
-      const effects = bitmapDataNatives({ rt, drawer: view });
+      const effects = bitmapDataNatives({ rt, drawer: view, scrolled: new Set() });
       const copy = () => {
         const store = new BitmapStore(24, 24, true, 0);
         effects['flash.display::BitmapData#draw'](rt).call({ $store: store },
