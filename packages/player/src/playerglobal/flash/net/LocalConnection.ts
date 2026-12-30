@@ -54,7 +54,7 @@ export function localConnectionNatives(s: Scripting): avm2.Natives {
           allowed.has(sender.domain)
         );
       },
-      defer: (deliver) => s.loads.deferLocal(deliver),
+      defer: (deliver) => s.hostEvents.deferLocal(deliver),
       status: (success) => {
         if (!heard(self, "status")) {
           return;

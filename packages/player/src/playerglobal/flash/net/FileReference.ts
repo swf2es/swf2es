@@ -24,8 +24,8 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
   const services = {
     host: s.fileHost,
     signal: s.fileLifetime.signal,
-    defer: (deliver: () => void) => s.loads.deferHostEvent(deliver),
-    track: (task: Promise<void>) => s.loads.trackRequest(task),
+    defer: (deliver: () => void) => s.hostEvents.defer(deliver),
+    track: (task: Promise<void>) => s.hostEvents.track(task),
     fetch: (request: FetchRequest, signal: AbortSignal) =>
       s.fetch ? s.fetch({ ...request, purpose: "data" }, signal) : Promise.reject(),
     error: (id: number): never => {

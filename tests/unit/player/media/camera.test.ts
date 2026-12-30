@@ -227,9 +227,9 @@ test("Camera coalesces activity while the player does not tick", async () => {
     h.player.tick();
     h.call(h.camera, "setMotionLevel", 10, 0);
     h.listen(h.camera, "activity", () => {});
-    const defer = h.s.loads.deferHostEvent.bind(h.s.loads);
+    const defer = h.s.hostEvents.defer.bind(h.s.hostEvents);
     let queued = 0;
-    h.s.loads.deferHostEvent = (event) => {
+    h.s.hostEvents.defer = (event) => {
       queued++;
       defer(event);
     };

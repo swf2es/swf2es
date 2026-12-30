@@ -49,7 +49,7 @@ export class As3Capture implements CaptureClient {
   }
 
   defer(fn: () => void): void {
-    this.s.loads.deferHostEvent(fn);
+    this.s.hostEvents.defer(fn);
   }
 
   status(code: string): void {

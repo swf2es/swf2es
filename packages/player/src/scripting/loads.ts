@@ -111,16 +111,6 @@ interface UnloadedAvm1 {
   state: "play" | "played" | "unload" | "listening" | "sending";
 }
 
-/**
- * The LocalConnection messages a frame delivers at most, the rest the
- * frames after, first in first out (Loads.deferLocal). Flash polls them in
- * real time: at 30 fps, adl delivers a median of about 25 a frame of a
- * chain a handler keeps sending to itself, 12 of one between the host and
- * a movie, and 10 where each message sends two; Flash Player 32's
- * projector about 4, 2 and 2.
- */
-const LOCAL_DELIVERIES = 16;
-
 export class Loads {
   /** Only loaded AVM1 movies enter this map; ordinary AS3 players create no AVM1 runtime. */
   private readonly avm1Movies = new Map<MovieClip, { vm: Avm1; first: Swf | null }>();
@@ -145,9 +135,6 @@ export class Loads {
   private avm1Ticked = false;
   /** The stage the loaded movies' Stage reads and sets, once one is loaded. */
   private stage: StageHost | null = null;
-  /** LocalConnection's deliveries, AS3's and the loaded AVM1 movies' (deferLocal). */
-  private readonly localReady: (() => void)[] = [];
-
   /** Loads asked for and not yet completed, in order; each prepared after the one before it. */
   private readonly loads: Load[] = [];
   /**
@@ -160,10 +147,6 @@ export class Loads {
   /** AVM1 movies from bytes, in the order asked, for the end of a frame. */
   private readonly avm1Loads: Avm1Load[] = [];
   private preparing: Promise<void> = Promise.resolve();
-  /** Host requests are independent of Loader's ordered preparation chain. */
-  private readonly pendingRequests = new Set<Promise<void>>();
-  /** Completed host byte requests delivered at the next frame, with scripts on the player thread. */
-  private readonly readyBytes: (() => void)[] = [];
   /** The Stage's LoaderInfo, made for the main SWF's when first asked for. */
   private stageInfo: { main: AsObject; info: AsObject } | null = null;
   /** A load from bytes was asked, and heldTime has not yet told of it ready. */
@@ -386,32 +369,6 @@ export class Loads {
     this.s.avm1Input = null;
   }
 
-  /** Keep an asynchronous host task visible to settled(). */
-  trackRequest(task: Promise<void>): void {
-    this.pendingRequests.add(task);
-    void task.then(
-      () => this.pendingRequests.delete(task),
-      () => this.pendingRequests.delete(task),
-    );
-  }
-
-  /** Cross a host callback into the next player frame, where scripts may run. */
-  deferHostEvent(deliver: () => void): void {
-    this.readyBytes.push(deliver);
-  }
-
-  /**
-   * A LocalConnection delivery, made where the frame's host events are:
-   * in this frame's if it has not reached them yet, else the next's. What
-   * a delivery sends is delivered in the same frame, as Flash delivers a
-   * short chain of sends from AS3's handlers and an AVM1 movie's answer
-   * before the next ENTER_FRAME (the `avm1-local-connection` case), up to
-   * LOCAL_DELIVERIES a frame.
-   */
-  deferLocal(deliver: () => void): void {
-    this.localReady.push(deliver);
-  }
-
   /**
    * A LoaderInfo for `loader` (null for the main SWF's), empty until its
    * content is known: what its natives read is kept on it as $ fields.
@@ -605,7 +562,7 @@ export class Loads {
    */
   private requestImage(load: Load): void {
     this.imageLoads.push(load);
-    this.trackRequest(
+    this.s.hostEvents.track(
       this.s.jpegXr.decode(load.bytes).then(
         (pixels) => {
           load.ready = () => this.completeImage(load, pixels, "image/jpegxr");
@@ -649,7 +606,7 @@ export class Loads {
           },
         )
       : null;
-    this.trackRequest(
+    this.s.hostEvents.track(
       Promise.all([decodeImages(library, this.s.decodeImage), gathered, capture]).then(
         () => {
           pending.ready = true;
@@ -826,11 +783,11 @@ export class Loads {
     return {
       open: (_head, total) => {
         load.streamed = true;
-        this.readyBytes.push(() => this.opened(load, total));
+        this.s.hostEvents.defer(() => this.opened(load, total));
       },
       data: (chunk, loaded, total, last) => {
         this.lookAt(load, chunk, last);
-        this.readyBytes.push(() => this.arriving(load, loaded, total, last));
+        this.s.hostEvents.defer(() => this.arriving(load, loaded, total, last));
       },
     };
   }
@@ -949,9 +906,9 @@ export class Loads {
     );
     const asked = this.s.uncaughtErrors.asCaller(deliver);
     const completed = fetched.then((result) => {
-      this.readyBytes.push(() => asked(result, outgoing.url));
+      this.s.hostEvents.defer(() => asked(result, outgoing.url));
     });
-    this.trackRequest(completed);
+    this.s.hostEvents.track(completed);
   }
 
   /**
@@ -965,8 +922,8 @@ export class Loads {
     const open = this.s.uncaughtErrors.asCaller(progress.open);
     const data = this.s.uncaughtErrors.asCaller(progress.data);
     return piecesOf({
-      open: (head, total) => this.readyBytes.push(() => open(head, total, url)),
-      data: (chunk, loaded, total) => this.readyBytes.push(() => data(chunk, loaded, total)),
+      open: (head, total) => this.s.hostEvents.defer(() => open(head, total, url)),
+      data: (chunk, loaded, total) => this.s.hostEvents.defer(() => data(chunk, loaded, total)),
     });
   }
 
@@ -1087,7 +1044,7 @@ export class Loads {
   settled(): Promise<void> {
     // A loaded AVM1 movie's own loads, as loadMovie and MovieClipLoader ask them, count too.
     const movies = [...this.avm1Movies.values()].map((movie) => movie.vm.settled());
-    return Promise.all([this.preparing, ...this.pendingRequests, ...movies]).then(() => {});
+    return Promise.all([this.preparing, ...this.s.hostEvents.asked, ...movies]).then(() => {});
   }
 
   /**
@@ -1190,12 +1147,12 @@ export class Loads {
         if (load.streamed) {
           load.end?.(true);
         } else {
-          this.readyBytes.push(() => this.opened(load, length));
-          this.readyBytes.push(() => this.arriving(load, length, length, true));
+          this.s.hostEvents.defer(() => this.opened(load, length));
+          this.s.hostEvents.defer(() => this.arriving(load, length, length, true));
         }
 
         // An empty body has no last piece to tell it.
-        this.readyBytes.push(() => this.arrived(load));
+        this.s.hostEvents.defer(() => this.arrived(load));
         return result;
       });
     this.preparing = this.preparing.then(async () => {
@@ -1422,39 +1379,18 @@ export class Loads {
   }
 
   /**
-   * Give the loads whose code is linked their content, oldest first, and
-   * stop at one still linking: they complete in the order asked, but for
-   * the images a host's thread decodes, each as it is ready. What
-   * each does at the frame's end is returned. Each delivery and each load
-   * is on its own: one whose code throws, as a loaded SWF's document
-   * class's constructor, is reported, and those after it still come; none
-   * does after one that halts the movie.
+   * What came since the last frame: the host's events, then the loads
+   * whose code is linked given their content, oldest first, up to one
+   * still linking. They complete in the order asked, but for the images a
+   * host's thread decodes, each as it is ready. What each does at the
+   * frame's end is returned. Each load is on its own: one whose code
+   * throws, as a loaded SWF's document class's constructor, is reported,
+   * and those after it still come; none does after one that halts the
+   * movie.
    */
   completeLoads(): (() => void)[] {
     const ends: (() => void)[] = [];
-    if (this.readyBytes.length !== 0) {
-      for (const deliver of this.readyBytes.splice(0)) {
-        if (this.s.halted) {
-          return ends;
-        }
-
-        try {
-          deliver();
-        } catch (error) {
-          this.s.reportUncaught(error);
-        }
-      }
-    }
-
-    for (let n = 0; n < LOCAL_DELIVERIES && this.localReady.length !== 0 && !this.s.halted; n++) {
-      const deliver = this.localReady.shift() as () => void;
-      try {
-        deliver();
-      } catch (error) {
-        this.s.reportUncaught(error);
-      }
-    }
-
+    this.s.hostEvents.deliver();
     while (!this.s.halted && this.loads.length && (this.loads[0].ready || this.loads[0].failed)) {
       this.completeNext(this.loads, 0, ends);
     }
@@ -1596,7 +1532,7 @@ export class Loads {
         sendToUrl: s.sendToUrl,
         allowNetworking: s.allowNetworking,
         localConnections: s.localConnections,
-        deferLocal: (deliver) => this.deferLocal(deliver),
+        deferLocal: (deliver) => s.hostEvents.deferLocal(deliver),
         realTime: s.timers.realTime,
         hostClock: s.timers.host,
         platform: s.platform,

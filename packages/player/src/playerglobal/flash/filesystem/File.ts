@@ -150,7 +150,7 @@ export function fileNatives(s: Scripting): avm2.Natives {
   };
   /** Runs `change` on the next frame, then tells `file` complete, or ioError for the IOError it gives. */
   const later = (file: unknown, change: () => number): void => {
-    s.loads.deferHostEvent(() => {
+    s.hostEvents.defer(() => {
       const id = change();
       dispatchEvent(s, file as AsObject, id ? ioErrorEvent(s, id) : s.event("complete"));
     });
@@ -370,7 +370,7 @@ export function fileNatives(s: Scripting): avm2.Natives {
 
     getDirectoryListingAsync(): void {
       const at = locationOf(this);
-      s.loads.deferHostEvent(() => {
+      s.hostEvents.defer(() => {
         const stat = host?.stat(at.path);
         if (!stat?.directory) {
           dispatchEvent(s, this as unknown as AsObject, ioErrorEvent(s, stat ? 3007 : 3003));

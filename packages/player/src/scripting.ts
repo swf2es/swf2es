@@ -109,6 +109,7 @@ import {
 } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
+import { HostEvents } from "./scripting/host-events.js";
 import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
 import { Loads } from "./scripting/loads.js";
@@ -158,7 +159,9 @@ export class Scripting {
   readonly imports = new Imports(this);
   /** What happens to display objects as they come and go: their events, and the orphans. */
   readonly lifecycle = new Lifecycle(this);
-  /** What Loaders, URLStreams and host callbacks asked for, till the frame it comes in. */
+  /** What the host tells between frames, till the frame it comes in. */
+  readonly hostEvents = new HostEvents(this);
+  /** What Loaders asked for, till the frame it comes in. */
   readonly loads: Loads;
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;

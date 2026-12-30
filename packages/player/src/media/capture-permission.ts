@@ -30,7 +30,7 @@ export function requestCapturePermission(
 
     answered = true;
     signal.removeEventListener("abort", revoked);
-    s.loads.deferHostEvent(() => {
+    s.hostEvents.defer(() => {
       if (!s.destroyed) {
         dispatchEvent(
           s,

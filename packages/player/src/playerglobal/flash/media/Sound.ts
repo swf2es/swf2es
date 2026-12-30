@@ -506,7 +506,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           const completed = sound.clip.then(
             (clip) => {
               sound.length = clip.durationMs;
-              s.loads.deferHostEvent(() => {
+              s.hostEvents.defer(() => {
                 if (sound.generation === generation) {
                   dispatchEvent(s, this as AsObject, s.event("complete"));
                 }
@@ -514,7 +514,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
             },
             () => {
               discardPending(sound);
-              s.loads.deferHostEvent(() => {
+              s.hostEvents.defer(() => {
                 if (sound.generation === generation) {
                   dispatchEvent(
                     s,
@@ -525,7 +525,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
               });
             },
           );
-          s.loads.trackRequest(completed);
+          s.hostEvents.track(completed);
         },
         "content",
         progress,
