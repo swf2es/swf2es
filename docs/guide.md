@@ -1418,10 +1418,33 @@ returns is `undefined` to ActionScript.
 
 ### Follow movie frames
 
-`movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
-and before drawing. Several ticks can share a draw. Extra frames from
+`movie.onFrame(fn)` calls `fn` once for each frame the movie plays, as the
+last step before drawing, so what it changes shows in that frame. Call the
+returned function to unsubscribe.
+
+A frame of an ActionScript 3 movie goes in this order:
+
+1. `enterFrame`, then the timers that are due
+2. `frameConstructed`, once the frame's new children are made
+3. the frame's scripts
+4. `exitFrame`
+5. your `onFrame` functions
+6. `render`, where a script called `stage.invalidate()`, then drawing
+
+`onFrame` is closest to `exitFrame`. For another point in the frame, listen
+to its event with `movie.on`:
+
+```js
+const off = movie.on(movie.root, "frameConstructed", () => {
+  // the frame's children exist, and its scripts have not run
+});
+```
+
+In ActionScript 1 and 2, `onFrame` comes after the frame's actions,
+`onEnterFrame` and the timers.
+
+Several frames can share a draw. Extra frames from
 [Smooth Animation](#smooth-animation-experimental) add no calls.
-Call the returned function to unsubscribe.
 
 In both VMs, loading another SWF or calling `destroy()` removes the
 listeners and hooks and invalidates the old references. Get fresh controls after

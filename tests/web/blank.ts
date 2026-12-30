@@ -1,5 +1,6 @@
 // A movie made of no SWF file: load() given a size, in both VMs, by the
-// guide's own examples, their pixels read as they play.
+// guide's own examples, their pixels read as they play; and where in a frame
+// onFrame comes, as the guide lists it ("Follow movie frames").
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { withPage } from "../player/chrome.ts";
@@ -66,6 +67,17 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     const {x} = ball;
     step();
     check(ball.x === x + 4, "onFrame " + [x, ball.x]);
+    const movie = scripting(p);
+    const order = [];
+    const offs = ["render", "exitFrame", "frameConstructed", "enterFrame"].map(type =>
+      movie.on(root, type, () => order.push(type)));
+    offs.push(movie.onFrame(() => {
+      order.push("onFrame");
+      root.stage.invalidate();
+    }));
+    step();
+    for (const off of offs) off();
+    check(order.join() === "enterFrame,frameConstructed,exitFrame,onFrame,render", "order " + order);
 
     await run("const element = document.querySelector();" + avm1);
     check(!p.player.scripting && p.player.avm1, "the VM of ActionScript 2");

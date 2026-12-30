@@ -92,7 +92,10 @@ export interface ScriptedMovie {
     type: string,
     listener: (event: E) => void,
   ): () => void;
-  /** After each movie tick, before drawing. Returns a function that stops listening. */
+  /**
+   * After each movie tick, its frame scripts and `exitFrame` among it, before
+   * `render` and drawing. Returns a function that stops listening.
+   */
   onFrame(listener: () => void): () => void;
   /**
    * Run `hook` in place of a class's own method, getter or setter, every
