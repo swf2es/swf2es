@@ -274,7 +274,7 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
   const deferEvent = (deliver: () => void): void => {
     // A constructor's request must leave the current script turn, including
     // its first-frame scripts, before the frame queue can deliver the result.
-    queueMicrotask(() => s.loads.deferHostEvent(deliver));
+    queueMicrotask(() => s.hostEvents.defer(deliver));
   };
   const created = (slot: AsObject): void => {
     dispatchEvent(s, slot, s.event("context3DCreate"));

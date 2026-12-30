@@ -1,5 +1,5 @@
 // The yellow rectangle Flash draws around what the keyboard's focus is on
-// (docs/architecture/input.md, "The focus's rectangle"): the frame of its
+// (docs/architecture/input.md, "Keyboard and focus"): the frame of its
 // bounds on the stage, a button's hit area's, three screen pixels wide
 // inside them, over everything, margins and all.
 

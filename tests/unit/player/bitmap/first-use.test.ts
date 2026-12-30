@@ -14,11 +14,7 @@ import { readSwf, zlibCompress } from "../../../../packages/format/dist/index.js
 import * as decoders from "../../../../packages/native/dist/image/index.js";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
-import {
-  BitmapStore,
-  characterStore,
-  symbolStore,
-} from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
 import {
   decodeAtUse,
@@ -27,6 +23,10 @@ import {
   hasUndecoded,
   type ImageDecoding,
 } from "../../../../packages/player/dist/bitmap/images.js";
+import {
+  characterStore,
+  symbolStore,
+} from "../../../../packages/player/dist/bitmap/symbol-stores.js";
 import { automatic } from "../../../../packages/player/dist/cpu/auto.js";
 import { cpuDrawer } from "../../../../packages/player/dist/cpu/index.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";

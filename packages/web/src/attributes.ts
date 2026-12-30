@@ -139,3 +139,13 @@ export function apiVersion(
 
   return fallback ?? "latest";
 }
+
+/**
+ * Whether the element offers what its attribute, of `value`, turns on with
+ * "true" and off with "false": else as the page `configured`, on unless
+ * that is false.
+ */
+export function offered(value: string | null, configured: unknown): boolean {
+  const own = value?.trim().toLowerCase();
+  return own === "true" || (own !== "false" && configured !== false);
+}

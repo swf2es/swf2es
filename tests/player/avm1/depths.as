@@ -1,4 +1,4 @@
-// Clips a script makes and removes, by depth (docs/avm1.md, "Clip events"):
+// Clips a script makes and removes, by depth (docs/avm1.md, "Clip events and buttons"):
 // attachMovie's and duplicateMovieClip's ranges of depths, removeMovieClip
 // of the timeline's clips, which only a swap to a script's depth makes
 // removable, swapDepths by depth, name and clip, getNextHighestDepth and

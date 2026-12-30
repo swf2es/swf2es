@@ -269,6 +269,12 @@ export class SceneList {
    * pixels. Those with a filter cast far, few in any frame.
    */
   readonly covers = new Map<number, Int32Array>();
+  /**
+   * Of a filtered layer whose object's bitmap is known, that bitmap: least x
+   * and y, greatest x and y in target pixels, in place of the rectangle
+   * measured of what is drawn in it, and kept where nothing is.
+   */
+  readonly boxes = new Map<number, ArrayLike<number>>();
   layerCount = 0;
 
   reset(): void {
@@ -276,6 +282,10 @@ export class SceneList {
     this.layerCount = 0;
     if (this.covers.size > 0) {
       this.covers.clear();
+    }
+
+    if (this.boxes.size > 0) {
+      this.boxes.clear();
     }
 
     this.open.length = 0;
@@ -449,13 +459,24 @@ export class SceneList {
   /**
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
-   * (solids); or covering `cover` in place of that (covers).
+   * (solids); or covering `cover` in place of that (covers); measured as
+   * `box` where given (boxes).
    */
-  padLayer(layer: number, padding: number, solid = false, cover: Int32Array | null = null): void {
+  padLayer(
+    layer: number,
+    padding: number,
+    solid = false,
+    cover: Int32Array | null = null,
+    box: ArrayLike<number> | null = null,
+  ): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
     if (cover) {
       this.covers.set(layer, cover);
+    }
+
+    if (box) {
+      this.boxes.set(layer, box);
     }
   }
 

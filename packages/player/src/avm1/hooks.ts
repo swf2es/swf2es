@@ -1,6 +1,6 @@
 // The page's hooks on an AVM1 movie's functions: what the page runs in the
 // place of a method of one clip, one object or a class (docs/avm1.md,
-// "The page's hooks"). A hook is on the function itself, whose calls all go
+// "The page's scripting"). A hook is on the function itself, whose calls all go
 // through its `call`: the function stays the same object to the SWF, and
 // one that is not hooked is called as ever. It follows its name too, onto
 // the function a frame script makes anew. Made as the page first hooks.

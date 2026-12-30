@@ -1,4 +1,4 @@
-// Local hardware acceptance runs. See docs/cpu-raster.md, "Trying the automatic drawer".
+// Local hardware acceptance runs. See docs/cpu-raster.md, "New objects".
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

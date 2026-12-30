@@ -5,17 +5,14 @@
 // bit. A display layer keeps the offset sampling
 // and ink rounding checked by cpu-filters.test.ts. What it shares with the player (the filter's rect, its offset's
 // rect, the gradient's colours) it takes from there.
-import {
-  type BitmapStore,
-  over,
-  premultiply,
-  unmultiply,
-} from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { over } from "../../../../packages/native/dist/render/index.js";
+import type { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   filterRect,
   gradientTable,
   isInner,
 } from "../../../../packages/player/dist/bitmap/filters.js";
+import { premultiply, unmultiply } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import type { PixelRect } from "../../../../packages/player/dist/bitmap/pixel-rect.js";
 import type { Filter } from "../../../../packages/player/dist/display/filters.js";
 

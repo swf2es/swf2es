@@ -422,14 +422,24 @@ export class Writer {
    */
   private full(o: Obj): boolean {
     const elems = o.elems;
-    if (elems === null || elems.length !== avm1.toNumber(this.read(o, "length"), this.version)) {
+    if (
+      elems === null ||
+      o.holes > 0 ||
+      elems.length !== avm1.toNumber(this.read(o, "length"), this.version)
+    ) {
       return false;
     }
 
     let last = -1;
     for (let i = 0; i < elems.length; i++) {
       const p = elems[i];
-      if (p.flags !== 0 || p.get !== null || p.seq < last || p.value instanceof avm1.Avm1Function) {
+      if (
+        p === undefined ||
+        p.flags !== 0 ||
+        p.get !== null ||
+        p.seq < last ||
+        p.value instanceof avm1.Avm1Function
+      ) {
         return false;
       }
 
@@ -440,7 +450,7 @@ export class Writer {
       return false;
     }
 
-    this.array(elems.length, (i) => elems[i].value);
+    this.array(elems.length, (i) => elems[i]?.value);
     return true;
   }
 

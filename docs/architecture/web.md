@@ -23,6 +23,22 @@ override. The host CSS properties `--swf2es-stage-width` and
 `--swf2es-stage-height` give the intrinsic size in pixels when both
 dimensions are positive. Desktop uses them to fit fixed-size movies.
 
+Each load the element plays is a `Session` (`session.ts`), which holds
+all of it, from the fetch of the SWF to its sounds, and lets it all go as
+the next load or a destroy ends it. The element's `#start` takes the load
+through its phases: the SWF read (`source.ts`), the application it plays
+as where it names what only AIR has (`air-session.ts`), its VM made with
+what the attributes and the configuration give both VMs (`vms.ts`), its
+player made and put in the element (`playback.ts`), its workers awaited
+and the SWF started. After each wait it asks whether the session is over,
+and leaves off where it is. What else the element has a part in is in
+files of its own, given the element for its attributes: what the SWF may
+reach of the page (`page-access.ts`), full screen (`full-screen.ts`),
+when the loading screen and the performance meter show
+(`loading-control.ts`, `meter-control.ts`). They, and the element, call
+the DOM's methods through `dom.ts`, as a SWF's callbacks are properties
+of the element.
+
 A SWF with no code plays with no VM, unless it defines a
 button or a text field: those take the pointer and the keys with no
 script, as Flash's do, so such a SWF gets the VM its FileAttributes
@@ -286,7 +302,7 @@ as it posts its traces.
 
 The player's context menu has a "Show stats" item ("Hide stats" while it
 shows), just above "About swf2es", that shows a small performance meter
-in the player's top left corner. It shows the SWF's frames played a
+in the player's top left corner (`meter.ts`). It shows the SWF's frames played a
 second against its frame rate ("fps"), how many of them a second reached
 the screen ("shown"), the player's ms in a frame (median and worst over
 the last second), draw calls, the readbacks since it showed (how many

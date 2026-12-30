@@ -97,7 +97,7 @@ export class SocketConnections {
       dispatchEvent(s, object, s.ioErrorEvent(message, errorID));
     };
     if (!create) {
-      s.loads.deferHostEvent(() => fail("Error #2031: Socket Error."));
+      s.hostEvents.defer(() => fail("Error #2031: Socket Error."));
       return;
     }
 
@@ -105,7 +105,7 @@ export class SocketConnections {
       c.transport = create(
         {
           open: (endpoints) =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (!current()) {
                 return;
               }
@@ -118,7 +118,7 @@ export class SocketConnections {
           data: (bytes, owned) => {
             // Delivered on a later turn: a host's reused buffer would have changed by then.
             const copy = owned ? bytes : new Uint8Array(bytes);
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (!current() || !c.connected) {
                 return;
               }
@@ -139,7 +139,7 @@ export class SocketConnections {
             });
           },
           close: () =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (!current()) {
                 return;
               }
@@ -156,13 +156,13 @@ export class SocketConnections {
               c.closed?.();
               dispatchEvent(s, object, s.event("close"));
             }),
-          error: (message) => s.loads.deferHostEvent(() => fail(message)),
+          error: (message) => s.hostEvents.defer(() => fail(message)),
         },
         c.noDelay === null ? undefined : { noDelay: c.noDelay },
         current,
       );
     } catch (e) {
-      s.loads.deferHostEvent(() => fail(String(e)));
+      s.hostEvents.defer(() => fail(String(e)));
     }
   }
 }

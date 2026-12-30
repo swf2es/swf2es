@@ -8,7 +8,7 @@ import {
   responseBytes,
 } from "@swf2es/player";
 import { configuration } from "./config.js";
-import type { Session } from "./element.js";
+import type { Session } from "./session.js";
 
 /**
  * The SWF at `url`, by the embedder's fetch where it gave one, and the URL a

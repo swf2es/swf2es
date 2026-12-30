@@ -44,7 +44,16 @@ export function namesWorkers(swf: Swf): boolean {
  * ahead before its first frame: past it, it plays on, and a worker it
  * starts takes one still loading.
  */
-export const READY_WAIT = 10_000;
+const READY_WAIT = 10_000;
+
+/**
+ * The workers of `host` started ahead loaded, before a script may wait for
+ * one, or READY_WAIT gone: a script that never says it loaded does not keep
+ * the SWF from playing.
+ */
+export function readyInTime(host: WebWorkerHost): Promise<unknown> {
+  return Promise.race([host.ready, new Promise((done) => setTimeout(done, READY_WAIT))]);
+}
 
 /** A player's Web Workers, or none where their module does not load, as under an import map that does not name it. */
 export async function workersOrNone(ahead: boolean): Promise<WebWorkerHost | null> {

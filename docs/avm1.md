@@ -815,9 +815,11 @@ first and then in the other set.
 
 ### Array and String
 
-An array keeps its elements apart from its other properties while it is
-dense, so that `a[i]` with a number and Array's methods need no name and
-no `Map`; its first hole moves them into the `Map`. Each property has
+An array keeps its elements apart from its other properties, by index,
+so that `a[i]` with a number and Array's methods need no name and no
+`Map`. One filled from its end or with an element deleted has holes
+there. Only where most are missing, as with ids for indices, do they
+move into the `Map`, and back once enough were filled. Each property has
 the sequence number of its adding, which for..in lists them by: adl
 lists an array's names in the order they were set, and its methods set
 elements again in their own orders.
@@ -2808,7 +2810,7 @@ player's; the pointer reaches its buttons and clips by AVM1's rules
 through the parent's bridge, beside the host's own calls and callbacks,
 as the plug-in passed every movie's on; AS3 hears none of its
 fscommands, as in Flash. It has no levels, as Flash Player 32's projector
-traced it (`tests/unit/player/scripting/loads.test.ts`): its root is
+traced it (`tests/unit/player/scripting/avm1-loads.test.ts`): its root is
 `_root`, which is what it converts to and `targetPath` gives, its clips
 `_root.a.b` and `_target` `/a/b`; `_level0` and every `_levelN` are
 undefined, and the root has no `_parent`. Nothing loads into a level or
@@ -2844,7 +2846,7 @@ with a getter goes as the value it was put over, the getter never called
 its length, which AMF3 does not carry. Under an AS3 host, AS3's and its
 movies' deliveries share one queue, which delivers up to 16 a frame, so
 that a message a handler sends arrives in the same frame unless a chain
-keeps sending (`Loads.deferLocal`): Flash delivers as it polls, in real
+keeps sending (`HostEvents.deferLocal`): Flash delivers as it polls, in real
 time, which adl shows as a median of 10 to 25 a frame at 30 fps and
 Flash Player 32's projector as 2 to 4, so the tests trace no frame
 numbers for it. A standalone AVM1 player delivers on its network's

@@ -15,7 +15,7 @@ import {
   SHADER,
   type TextureHandle,
 } from "@swf2es/render";
-import { type BitmapStore, rgbaOf } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import {
   blurBox,
   channelWeights,
@@ -28,6 +28,7 @@ import {
   paddedDistance,
 } from "../bitmap/filters.js";
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
+import { rgbaOf } from "../bitmap/pixel-format.js";
 import { type BitmapEdges, NO_EDGES } from "../display/bitmap-edges.js";
 import { emptyKernel, type Filter as FilterRecord, filterOffset } from "../display/filters.js";
 import { type Box, castsFar } from "./cast-cover.js";
@@ -81,6 +82,8 @@ export interface FilterPlan {
   differsInDraws: boolean;
   /** How far adl's bitmap reaches past the layer's rectangles, which they were planned for (PlanFor). */
   edges: BitmapEdges;
+  /** Whether for a layer that covers that bitmap as it is (PlanFor). */
+  boxed: boolean;
   /** Whether one is cast so far that their layer covers what can show alone (castCover). */
   far: boolean;
   /** That layer's rectangle, in target pixels: x, y, width and height; null for a padded one. */
@@ -96,6 +99,8 @@ export interface FilterPlan {
 export interface PlanFor {
   drawing?: boolean;
   edges?: BitmapEdges;
+  /** Whether the layer covers that bitmap as it is, no pixel past it (SceneList.boxes). */
+  boxed?: boolean;
   /**
    * How far in from the layer's left, top, right and bottom edges the
    * object lies, in units, where it is not their padding: a layer that
@@ -179,10 +184,12 @@ export function planFilters(
   const pixel = Math.ceil(units) || 0;
   const extra = needsBitmapEdges(records) ? edgesPadding(edges, units) : 0;
   const planned: Planned[] = [];
+  let differsInDraws = false;
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      const wanted = paddingOf(kind, record, units, extra);
+      const wanted = paddingOf(kind, record, units, extra, drawing);
+      differsInDraws ||= wanted !== paddingOf(kind, record, units, extra, !drawing);
       planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0, box: [] });
     }
   }
@@ -214,10 +221,10 @@ export function planFilters(
       : edges.edge[1] * units;
   const grown = [0, 0, right, bottom];
   const other = [0, 0, right, bottom];
-  let differsInDraws = false;
   for (const p of planned) {
     p.box = grown.map((g, side) => (planFor.sides ? planFor.sides[side] : inset) - g);
-    differsInDraws ||= readsBox(p.kind) && grown.some((g, side) => g !== other[side]);
+    differsInDraws ||=
+      p.kind === GRADIENT || (readsBox(p.kind) && grown.some((g, side) => g !== other[side]));
     const growth = growthOf(p, units, drawing);
     const otherGrowth = growthOf(p, units, !drawing);
     for (let side = 0; side < 4; side++) {
@@ -226,7 +233,9 @@ export function planFilters(
     }
   }
 
-  const passes = planned.map((p) => passOf(p, units, inset, right, bottom));
+  // The pixel some passes add of their own, taken back where the box is the bitmap's.
+  const own = planFor.boxed ? units : 0;
+  const passes = planned.map((p) => passOf(p, units, inset, right + own, bottom + own));
   for (const pass of passes) {
     pass.texture = pass.colors ? sameColors(pass.colors, previous) : null;
   }
@@ -240,6 +249,7 @@ export function planFilters(
     drawing,
     differsInDraws,
     edges,
+    boxed: planFor.boxed ?? false,
     far: castsFar(passes),
     cover: null,
   };
@@ -269,7 +279,7 @@ export function filtersPadding(records: readonly FilterRecord[], units: number, 
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      padding += paddingOf(kind, record, units, extra);
+      padding += paddingOf(kind, record, units, extra, true);
     }
   }
 
@@ -408,9 +418,17 @@ function evenGrowth(kind: number, f: FilterRecord): boolean {
  * its blur's passes and the distance it is cast; a convolution its taps'
  * and the pixel right and down adl's bitmap of the object has; a colour
  * matrix none, but the pixel past the object a Shape's bitmap has
- * (`extra`), which it maps. A reach that is no number pads nothing.
+ * (`extra`), which it maps. In a draw (`drawing`) no less than its rect
+ * grows, which a small shadow's does by more. A reach that is no number
+ * pads nothing.
  */
-function paddingOf(kind: number, f: FilterRecord, units: number, extra: number): number {
+function paddingOf(
+  kind: number,
+  f: FilterRecord,
+  units: number,
+  extra: number,
+  drawing: boolean,
+): number {
   const blur = (f.quality * Math.max(f.blurX, f.blurY)) / 2;
   let reach: number;
   switch (kind) {
@@ -426,6 +444,9 @@ function paddingOf(kind: number, f: FilterRecord, units: number, extra: number):
         reach =
           blur +
           Math.abs(paddedDistance(kind === BEVEL || f.kind === "dropShadow" ? f.distance || 0 : 0));
+        if (drawing && !isInner(f)) {
+          reach = Math.max(reach, ...filterGrowth(f));
+        }
       }
 
       break;

@@ -1,4 +1,4 @@
-// setTimeout and setInterval (docs/avm1.md, "Time"), at 2 frames a second:
+// setTimeout and setInterval (docs/avm1.md, "Time and the script timeout"), at 2 frames a second:
 // the timers fire between frames, the earliest first, each with its
 // arguments; a method's by its name on its object; a timeout once, an
 // interval until it is cleared, by itself too; none without a function

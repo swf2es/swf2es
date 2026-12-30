@@ -7,13 +7,13 @@
 // straight colour, truncated; the blurs, glows, shadows, bevels,
 // convolutions and displacement maps by the render module.
 
-import { transferRows } from "@swf2es/native/render";
+import { over, transferRows } from "@swf2es/native/render";
 import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
-import { type BitmapStore, over } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import { histogram } from "./ops.js";
-import { EDGE_LIMIT, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";
+import { EDGE_LIMIT, intersect, landing, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";
 
 /** The filters with a glow, a shadow or a bevel, which an opaque destination refuses. */
 export const GLOWS: ReadonlySet<string> = new Set([
@@ -246,7 +246,7 @@ const EDGED = new Set(["bevel", "gradientBevel", "gradientGlow", "displacementMa
 const SIZED = new Set(["colorMatrix", "convolution", "blur", "glow", "dropShadow"]);
 
 /**
- * The error adl refuses applyFilter's `rect` (bitmap.ts pixelRect) for `f`
+ * The error adl refuses applyFilter's `rect` (pixel-rect.ts pixelRect) for `f`
  * with, as it does where it cannot make the filter's buffers: 2015
  * (ArgumentError), 2077 (IllegalOperationError), or 0 for none. Probed
  * under adl: an x or y of NaN, 2015, for every filter but a colour matrix
@@ -573,14 +573,6 @@ export function applyFilter(
   return true;
 }
 
-function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
-  const x0 = Math.max(p.x, q.x);
-  const y0 = Math.max(p.y, q.y);
-  const x1 = Math.min(p.x + p.width, q.x + q.width);
-  const y1 = Math.min(p.y + p.height, q.y + q.height);
-  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
-}
-
 /** `r` moved by (dx, dy). */
 function moved(r: PixelRect, dx: number, dy: number): PixelRect {
   return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
@@ -595,15 +587,11 @@ function colorMatrix(
   dy: number,
   m: number[],
 ): void {
-  const area = intersect(rect, { x: 0, y: 0, width: source.width, height: source.height });
-  const mx = dx - rect.x;
-  const my = dy - rect.y;
-  const shown = area && intersect(area, { x: -mx, y: -my, width: dest.width, height: dest.height });
-  if (!shown) {
+  const to = landing(dest, source, rect, dx, dy);
+  if (!to) {
     return;
   }
 
-  const to = moved(shown, mx, my);
   const into = dest.pixelsIn(to);
   bitmapKernel()?.copy(
     into,
@@ -611,8 +599,8 @@ function colorMatrix(
     source.readable,
     source.width,
     to,
-    shown.x,
-    shown.y,
+    rect.x + to.x - dx,
+    rect.y + to.y - dy,
     dest.transparent,
     { op: "matrix", matrix: m, sourceTransparent: source.transparent },
   );

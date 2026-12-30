@@ -3126,7 +3126,7 @@ const tracedEvents = (version: number, tag: string, events: (keyof typeof EVENT)
     events.map((e) => [EVENT[e], `trace("${tag} ${e} " + this._name);`]),
   );
 
-// Clip events in a SWF of `version` (docs/avm1.md, "Clip events"): a
+// Clip events in a SWF of `version` (docs/avm1.md, "Clip events and buttons"): a
 // clip's initialize, construct, load, enterFrame and unload, its child's
 // first, the events nothing brings (mouseDown, data) never; from SWF 6
 // the handlers set as methods, onLoad, onEnterFrame and onUnload, after
@@ -5847,6 +5847,19 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  // The bitmap of a cached or filtered clip in a draw, by the version of the code that draws
+  // (avm1/drawn-bitmap-edges.as).
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-drawn-bitmap-edges-swf${version}`,
+      swf: avm1Script("drawn-bitmap-edges", version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   {
     name: "avm1-draw-self",
     swf: avm1Script("draw-self", 8),

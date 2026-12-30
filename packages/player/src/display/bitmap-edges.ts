@@ -1,5 +1,6 @@
 // How far adl's bitmap of a filtered object reaches past the rectangles its
 // layer may be cut to, for the renderer's filters (scene/filter-layers.ts).
+// In a draw into a BitmapData that bitmap is mostly known as it is (scene/bitmap-box.ts).
 import { bounds, placedRect } from "./bounds.js";
 import { Container, type DisplayObject, pickWork, ShapeObject } from "./display.js";
 import { type Rect, sizeOf } from "./geometry.js";

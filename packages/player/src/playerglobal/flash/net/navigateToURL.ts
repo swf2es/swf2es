@@ -3,6 +3,7 @@
 // arguments as Flash does, request then its url (TypeError #2007, as adl
 // throws them), and take the request as URLStream's load does.
 import type { avm2 } from "@swf2es/runtime";
+import { navigateTo, sendTo } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { requestGiven } from "./URLRequest.js";
 
@@ -14,12 +15,12 @@ export function navigateNatives(s: Scripting): avm2.Natives {
       const page = requestGiven(rt, request);
       s.checkNetworking("navigateToURL", true);
       const name = window === null || window === undefined ? null : rt.toString(window);
-      s.loads.navigateTo(page, name === null ? null : target(name));
+      navigateTo(s, page, name === null ? null : target(name));
     },
     "flash.net::sendToURL": (rt) => (request: Value) => {
       const sent = requestGiven(rt, request);
       s.checkNetworking("sendToURL");
-      s.loads.sendTo(sent);
+      sendTo(s, sent);
     },
   };
 }

@@ -18,7 +18,7 @@ import {
 } from "@swf2es/context3d";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../as3/types.js";
-import { LITTLE_ENDIAN } from "../../bitmap/bitmap.js";
+import { LITTLE_ENDIAN } from "../../bitmap/pixel-format.js";
 import type { Scripting } from "../../scripting.js";
 import { storeOf } from "../flash/display/bitmap-stores.js";
 

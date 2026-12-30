@@ -1,186 +1,39 @@
 // <swf2es-player>: a SWF on a page as an <embed> showed one, with the
 // embedding's attributes, a load() and destroy() of its own, and the
 // SWF's ExternalInterface callbacks as methods on the element.
-import type { Codegen } from "@swf2es/codegen";
-import {
-  backgroundColor,
-  definesImports,
-  definesInput,
-  definesSound,
-  isAs3,
-  readActions,
-  readSwf,
-  tags,
-} from "@swf2es/format";
-import {
-  type AirApplication,
-  type AllowNetworking,
-  Avm1,
-  type Avm1Movie,
-  avm1Controls,
-  type ExternalInterfaceHost,
-  type FileSystemHost,
-  type FullScreenHost,
-  type MenuItem,
-  nativeMemory,
-  Player,
-  Scripting,
-  type WebSocketHost,
-  type WorkerHost,
-} from "@swf2es/player";
-import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
-import { AIR_DIRECTORIES, AirApp, airAppForSwf, elementWindow, namesAir } from "./air.js";
-import { type AirFiles, airFiles } from "./air-files.js";
-import { type AirItems, airItems } from "./air-items.js";
-import {
-  apiVersion,
-  parseColor,
-  parseFlashVars,
-  quality,
-  relativeBase,
-  relativeUrls,
-  scriptAccess,
-} from "./attributes.js";
-import {
-  captureHost,
-  codegenForPlayer,
-  configuration,
-  jpegXrDecode,
-  moduleCacheOptions,
-  playerLibraries,
-  socketHost,
-} from "./config.js";
-import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
-import { fetchFor, fetchMovie } from "./fetching.js";
+import { backgroundColor, isAs3, readSwf } from "@swf2es/format";
+import { type Avm1, type Avm1Movie, avm1Controls, nativeMemory, Player } from "@swf2es/player";
+import { AirApp, namesAir } from "./air.js";
+import { airAppOf, airSession } from "./air-session.js";
+import { offered, parseColor, quality, relativeBase, relativeUrls } from "./attributes.js";
+import { codegenForPlayer, configuration, moduleCacheOptions } from "./config.js";
+import { type Deferred, deferred } from "./deferred.js";
+import { attribute, connected, dispatch, focus, hasAttribute, setAttribute } from "./dom.js";
 import { scaleMode } from "./layout.js";
-import { LOADING_SCREEN_STYLE, LoadingOverlay } from "./loading-screen.js";
-import { log, logWarningOnce } from "./logging.js";
-import {
-  isMeterCorner,
-  METER_STYLE,
-  type MeterCorner,
-  nextCorner,
-  PerformanceMeter,
-  storeCorner,
-  storedCorner,
-  storedMeter,
-  storeMeter,
-} from "./meter.js";
+import { LoadingControl } from "./loading-control.js";
+import { LOADING_SCREEN_STYLE } from "./loading-screen.js";
+import { log } from "./logging.js";
+import { METER_STYLE, type MeterCorner } from "./meter.js";
+import { MeterControl } from "./meter-control.js";
+import { removeCallbacks } from "./page-access.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
-import type { Stage3DSession } from "./stage3d.js";
+import { Session } from "./session.js";
+import { readSource, type SwfSource } from "./source.js";
 import { cssLength, TAG } from "./tags.js";
-import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
-import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
-
-/** What `load` takes: a URL, relative to the page, or the SWF's bytes. */
-export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
+import {
+  cached,
+  type MovieUrls,
+  makeAvm1,
+  needsAvm1,
+  needsScripting,
+  startScripting,
+} from "./vms.js";
+import { readyInTime } from "./workers.js";
 
 /** In node, which has no DOM, the module still loads, for its other exports. */
 const ElementBase = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
-
-/**
- * The DOM's own methods, taken as the module loads and called on the
- * element, never looked up on it: a SWF's callbacks live on the element,
- * and must not reach what it does for itself.
- */
-const dom = globalThis.HTMLElement
-  ? {
-      getAttribute: Element.prototype.getAttribute,
-      hasAttribute: Element.prototype.hasAttribute,
-      setAttribute: Element.prototype.setAttribute,
-      dispatchEvent: EventTarget.prototype.dispatchEvent,
-      focus: HTMLElement.prototype.focus,
-      requestFullscreen: Element.prototype.requestFullscreen,
-      isConnected: Object.getOwnPropertyDescriptor(Node.prototype, "isConnected")?.get,
-      id: Object.getOwnPropertyDescriptor(Element.prototype, "id")?.get,
-    }
-  : null;
-const attribute = (e: HTMLElement, name: string): string | null =>
-  dom?.getAttribute.call(e, name) ?? null;
-const hasAttribute = (e: HTMLElement, name: string) => dom?.hasAttribute.call(e, name) ?? false;
-const setAttribute = (e: HTMLElement, name: string, value: string) =>
-  dom?.setAttribute.call(e, name, value);
-const dispatch = (e: HTMLElement, event: Event) => dom?.dispatchEvent.call(e, event);
-const focus = (e: HTMLElement) => dom?.focus.call(e, { preventScroll: true });
-const connected = (e: HTMLElement): boolean => Boolean(dom?.isConnected?.call(e));
-const idOf = (e: HTMLElement): string => String(dom?.id?.call(e) ?? "");
-
-/** What one load holds, let go of all at once when the next load or destroy comes. */
-export interface Session {
-  /** The compiler its code is compiled by, an AS3 SWF's or an AVM1 SWF's; null for a SWF without code. */
-  codegen: Codegen | null;
-  scripting: Scripting | null;
-  player: Player | null;
-  controls?: ScriptedMovie;
-  avm1Controls?: Avm1Movie;
-  playback: Playback | null;
-  stage3D: Stage3DSession | null;
-  /** The ExternalInterface callbacks the SWF put on the element. */
-  callbacks: Set<string>;
-  /** The uncaught errors told so far, so that one thrown every frame is not told every frame. */
-  uncaught: UncaughtReports;
-  /** Aborts the fetch of the SWF itself, as a destroy comes before it arrives. */
-  abort: AbortController;
-  /** The Web Workers its SWF starts, let go of with it. */
-  workers: WebWorkerHost | null;
-  /** Whether the browser holds its sound until the user's click or key (AudioHost's blocked). */
-  audioBlocked: boolean;
-  /** The AIR application it plays (`loadAir`), its hosts made for this element; null for a SWF. */
-  air: {
-    app: AirApp;
-    /** Whether AIR mode came from auto-promoting a standalone SWF rather than loadAir(). */
-    auto: boolean;
-    application: AirApplication;
-    fileSystem: FileSystemHost;
-    /** What it writes, and its EncryptedLocalStore, each read back from IndexedDB once `ready`. */
-    files: AirFiles;
-    items: AirItems;
-    /** Lets go of both once the session is done with them. */
-    release(): void;
-  } | null;
-}
-
-interface Deferred {
-  promise: Promise<void>;
-  resolve(): void;
-  reject(error: unknown): void;
-  settled: boolean;
-}
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<void>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  // A page that never awaits `ready` should not hear of its failure as unhandled.
-  promise.catch(() => {});
-  const d: Deferred = {
-    promise,
-    settled: false,
-    resolve: () => {
-      d.settled = true;
-      resolve();
-    },
-    reject: (error) => {
-      d.settled = true;
-      reject(error);
-    },
-  };
-  return d;
-}
-
-/**
- * Callback names the element refuses though it has no such property:
- * protocols other code looks for on any object. A `then` would make the
- * element a thenable, so that awaiting it, or Promise.resolve(it), would
- * call into the SWF and hang; `toJSON` would answer JSON.stringify, and
- * `handleEvent` would take every event the element is added as a listener for.
- */
-const RESERVED = new Set(["then", "toJSON", "handleEvent"]);
 
 // An app and a script tag can load separate copies of the package. Ask
 // the registered element's copy to work with its own VM and display types.
@@ -235,24 +88,12 @@ export class Swf2esPlayerElement extends ElementBase {
   readonly #sizing: HTMLStyleElement;
   /** The stage's size once a SWF is read, the element's own where the page gives it none. */
   #stageSize: [number, number] | null = null;
-  /** What shows over the player while a SWF loads, made the first time one does. */
-  #loading: LoadingOverlay | null = null;
-  /** The background colour of the SWF loading, once it is read; null before. */
-  #swfBackground: number | null = null;
   /** The button over the player while its sound is held, made the first time it is. */
   #prompt: UnmutePrompt | null = null;
-  #frameListener: FrameListener | null = null;
-  /** The performance meter, made the first time it shows. */
-  #meter: PerformanceMeter | null = null;
-  #meterShown = false;
-  /** Whether the meter shows by the viewer's choice, the menu's or the one kept, not a script's. */
-  #meterChosen = false;
-  /** The element's corner the meter sits in. */
-  #meterCorner: MeterCorner = "top-left";
-  /** Whether a script put the meter in its corner, which the viewer's kept corner then leaves. */
-  #cornerSet = false;
-  /** The page's frame listener and the meter's together, made once both listen. */
-  #bothListeners: FrameListener | null = null;
+  /** What shows over the player while a SWF loads. */
+  readonly #loading: LoadingControl;
+  /** The performance meter, and the page's frame listener. */
+  readonly #meter: MeterControl;
 
   constructor() {
     super();
@@ -271,6 +112,13 @@ export class Swf2esPlayerElement extends ElementBase {
     this.#box = document.createElement("div");
     this.#box.className = "box";
     shadow.append(style, this.#sizing, this.#box);
+    this.#loading = new LoadingControl(this, this.#box);
+    this.#meter = new MeterControl(
+      this,
+      this.#box,
+      () => this.#session?.playback,
+      () => this.wasmMemory,
+    );
     this.#size();
     // Unless its input field's textarea has the focus, which an IME's composition would lose.
     this.addEventListener("pointerdown", () => {
@@ -354,12 +202,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * replaces the one before.
    */
   get frameListener(): FrameListener | null {
-    return this.#frameListener;
+    return this.#meter.listener;
   }
 
   set frameListener(listener: FrameListener | null) {
-    this.#frameListener = typeof listener === "function" ? listener : null;
-    this.#listen();
+    this.#meter.listener = typeof listener === "function" ? listener : null;
   }
 
   /**
@@ -372,12 +219,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * `performancemeterchange` as it shows or hides.
    */
   get performanceMeter(): boolean {
-    return this.#meterShown;
+    return this.#meter.shown;
   }
 
   set performanceMeter(on: boolean) {
-    this.#meterChosen = false;
-    this.#showMeter(Boolean(on));
+    this.#meter.shown = Boolean(on);
   }
 
   /**
@@ -390,157 +236,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * keeping nothing, and fires `performancemeterchange`.
    */
   get performanceMeterCorner(): MeterCorner {
-    return this.#meterCorner;
+    return this.#meter.corner;
   }
 
   set performanceMeterCorner(corner: MeterCorner) {
-    if (isMeterCorner(corner)) {
-      this.#cornerSet = true;
-      this.#placeMeter(corner);
-    }
-  }
-
-  /** The meter moved to `corner`, the page told where `tell` and it moved. */
-  #placeMeter(corner: MeterCorner, tell = true): void {
-    if (corner === this.#meterCorner) {
-      return;
-    }
-
-    this.#meterCorner = corner;
-    this.#meter?.place(corner);
-    if (tell) {
-      this.#changedMeter();
-    }
-  }
-
-  #changedMeter(): void {
-    dispatch(
-      this,
-      new CustomEvent("performancemeterchange", {
-        detail: { shown: this.#meterShown, corner: this.#meterCorner },
-      }),
-    );
-  }
-
-  /**
-   * The viewer's kept choice applied where the menu offers the meter, as a
-   * SWF starts and as the offer changes: read then, not as the element is
-   * connected, so that a page's configure() after its markup holds. Not
-   * offered, a meter the viewer's choice showed goes; a script's stays.
-   */
-  #applyChoice(): void {
-    const shown = this.#meterShown;
-    const corner = this.#meterCorner;
-    if (!this.#cornerSet) {
-      this.#placeMeter(this.#meterOffered() ? storedCorner() : "top-left", false);
-    }
-
-    if (this.#meterOffered()) {
-      if (!this.#meterShown && storedMeter()) {
-        this.#meterChosen = true;
-        this.#showMeter(true, false);
-      }
-    } else if (this.#meterChosen && this.#meterShown) {
-      this.#meterChosen = false;
-      this.#showMeter(false, false);
-    }
-
-    // Told once, and only of what shows differently: not of a hidden meter's corner.
-    if (this.#meterShown !== shown || (this.#meterShown && this.#meterCorner !== corner)) {
-      this.#changedMeter();
-    }
-  }
-
-  /** The meter shown or hidden, the page told where `tell`. */
-  #showMeter(on: boolean, tell = true): void {
-    const parent = this.#box.parentNode;
-    if (on === this.#meterShown || !parent) {
-      return;
-    }
-
-    this.#meterShown = on;
-    if (on) {
-      this.#meter ??= new PerformanceMeter(parent, () => this.wasmMemory);
-      this.#meter.place(this.#meterCorner);
-      const playback = this.#session?.playback;
-      this.#meter.attach(playback?.gl ?? null, !!playback);
-    }
-
-    this.#meter?.show(on);
-    this.#listen();
-    if (tell) {
-      this.#changedMeter();
-    }
-  }
-
-  /**
-   * The context menu's items for the meter, where it offers them: one to
-   * show or hide it and, while it shows, one to move it to the next corner.
-   * Flash's menus had no submenus, nor has this one. Each is the viewer's own
-   * choice, kept for the next time.
-   */
-  #meterMenu(): MenuItem[] {
-    if (!this.#meterOffered()) {
-      return [];
-    }
-
-    const items: MenuItem[] = [
-      {
-        caption: this.#meterShown ? "Hide stats" : "Show stats",
-        enabled: true,
-        select: () => {
-          const on = !this.#meterShown;
-          storeMeter(on);
-          this.#meterChosen = on;
-          this.#showMeter(on);
-        },
-      },
-    ];
-    if (this.#meterShown) {
-      items.push({
-        caption: "Move stats",
-        enabled: true,
-        select: () => {
-          const corner = nextCorner(this.#meterCorner);
-          storeCorner(corner);
-          this.#cornerSet = false;
-          this.#placeMeter(corner);
-        },
-      });
-    }
-
-    return items;
-  }
-
-  /** Whether the context menu offers the meter, by the element's attribute or the page's configuration. */
-  #meterOffered(): boolean {
-    const own = attribute(this, "performancemeter")?.trim().toLowerCase();
-    return own === "true" || (own !== "false" && configuration().performanceMeter !== false);
-  }
-
-  /** The playback told of each frame by whichever listen, the page's listener and the meter's. */
-  #listen(): void {
-    const playback = this.#session?.playback;
-    if (playback) {
-      playback.onFrame = this.#frameHook();
-    }
-  }
-
-  #frameHook(): FrameListener | null {
-    const meter = this.#meterShown ? this.#meter : null;
-    if (!meter) {
-      return this.#frameListener;
-    }
-
-    if (!this.#frameListener) {
-      return meter.heard;
-    }
-
-    this.#bothListeners ??= (stats) => {
-      this.#meter?.heard(stats);
-      this.#frameListener?.(stats);
-    };
-    return this.#bothListeners;
+    this.#meter.corner = corner;
   }
 
   /**
@@ -615,20 +315,13 @@ export class Swf2esPlayerElement extends ElementBase {
       this.#session.player.showDefaultContextMenu = value?.toLowerCase() !== "false";
     }
 
-    // Taken away mid-load, the screen hides; given back, the same one shows again with the
-    // bytes so far, a page's factory not called a second time for the load.
     if (name === "loadingscreen") {
-      if (!this.#loadingScreenOffered()) {
-        this.#loading?.conceal();
-      } else if (this.#session && !this.#readiness.settled && !this.#loading?.shown) {
-        this.#showLoadingScreen(false);
-      }
-
+      this.#loading.offer(this.#session !== null && !this.#readiness.settled);
       return;
     }
 
     if (name === "bgcolor" || name === "wmode") {
-      this.#colorLoadingScreen();
+      this.#loading.color();
     }
 
     if (name === "unmuteprompt") {
@@ -639,7 +332,7 @@ export class Swf2esPlayerElement extends ElementBase {
     // Taken from the viewer, the meter they turned on goes too, their choice kept for elsewhere;
     // given back, it shows again.
     if (name === "performancemeter") {
-      this.#applyChoice();
+      this.#meter.applyChoice();
       return;
     }
 
@@ -683,19 +376,7 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     const ready = this.#readiness;
-    const session: Session = {
-      codegen: null,
-      scripting: null,
-      player: null,
-      playback: null,
-      stage3D: null,
-      callbacks: new Set(),
-      uncaught: new UncaughtReports(),
-      workers: null,
-      abort: new AbortController(),
-      air: null,
-      audioBlocked: false,
-    };
+    const session = new Session();
     if (source instanceof AirApp) {
       this.#playAsAir(session, source, args, {
         keepFiles: keep,
@@ -706,145 +387,80 @@ export class Swf2esPlayerElement extends ElementBase {
 
     this.#session = session;
     this.#loaded = typeof source === "string" || source instanceof URL ? String(source) : null;
-    this.#swfBackground = null;
     this.#busy(true);
-    this.#showLoadingScreen(true);
-    void this.#start(source instanceof AirApp ? null : source, session, ready);
+    this.#loading.begin();
+    void this.#start(source, session, ready);
     return ready.promise;
   }
 
   /**
-   * `session` playing `app`, with `args` its launch's arguments and this
-   * element its window, its files kept in IndexedDB where `keepFiles` and
-   * its EncryptedLocalStore items kept where `keepItems`.
+   * `source` played in `session`, `ready` settled as it plays or fails.
+   * Each time something was waited for, a session over since, by the next
+   * load or a destroy, is left as it is, with all it held let go of.
    */
-  #playAsAir(
-    session: Session,
-    app: AirApp,
-    args: readonly string[],
-    options: { keepFiles: boolean; keepItems: boolean; auto: boolean },
-  ): void {
-    const exit = (code: number) => {
-      // After the script that called it, which a destroy would pull from under it.
-      queueMicrotask(() => {
-        if (this.#session === session) {
-          this.#destroy();
-          dispatch(this, new CustomEvent("airexit", { detail: { code } }));
-        }
-      });
-    };
-    const files = airFiles(app.storageId, AIR_DIRECTORIES, options.keepFiles);
-    const items = airItems(app.storageId, options.keepItems);
-    session.air = {
-      app,
-      auto: options.auto,
-      application: app.application(elementWindow(this, app.descriptor.title), args, exit),
-      fileSystem: app.fileSystem(files.files),
-      files: files.files,
-      items: items.items,
-      release: () => {
-        files.release();
-        items.release();
-      },
-    };
-  }
-
-  async #start(source: SwfSource | null, session: Session, ready: Deferred): Promise<void> {
-    const current = () => this.#session === session;
+  async #start(source: SwfSource | AirApp, session: Session, ready: Deferred): Promise<void> {
     try {
       const pageUrl = document.baseURI;
       const base = attribute(this, "base");
       const explicitBase = relativeBase(base, null, pageUrl, "movie");
-      let bytes: Uint8Array;
-      let url: string;
-      // From the URL it came from, where it came from one.
-      let fetched: string | null = null;
-      // Bytes loads without an explicit `base` keep `pageUrl` for SharedObject,
-      // loaderInfo and LocalConnection, while #access treats that URL as opaque.
-      let opaqueUrl: string | null = null;
-      if (session.air) {
-        // The content SWF, by the app: URL adl names it with.
-        const content = session.air.app.descriptor.content;
-        bytes = session.air.app.read(content) as Uint8Array;
-        url = `app:/${content.split("/").map(encodeURIComponent).join("/")}`;
-      } else if (source === null) {
-        throw new Error("swf2es: nothing to play");
-      } else if (typeof source === "string" || source instanceof URL) {
-        const href = new URL(source, pageUrl).href;
-        log("debug", `swf2es: loading ${href}`);
-        ({ bytes, url } = await fetchMovie(href, session.abort.signal, (loaded, total) => {
-          if (current()) {
+      const read = readSource(
+        source,
+        pageUrl,
+        explicitBase,
+        session.abort.signal,
+        (loaded, total) => {
+          if (session.current()) {
             this.#progress(loaded, total);
           }
-        }));
-        fetched = url;
-      } else {
-        // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
-        bytes = new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source));
-        url = explicitBase ?? pageUrl;
-        if (explicitBase === null) {
-          opaqueUrl = url;
-        }
-      }
-
-      if (!current()) {
+        },
+      );
+      // Bytes are not waited for: the element has their SWF's size as load() returns.
+      const movie = read instanceof Promise ? await read : read;
+      if (!session.current()) {
         return;
       }
 
+      const { bytes, fetched } = movie;
+      let { url } = movie;
       const swf = readSwf(bytes);
-      this.#swfBackground = backgroundColor(swf);
-      this.#colorLoadingScreen();
+      this.#loading.read(backgroundColor(swf));
       log(
         "debug",
         `swf2es: ${url} is ${isAs3(swf) ? "ActionScript 3" : "ActionScript 1 or 2"}, SWF ${swf.header.version}, ${bytes.length} bytes`,
       );
-      // A SWF with no code still needs its VM for the input its buttons and fields take.
-      // So does one with a sound of its own, which its VM's SoundHost plays, and one that
-      // imports from another SWF, whose code it links. The page can also
-      // request AS3 objects for a timeline with no scripts of its own.
-      const scripted =
-        isAs3(swf) &&
-        (attribute(this, "preloadas3")?.toLowerCase() === "true" ||
-          definesInput(swf) ||
-          definesSound(swf) ||
-          definesImports(swf) ||
-          swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2));
+      const scripted = needsScripting(this, swf);
       // Made now, the module cache opens its database while the compiler and
       // the libraries load: open by the first read, or, hanging, a miss.
       if (scripted) {
-        moduleCacheOptions(this.#cached());
+        moduleCacheOptions(cached(this));
       }
 
       // A SWF that names what only AIR has plays as an AIR application, as
       // adl would run it, rather than fail as Flash Player's plugin does.
       if (!session.air && !configuration().air && isAs3(swf) && namesAir(swf)) {
-        const fetchedHttp = isHttpUrl(fetched) ? fetched : null;
-        // Pass "" when no http/https URL or base was given so airAppForSwf uses its defaults.
-        const appUrl = fetchedHttp ?? (isHttpUrl(explicitBase) ? explicitBase : "");
-        const persistent = fetchedHttp !== null;
-        const app = airAppForSwf(bytes, appUrl);
-        this.#playAsAir(session, app, [], {
-          keepFiles: persistent,
-          keepItems: persistent,
-          auto: true,
-        });
+        const { app, kept } = airAppOf(movie, explicitBase);
+        this.#playAsAir(session, app, [], { keepFiles: kept, keepItems: kept, auto: true });
         url = `app:/${encodeURIComponent(app.descriptor.content)}`;
       }
 
-      // Where every SWF's relative URLs resolve: an AIR application's each its own.
-      const baseUrl = session.air
-        ? null
-        : relativeBase(
-            base,
-            fetched,
-            pageUrl,
-            relativeUrls(attribute(this, "relativeurls"), configuration().relativeUrls),
-          );
-
+      const urls: MovieUrls = {
+        url,
+        // An AIR application's SWFs resolve theirs each against its own.
+        base: session.air
+          ? null
+          : relativeBase(
+              base,
+              fetched,
+              pageUrl,
+              relativeUrls(attribute(this, "relativeurls"), configuration().relativeUrls),
+            ),
+        pageUrl,
+        opaqueUrl: movie.opaqueUrl,
+      };
       // What the application wrote and kept when it last played, before it plays.
       if (session.air) {
         await Promise.all([session.air.files.ready, session.air.items.ready]);
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
       }
@@ -857,183 +473,61 @@ export class Swf2esPlayerElement extends ElementBase {
       ];
       this.#size();
       if (scripted) {
-        const { stage3D = true } = configuration();
-        const [codegen, abcs, stage3DModule] = await Promise.all([
-          codegenForPlayer(),
-          playerLibraries(session.air !== null || !!configuration().air),
-          stage3D ? import("./stage3d.js") : null,
-        ]);
-        if (!current()) {
-          return;
-        }
-
-        const host = this.#workers() ? await workersOrNone(namesWorkers(swf)) : null;
-        if (!current()) {
-          host?.release?.();
-          return;
-        }
-
-        session.workers = host;
-        session.codegen = codegen;
-        session.scripting = this.#scripting(
-          session,
-          codegen,
-          url,
-          baseUrl,
-          pageUrl,
-          opaqueUrl,
-          host,
-          swf.header.version,
-        );
-        if (stage3D && stage3DModule) {
-          session.stage3D = new stage3DModule.Stage3DSession(
-            this.#box,
-            session.scripting,
-            stage3D,
-            () => session.playback?.invalidate(),
-          );
-        }
-        await session.scripting.loadLibraries(abcs);
-        if (!current()) {
+        await startScripting(this, this.#box, session, swf, urls);
+        if (!session.current()) {
           return;
         }
       }
 
-      // An AVM1 SWF's actions, compiled by the same codegen; one with none still needs its VM
-      // for its buttons' and fields' input, and to play its sounds.
       let avm1: Avm1 | null = null;
-      if (
-        !isAs3(swf) &&
-        (attribute(this, "preloadavm1")?.toLowerCase() === "true" ||
-          readActions(swf).blocks.length > 0 ||
-          definesInput(swf) ||
-          definesSound(swf) ||
-          definesImports(swf))
-      ) {
+      if (needsAvm1(this, swf)) {
         const codegen = await codegenForPlayer();
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
 
         session.codegen = codegen;
-
-        // Its URL keys its SharedObjects, as a page's AS3 SWFs' are. Its
-        // fscommand, getURL and ExternalInterface reach the page as an AS3
-        // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
-        // nothing.
-        const { networking, internal, offline, allows, objectID } = this.#access(
-          pageUrl,
-          opaqueUrl,
-        );
-        avm1 = new Avm1(codegen, {
-          capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
-          url,
-          parameters: parseFlashVars(attribute(this, "flashvars")),
-          // Without a base of the page's, its own URL.
-          base: baseUrl ?? undefined,
-          // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
-          fetch: fetchFor(session, offline),
-          socket: offline ? undefined : socketHost(logWarningOnce),
-          allowNetworking: networking,
-          onUncaught: (error) => this.#report(session, error),
-          print: (line) => log("info", line),
-          debugger: configuration().debugger,
-          warnings: avm1Warnings(),
-          // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
-          fsCommand: (command, args, callers) => {
-            if (callers.every(allows)) {
-              this.#fsCommand(objectID, command, args);
-            }
-          },
-          navigate: internal ? null : undefined,
-          openPage: configuration().openPage,
-          fileHost: configuration().fileHost,
-          imageDecoding: configuration().imageDecoding,
-          decodeJpegXr: jpegXrDecode(logWarningOnce),
-          externalInterface: this.#externalInterface(session, objectID, allows),
-          storage: configuration().storage ?? undefined,
-          sandboxType: session.air ? "application" : configuration().sandboxType,
-          loadPolicyFile: configuration().loadPolicyFile,
-        });
+        avm1 = makeAvm1(this, session, codegen, urls);
       }
 
-      session.player = new Player(
-        bytes,
-        session.scripting,
-        avm1,
-        undefined,
-        configuration().imageDecoding,
-      );
-      const audio = session.player.audio;
-      if (audio) {
-        audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
-      }
-      // A page reloaded or closed never destroys its players: SharedObjects
-      // a script did not flush are written as it goes, as Flash wrote them as
-      // a SWF closed, and as it is hidden, the last a phone may tell.
-      const save = () => session.player?.saveSharedObjects();
-      const { signal } = session.abort;
-      globalThis.addEventListener("pagehide", save, { signal });
-      document.addEventListener(
-        "visibilitychange",
-        () => {
-          if (document.visibilityState === "hidden") {
-            save();
-          }
-        },
-        { signal },
-      );
-      session.player.quality = quality(attribute(this, "quality"));
-      session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
-      session.player.build = configuration().build ?? null;
-      session.player.hostMenu = () => this.#meterMenu();
-      session.player.openPage = configuration().openPage ?? null;
+      const player = this.#makePlayer(session, bytes, avm1);
       const playback = await Playback.create(
         this.#box,
-        session.player,
+        player,
         session.scripting,
         () => this.#look(),
-        (error) => this.#report(session, error),
+        (error) => session.report(error),
         session.stage3D,
       );
-      if (!current()) {
+      if (!session.current()) {
         playback.destroy();
         return;
       }
 
       session.playback = playback;
-      playback.onFrame = this.#frameHook();
-      playback.onContext = () => this.#meter?.context(playback.gl);
-      if (this.#meterShown) {
-        this.#meter?.attach(playback.gl, true);
+      this.#meter.begin(playback);
+      if (session.workers) {
+        await readyInTime(session.workers);
       }
 
-      this.#applyChoice();
-      // The workers started ahead, loaded before a script may wait for one;
-      // a script that never says it loaded does not keep the SWF from playing.
-      if (session.workers) {
-        await Promise.race([
-          session.workers.ready,
-          new Promise((done) => setTimeout(done, READY_WAIT)),
-        ]);
-      }
-      if (!current()) {
+      // Without workers too: the page may load another as it hears of the meter.
+      if (!session.current()) {
         return;
       }
 
-      await session.player.start();
-      if (!current()) {
+      await player.start();
+      if (!session.current()) {
         return;
       }
 
       playback.run();
-      this.#loading?.hide();
+      this.#loading.end();
       this.#busy(false);
       log("debug", `swf2es: ${url} plays`);
       ready.resolve();
       dispatch(this, new Event("load"));
     } catch (error) {
-      if (!current()) {
+      if (!session.current()) {
         return;
       }
 
@@ -1044,33 +538,43 @@ export class Swf2esPlayerElement extends ElementBase {
     }
   }
 
-  /**
-   * The loading screen shown for a load, `fresh` for one starting, where the
-   * element's `loadingscreen` attribute or the page's configuration allows it.
-   */
-  #showLoadingScreen(fresh: boolean): void {
-    if (!this.#loadingScreenOffered()) {
-      this.#loading?.hide();
-      return;
+  /** `session`'s player, with the VM its SWF has, set as the element's attributes and the page have it. */
+  #makePlayer(session: Session, bytes: Uint8Array, avm1: Avm1 | null): Player {
+    const { imageDecoding, build = null, openPage = null } = configuration();
+    const player = new Player(bytes, session.scripting, avm1, undefined, imageDecoding);
+    session.player = player;
+    if (player.audio) {
+      player.audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
     }
 
-    const configured = configuration().loadingScreen;
-    this.#loading ??= new LoadingOverlay(this.#box.parentNode as ShadowRoot);
-    this.#colorLoadingScreen();
-    this.#loading.show(typeof configured === "function" ? configured : null, fresh);
+    session.saveAsPageGoes();
+    player.quality = quality(attribute(this, "quality"));
+    player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
+    player.build = build;
+    player.hostMenu = () => this.#meter.menu();
+    player.openPage = openPage;
+    return player;
   }
 
-  #loadingScreenOffered(): boolean {
-    const own = attribute(this, "loadingscreen")?.trim().toLowerCase();
-    return own === "true" || (own !== "false" && configuration().loadingScreen !== false);
-  }
-
-  /** The loading screen on what the stage will show: nothing, `bgcolor`, the SWF's colour, or the browser's. */
-  #colorLoadingScreen(): void {
-    const transparent = (attribute(this, "wmode") ?? "").trim().toLowerCase() === "transparent";
-    this.#loading?.stage(
-      transparent ? "transparent" : (parseColor(attribute(this, "bgcolor")) ?? this.#swfBackground),
-    );
+  /**
+   * `session` playing `app` (airSession), this element its window. Its exit
+   * stops it, and the page is told the code.
+   */
+  #playAsAir(
+    session: Session,
+    app: AirApp,
+    args: readonly string[],
+    options: { keepFiles: boolean; keepItems: boolean; auto: boolean },
+  ): void {
+    session.air = airSession(this, app, args, options, (code) => {
+      // After the script that called it, which a destroy would pull from under it.
+      queueMicrotask(() => {
+        if (session.current()) {
+          this.#destroy();
+          dispatch(this, new CustomEvent("airexit", { detail: { code } }));
+        }
+      });
+    });
   }
 
   /**
@@ -1089,7 +593,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
   /** The SWF's bytes so far against their total, 0 where unknown: on the loading screen and as a `progress` event. */
   #progress(loaded: number, total: number): void {
-    this.#loading?.progress(loaded, total);
+    this.#loading.progress(loaded, total);
 
     dispatch(this, new ProgressEvent("progress", { lengthComputable: total > 0, loaded, total }));
   }
@@ -1101,7 +605,7 @@ export class Swf2esPlayerElement extends ElementBase {
    * says not to.
    */
   #audioBlocked(session: Session, blocked: boolean): void {
-    if (this.#session !== session || session.audioBlocked === blocked) {
+    if (!session.current() || session.audioBlocked === blocked) {
       return;
     }
 
@@ -1112,8 +616,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
   /** The unmute button shown while the sound is held, where the `unmuteprompt` attribute or the page's configuration allows it. */
   #showPrompt(): void {
-    const own = attribute(this, "unmuteprompt")?.trim().toLowerCase();
-    const allowed = own === "true" || (own !== "false" && configuration().unmutePrompt !== false);
+    const allowed = offered(attribute(this, "unmuteprompt"), configuration().unmutePrompt);
     if (!(allowed && this.#session?.audioBlocked)) {
       this.#prompt?.hide();
       return;
@@ -1137,356 +640,6 @@ export class Swf2esPlayerElement extends ElementBase {
 
   #unmute(): void {
     this.#session?.player?.audio?.resume?.();
-  }
-
-  /**
-   * The scripting of a load from `url`, a root SWF of `swfVersion`, its
-   * ExternalInterface and fscommand the page's only for the SWFs it lets
-   * script it.
-   */
-  #scripting(
-    session: Session,
-    codegen: Awaited<ReturnType<typeof codegenForPlayer>>,
-    url: string,
-    base: string | null,
-    pageUrl: string,
-    opaqueUrl: string | null,
-    workerHost: WorkerHost | null,
-    swfVersion: number,
-  ): Scripting {
-    const { networking, internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
-    const scripting = new Scripting(codegen, {
-      url,
-      base: base ?? undefined,
-      parameters: parseFlashVars(attribute(this, "flashvars")),
-      fetch: fetchFor(session, offline),
-      loadPolicyFile: configuration().loadPolicyFile,
-      debugger: configuration().debugger,
-      avm1Warnings: avm1Warnings(),
-      memory: configuration().memory ?? null,
-      storage: configuration().storage ?? undefined,
-      sandboxType: session.air ? "application" : configuration().sandboxType,
-      // An AIR application's: AIR's API, its application and its file system.
-      air: session.air !== null || !!configuration().air,
-      application: session.air?.application ?? configuration().air?.application,
-      fileSystem: session.air?.fileSystem ?? configuration().air?.fileSystem,
-      encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
-      socket: offline ? undefined : socketHost(logWarningOnce),
-      webSocket: this.#webSocket(session, offline),
-      capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
-      navigate: internal ? null : undefined,
-      openPage: configuration().openPage,
-      fileHost: configuration().fileHost,
-      imageDecoding: configuration().imageDecoding,
-      decodeJpegXr: jpegXrDecode(logWarningOnce),
-      allowNetworking: networking,
-      externalInterface: this.#externalInterface(session, objectID, allows),
-      fsCommand: (command, args, callers) => {
-        if (callers.every(allows)) {
-          this.#fsCommand(objectID, command, args);
-        }
-      },
-      onUncaught: (error) => this.#report(session, error),
-      print: (line) => log("info", line),
-      warn: (message) => log("warn", message),
-      fullScreen: this.#fullScreen(session),
-      apiVersion: apiVersion(attribute(this, "apiversion"), configuration().apiVersion),
-      swfVersion,
-      workerHost,
-      ...moduleCacheOptions(this.#cached()),
-    });
-    if (
-      attribute(this, "allowcapture")?.toLowerCase() === "false" ||
-      configuration().allowCapture === false ||
-      configuration().capture === null
-    ) {
-      scripting.captureLifetime.abort();
-    }
-
-    return scripting;
-  }
-
-  /** The WebSocketHost for `session`: null when offline or auto-promoted AIR without opt-in. */
-  #webSocket(session: Session, offline: boolean): WebSocketHost | null | undefined {
-    if (offline) {
-      return null;
-    }
-
-    const configured = configuration().webSockets;
-    if (configured !== undefined) {
-      return configured;
-    }
-
-    if (session.air?.auto && !configuration().autoAirWebSockets) {
-      return null;
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Full screen for a load's Stage.displayState. The embedder's window
-   * where it gave one (`configure`'s fullScreen), which any SWF may ask
-   * for at any time. Else the Fullscreen API on the element, as Flash
-   * Player's plug-in had it: only with `allowfullscreen="true"`, and
-   * `allowfullscreeninteractive="true"` for the interactive kind, which an
-   * AIR application needs neither of; and only while the user's click or
-   * key is handled, which a browser asks too. Either way the player hears
-   * of what it did not ask for, as the user's Esc.
-   */
-  #fullScreen(session: Session): FullScreenHost {
-    const told = (fullScreen: boolean) => {
-      if (this.#session === session) {
-        session.scripting?.fullScreen.hostChanged(fullScreen);
-      }
-    };
-    const { signal } = session.abort;
-    // A load that goes while its SWF holds the screen gives it back.
-    const leave = (exit: () => void) =>
-      signal.addEventListener(
-        "abort",
-        () => {
-          if (session.scripting?.fullScreen.active) {
-            exit();
-          }
-        },
-        { once: true },
-      );
-    const own = configuration().fullScreen;
-    if (own) {
-      signal.addEventListener("abort", own.onChange(told), { once: true });
-      leave(() => own.set(false));
-      return {
-        allowed: () => true,
-        request: () => {
-          own.set(true);
-          return true;
-        },
-        exit: () => own.set(false),
-      };
-    }
-
-    // The browser enters and leaves asynchronously, and its word of a change can come after
-    // the SWF has changed its mind, or after a later request: what the element last asked
-    // for, `wanted`, holds while any request of its own is still under way, and the browser's
-    // changes meanwhile are the element's doing, not the user's, of which the stage, changed
-    // at once, is not told. Once none is under way, the page is brought to what was wanted.
-    let wanted: boolean | null = null;
-    let pending = 0;
-    let tries = 0;
-    const inside = () => document.fullscreenElement === this;
-    const settle = () => {
-      if (pending > 0 || wanted === null) {
-        return;
-      }
-
-      if (inside() === wanted) {
-        wanted = null;
-        tries = 0;
-      } else if (!wanted && tries < 60) {
-        // In after all, or the browser would not let go while it was still entering: out
-        // again, a frame later.
-        tries++;
-        requestAnimationFrame(() => {
-          if (pending === 0 && wanted === false && inside()) {
-            track(document.exitFullscreen());
-          }
-        });
-      }
-    };
-    const track = (step: Promise<void>, refused?: () => void) => {
-      pending++;
-      step
-        .catch(() => refused?.())
-        .finally(() => {
-          pending--;
-          settle();
-        });
-    };
-    const exit = () => {
-      wanted = false;
-      if (inside()) {
-        track(document.exitFullscreen());
-      }
-    };
-    document.addEventListener(
-      "fullscreenchange",
-      () => {
-        if (wanted === null && pending === 0) {
-          told(inside());
-        } else {
-          settle();
-        }
-      },
-      { signal },
-    );
-    leave(exit);
-    return {
-      allowed: (interactive) =>
-        (session.air !== null && !session.air.auto) ||
-        attribute(this, interactive ? "allowfullscreeninteractive" : "allowfullscreen")
-          ?.trim()
-          .toLowerCase() === "true",
-      request: () => {
-        if (!document.fullscreenEnabled || !navigator.userActivation?.isActive) {
-          return false;
-        }
-
-        // What the browser turns down after all leaves the stage as it was, unless it has
-        // left since.
-        wanted = true;
-        tries = 0;
-        const asked = dom?.requestFullscreen.call(this);
-        if (asked) {
-          track(asked, () => {
-            if (wanted === true) {
-              wanted = null;
-              told(false);
-            }
-          });
-        }
-
-        return true;
-      },
-      exit,
-    };
-  }
-
-  /** Whether the SWFs the element plays next have workers: its `workers` attribute, else the page's configuration. */
-  #workers(): boolean {
-    switch (attribute(this, "workers")?.trim().toLowerCase()) {
-      case "false":
-        return false;
-      case "true":
-        return true;
-      default:
-        return configuration().workers !== false;
-    }
-  }
-
-  /**
-   * Whether the SWFs the element plays next may use the page's module
-   * cache: not with `cache="false"`, which a page whose players are in its
-   * markup, and so start before its scripts could configure them, needs;
-   * any other value leaves it to the page's configuration.
-   */
-  #cached(): boolean {
-    return attribute(this, "cache")?.trim().toLowerCase() !== "false";
-  }
-
-  /** What the element's attributes let a SWF reach of its page and the network. */
-  #access(
-    pageUrl: string,
-    opaqueUrl: string | null,
-  ): {
-    networking: AllowNetworking;
-    internal: boolean;
-    offline: boolean;
-    allows: (swfUrl: string) => boolean;
-    objectID: string | null;
-  } {
-    const access = attribute(this, "allowscriptaccess");
-    // Flash's allowNetworking: "internal" takes the page's scripting and
-    // navigation away, "none" every network access besides.
-    const given = attribute(this, "allownetworking")?.toLowerCase();
-    const networking = given === "internal" || given === "none" ? given : "all";
-    const internal = networking !== "all";
-    return {
-      networking,
-      internal,
-      offline: networking === "none",
-      // Asked of the calling SWF, as Flash asked: a child from another origin is not the main SWF.
-      allows: (swfUrl) =>
-        !internal &&
-        scriptAccess(
-          access,
-          opaqueUrl !== null && swfUrl === opaqueUrl ? "about:blank" : swfUrl,
-          pageUrl,
-        ),
-      objectID: idOf(this) || attribute(this, "name") || null,
-    };
-  }
-
-  /** The page's ExternalInterface for a load, an AS3 or an AVM1 SWF's alike, for the SWFs `allows` lets script it. */
-  #externalInterface(
-    session: Session,
-    objectID: string | null,
-    allows: (url: string) => boolean,
-  ): ExternalInterfaceHost {
-    const bridge: PageBridge = {
-      objectID,
-      callback: (name, call) => this.#callback(session, name, call),
-      alive: () => this.#session === session,
-    };
-    return externalInterfaceHost(bridge, (error) => this.#report(session, error), allows);
-  }
-
-  /** The SWF's callback `name` on the element, or taken off it, while its load is the one playing. */
-  #callback(
-    session: Session,
-    name: string,
-    call: ((...args: PageValue[]) => PageValue) | null,
-  ): void {
-    if (this.#session !== session) {
-      return;
-    }
-
-    if (call) {
-      // Never over what the element is or does, its own methods or the DOM's.
-      if ((name in this || RESERVED.has(name)) && !session.callbacks.has(name)) {
-        log(
-          "warn",
-          `swf2es: the SWF's ExternalInterface callback "${name}" is the element's own; left out`,
-        );
-        return;
-      }
-
-      Object.defineProperty(this, name, {
-        value: call,
-        configurable: true,
-        writable: true,
-        enumerable: false,
-      });
-      session.callbacks.add(name);
-    } else if (session.callbacks.delete(name)) {
-      Reflect.deleteProperty(this, name);
-    }
-  }
-
-  /** fscommand as Flash's plug-in delivered it, to the page's `<id>_DoFSCommand`, and as an event. */
-  #fsCommand(objectID: string | null, command: string, args: string): void {
-    dispatch(this, new CustomEvent("fscommand", { detail: { command, args } }));
-    const handler = objectID
-      ? (globalThis as Record<string, unknown>)[`${objectID}_DoFSCommand`]
-      : undefined;
-    if (typeof handler === "function") {
-      handler(command, args);
-    }
-  }
-
-  /** An error the SWF's code threw and nothing caught: told, as Flash's debugger told it, and played on. */
-  #report(session: Session, error: unknown): void {
-    let text: string;
-    try {
-      text = session.scripting ? session.scripting.rt.toString(error as never) : String(error);
-    } catch {
-      text = String(error);
-    }
-
-    // The debugger player's stack trace; a minified module's methods have no names for one.
-    const rt = session.scripting?.rt;
-    const trace = rt?.debugger ? rt.traceOf(error as never) : [];
-    const line =
-      trace.length > 0
-        ? session.uncaught.line(text, null, trace.join("\n"), trace.length)
-        : session.uncaught.line(
-            text,
-            rt?.detailOf(error as never) ?? null,
-            rt?.stackOf(error as never) ?? null,
-          );
-    if (line !== null) {
-      log("error", line);
-    }
   }
 
   #look(): Look {
@@ -1555,25 +708,15 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     this.#session = null;
-    for (const name of session.callbacks) {
-      Reflect.deleteProperty(this, name);
-    }
-
-    session.callbacks.clear();
+    removeCallbacks(this, session);
     session.abort.abort();
     if (session.playback) {
-      this.#meter?.attach(null, false);
+      this.#meter.end();
     }
 
-    session.playback?.destroy();
-    session.stage3D?.destroy();
-    session.player?.destroy();
-    session.scripting?.destroy();
-    // Its scripting let it go already, if it had any: a release counts once.
-    session.workers?.release?.();
-    session.air?.release();
+    session.release();
     this.#prompt?.hide();
-    this.#loading?.hide();
+    this.#loading.end();
     this.#busy(false);
     this.#box.style.background = "";
     // Its sound is held no more, gone with it: each audioblocked has its audiounblocked.
@@ -1581,26 +724,6 @@ export class Swf2esPlayerElement extends ElementBase {
       session.audioBlocked = false;
       dispatch(this, new Event("audiounblocked"));
     }
-  }
-}
-
-/** Whether AVM1 writes what nothing catches: as asked, else as the debugger player does. */
-function avm1Warnings(): boolean | undefined {
-  const { avm1Warnings: asked, debugger: debug } = configuration();
-  return asked ?? debug;
-}
-
-/** Whether `value` parses as an http: or https: URL. */
-function isHttpUrl(value: string | null): value is string {
-  if (value === null) {
-    return false;
-  }
-
-  try {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
   }
 }
 

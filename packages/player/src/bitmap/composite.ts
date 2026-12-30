@@ -13,14 +13,16 @@ import {
   DRAW_SOURCE_OPAQUE,
   DRAW_TRANSFORM,
   type DrawResult,
+  over,
   transferRows,
 } from "@swf2es/native/render";
-import { type BitmapStore, over } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
 import { type PreparedColorTransform, prepareColorTransform, transformed } from "./draw-color.js";
 import { DrawGrid } from "./draw-grid.js";
 import type { WriteOrder } from "./draw-row.js";
 import { drawKernel } from "./kernel.js";
-import type { PixelRect } from "./pixel-rect.js";
+import { scaleBy } from "./pixel-format.js";
+import { intersect, type PixelRect } from "./pixel-rect.js";
 
 /** An affine matrix as Flash's flash.geom.Matrix has it: x' = a x + c y + tx, y' = b x + d y + ty. */
 export interface Affine {
@@ -133,12 +135,7 @@ export function drawBitmap(
 
     let area = store.clip(bounds);
     if (area && clip) {
-      area = store.clip({
-        x: Math.max(area.x, clip.x),
-        y: Math.max(area.y, clip.y),
-        width: Math.min(area.x + area.width, clip.x + clip.width) - Math.max(area.x, clip.x),
-        height: Math.min(area.y + area.height, clip.y + clip.height) - Math.max(area.y, clip.y),
-      });
+      area = intersect(area, clip);
     }
 
     if (!area) {
@@ -953,13 +950,6 @@ function linearChannel(
   const v = Math.min(1, weighted / result);
   const srgb = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
   return Math.round(srgb * result);
-}
-
-/** A premultiplied pixel with all four channels scaled by a coverage. */
-function scaleBy(p: number, hits: number): number {
-  const rb = (p & RB) * hits;
-  const ag = ((p >>> 8) & RB) * hits;
-  return (((rb >>> 8) & RB) | (ag & AG)) >>> 0;
 }
 
 /**

@@ -4,7 +4,8 @@
 // every alpha and value.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BitmapStore, premultiply } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { premultiply } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import { encodePng } from "../../../../packages/player/dist/bitmap/png.js";
 import { decodePng } from "../../../player/image.ts";
 

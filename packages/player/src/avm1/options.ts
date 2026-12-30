@@ -33,7 +33,7 @@ export interface Avm1Options extends RepeatOptions {
   localConnections?: LocalConnections;
   /**
    * Where its LocalConnection deliveries wait: an AS3 host's queue for a
-   * movie its Loader holds (Loads.deferLocal); its network's, for the next
+   * movie its Loader holds (HostEvents.deferLocal); its network's, for the next
    * frame, by default.
    */
   deferLocal?: (deliver: () => void) => void;

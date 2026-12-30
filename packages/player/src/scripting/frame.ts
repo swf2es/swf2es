@@ -158,14 +158,14 @@ export function playFrame(
   render: boolean,
 ): void {
   s.overflowed = false;
-  s.loads.beginAvm1Frame();
+  s.avm1Movies.beginFrame();
   finishSounds(s);
   if (entered) {
     s.frames++;
     s.gameInputs?.frame();
     s.broadcast("enterFrame");
     s.timers.frameTimers();
-    s.loads.tickAvm1();
+    s.avm1Movies.tick();
   }
 
   constructPending(s);
@@ -197,7 +197,7 @@ export function playFrame(
   }
 
   s.loads.deliverAvm1Loads();
-  s.loads.releaseUnloadedAvm1();
+  s.avm1Movies.releaseUnloaded();
   // What is under a mouse that stands still, as the frame left the list.
   s.pointer?.frameEnded();
 

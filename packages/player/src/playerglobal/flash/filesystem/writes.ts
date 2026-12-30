@@ -4,18 +4,14 @@
 // through a file: URL or a native path is written), and the IOErrors say
 // what is in the way. A host without writing (FileSystemHost.write) is a
 // disk that refuses every write, IOError 3001.
-import { avm2 } from "@swf2es/runtime";
+import type { avm2 } from "@swf2es/runtime";
 import type { FileSystemHost } from "../../../hosts.js";
+import { errorText } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import type { FileLocation } from "./File.js";
 import { NativePaths } from "./paths.js";
 
 type AsObject = avm2.AsObject;
-
-/** "Error #id: message", as an IOErrorEvent's text begins. */
-function errorText(id: number): string {
-  return `Error #${id}: ${avm2.errorMessages[id]}`;
-}
 
 /** Throws adl's SecurityError where `at` is in the application's directory by its app: URL. */
 export function refuseApp(s: Scripting, at: FileLocation): void {

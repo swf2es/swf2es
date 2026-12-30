@@ -3,12 +3,13 @@
 // stage's, then drawn by the backend or by the CPU drawer beside it, which
 // the automatic drawer chooses between, and read back as ARGB.
 import { type Backend, DRAW, NORMAL, type Tint } from "@swf2es/render";
-import { argbOf } from "../bitmap/bitmap.js";
 import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
+import { argbOf } from "../bitmap/pixel-format.js";
 import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { allowResets, MOST, resetSegments, store as saffronStore } from "../text/saffron.js";
+import { drawnBy } from "./bitmap-box.js";
 import type { RenderView } from "./view.js";
 
 /** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
@@ -347,6 +348,8 @@ export function drawAlone<T>(
   view.resolution = 1;
   view.screenScale = zoom;
   view.drawRoot = o;
+  // At the stage's zoom the edges Flash's pixels cut are drawn as fine as the rest.
+  view.bitmapRule = whole ? { grid: Math.min(4, n), old: drawnBy.old } : null;
   view.snapshotting = true;
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
   view.paints.choice?.begin();

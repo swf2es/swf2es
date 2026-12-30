@@ -13,7 +13,7 @@ import {
   WORDS_SOLID,
   WORDS_UNMULTIPLY,
 } from "@swf2es/native/render";
-import { BitmapStore, premultiply, readColor } from "../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore } from "../../packages/player/dist/bitmap/bitmap.js";
 import { applyFilter } from "../../packages/player/dist/bitmap/filters.js";
 import { bitmapKernel } from "../../packages/player/dist/bitmap/kernel.js";
 import {
@@ -26,6 +26,7 @@ import {
   perlinNoise,
   threshold,
 } from "../../packages/player/dist/bitmap/ops.js";
+import { premultiply, readColor } from "../../packages/player/dist/bitmap/pixel-format.js";
 import { filterDefaults } from "../../packages/player/dist/display/filters.js";
 import {
   colorMatrixReference,

@@ -9,9 +9,10 @@
 import type { Codegen } from "@swf2es/codegen";
 import { isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
 import { JpegXrThreads } from "../bitmap/jpegxr.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import {
   BitmapObject,
   Container,
@@ -41,6 +42,7 @@ import {
   timelineSoundsOf,
 } from "../media/sounds.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
+import { queryVariables } from "../urls.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
 import { Callbacks } from "./callbacks.js";
@@ -71,7 +73,7 @@ import { ImportLinks } from "./import-links.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { Levels } from "./levels.js";
-import { MovieLoads, queryVariables } from "./loads.js";
+import { MovieLoads } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
