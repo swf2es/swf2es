@@ -1,6 +1,6 @@
 // The full screen a SWF's Stage.displayState asks of an element: the
 // embedder's window, or the browser's Fullscreen API.
-import type { FullScreenHost } from "@swf2es/player";
+import type { FullScreenHost, StageLayout } from "@swf2es/player";
 import { configuration, type WindowFullScreen } from "./config.js";
 import { attribute, requestFullscreen } from "./dom.js";
 import type { Session } from "./session.js";
@@ -124,10 +124,15 @@ function browserHost(element: HTMLElement, session: Session): FullScreenHost {
   };
 }
 
+/** The stage of the SWF it plays, an AS3 one's or an AVM1 one's; null for one without code. */
+function stageOf(session: Session): StageLayout | null {
+  return session.scripting ?? session.player?.avm1?.mainStage ?? null;
+}
+
 /** The player told of a change its SWF did not ask for. */
 function tell(session: Session, fullScreen: boolean): void {
   if (session.current()) {
-    session.scripting?.fullScreen.hostChanged(fullScreen);
+    stageOf(session)?.fullScreen.hostChanged(fullScreen);
   }
 }
 
@@ -136,7 +141,7 @@ function leaveAtEnd(session: Session, exit: () => void): void {
   session.abort.signal.addEventListener(
     "abort",
     () => {
-      if (session.scripting?.fullScreen.active) {
+      if (stageOf(session)?.fullScreen.active) {
         exit();
       }
     },

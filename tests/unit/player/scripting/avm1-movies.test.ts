@@ -11,10 +11,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
+import type { FullScreenHost } from "../../../../packages/player/dist/index.js";
 import type { AudioHost } from "../../../../packages/player/dist/media/audio.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import {
+  fullScreenMovie,
   scrollMovie,
   sendingMovie,
   sharedMovie,
@@ -53,6 +55,7 @@ async function play(
   movie: Uint8Array,
   url = "http://example.test/swf/main.swf",
   realTime: (() => number) | null = null,
+  fullScreen: FullScreenHost | null = null,
 ) {
   const lines: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
@@ -60,6 +63,7 @@ async function play(
     realTime,
     url,
     audio,
+    fullScreen,
     fetch: async () => ({ bytes: movie, status: 200, headers: [] }),
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -426,6 +430,52 @@ test("a loaded movie's Stage and quality are the AS3 stage's, onResize with its 
   } finally {
     p.player.destroy();
   }
+});
+
+test("a loaded movie's displayState is the AS3 stage's, its onFullScreen after the event", {
+  skip,
+}, async () => {
+  const asked: string[] = [];
+  let refused = false;
+  const p = await play(fullScreenMovie(), undefined, null, {
+    allowed: () => !refused,
+    request: (interactive) => {
+      asked.push(interactive ? "interactive" : "request");
+      return true;
+    },
+    exit: () => asked.push("exit"),
+  });
+  try {
+    p.control("load");
+    await p.until("avm1:loaded normal");
+    p.control("fullScreen fullScreenInteractive");
+    await p.until("avm1:set normal");
+    await p.until("avm1:set fullScreen");
+    await p.until("avm1:set normal");
+    // As Flash Player 32's projector told a host and a movie of the same kind.
+    assert.deepEqual(p.lines.splice(0), [
+      "avm1:loaded normal",
+      "as3:event true fullScreenInteractive",
+      "avm1:onFullScreen true fullScreen",
+      "as3:fullScreen fullScreenInteractive",
+      "as3:event false normal",
+      "avm1:onFullScreen false normal",
+      "avm1:set normal",
+      "as3:event true fullScreen",
+      "avm1:onFullScreen true fullScreen",
+      "avm1:set fullScreen",
+      "as3:event false normal",
+      "avm1:onFullScreen false normal",
+      "avm1:set normal",
+    ]);
+    assert.deepEqual(asked, ["interactive", "exit", "request", "exit"]);
+  } finally {
+    p.player.destroy();
+  }
+
+  // What AS3 would throw for changes nothing here.
+  refused = true;
+  assert.equal(p.scripting.fullScreen.ask("fullScreen"), false);
 });
 
 test("a movie from bytes has its loader's URL, which its SharedObjects are kept under", {

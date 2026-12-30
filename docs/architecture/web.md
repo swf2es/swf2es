@@ -130,7 +130,7 @@ Fullscreen API on the element, allowed by `allowfullscreen` and
 application opened with `loadAir` needing neither (a standalone SWF promoted to
 AIR still honours those attributes), and asked only while the browser counts a
 user's gesture (`navigator.userActivation`), since a request it would turn
-down must throw in the setter. `fullscreenchange` tells the player what it
+down must throw in the setter, or change nothing in AVM1's. `fullscreenchange` tells the player what it
 did not ask for, the user's Esc or the page's own `requestFullscreen()` on
 the element, and a request the browser rejects after all leaves the stage
 normal again. `configure`'s `fullScreen` replaces all of it with the

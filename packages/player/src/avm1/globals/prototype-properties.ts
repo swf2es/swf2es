@@ -229,7 +229,7 @@ function rectangle(realm: avm1.Realm, r: Rect, version: number): Value {
 }
 
 /** An object's own x, y, width and height as `scrollRect` keeps them; null for anything without the four. */
-function rectOf(value: Value, version: number): Rect | null {
+export function rectOf(value: Value, version: number): Rect | null {
   if (!(value instanceof avm1.Avm1Object)) {
     return null;
   }

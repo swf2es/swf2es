@@ -8,6 +8,7 @@ package
 	import flash.display.Loader;
 	import flash.display.Sprite;
 	import flash.events.Event;
+	import flash.events.FullScreenEvent;
 	import flash.media.Sound;
 	import flash.media.SoundChannel;
 	import flash.media.SoundMixer;
@@ -168,6 +169,14 @@ package
 					break;
 				case "quality":
 					stage.quality = words[1];
+					break;
+				case "fullScreen":
+					stage.addEventListener(FullScreenEvent.FULL_SCREEN, function(e:FullScreenEvent):void
+						{
+							log("event " + e.fullScreen + " " + stage.displayState);
+						});
+					stage.displayState = words[1];
+					log("fullScreen " + stage.displayState);
 					break;
 				case "scaleMode":
 					stage.scaleMode = words[1];

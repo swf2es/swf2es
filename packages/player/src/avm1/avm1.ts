@@ -29,6 +29,7 @@ import {
   type ClipboardHost,
   type Drawer,
   defaultStorage,
+  type FullScreenHost,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
@@ -238,6 +239,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
   private readonly clipboard: ClipboardHost | null;
+  private readonly fullScreenHost: FullScreenHost | null;
 
   /** What System.capabilities and `$version` report. */
   readonly platform: PlatformCapabilities;
@@ -283,6 +285,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     );
     this.deviceFonts = options.deviceFonts;
     this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+    this.fullScreenHost = options.fullScreen ?? null;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     const decode = imageDecoder(options);
     this.imagesAtUse = decode === decodeAtUse;
@@ -459,6 +462,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         Math.round((xMax - xMin) / 20),
         Math.round((yMax - yMin) / 20),
         () => this.stageResized(),
+        this.fullScreenHost,
+        (fullScreen) => this.fullScreenChanged(fullScreen),
       );
     }
 
@@ -877,6 +882,16 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The stage resized in noScale: Stage's listeners hear onResize, as an AS3 stage's RESIZE goes. */
   stageResized(): void {
+    this.tellStage("onResize", []);
+  }
+
+  /** The stage in full screen, or no longer: Stage's listeners hear onFullScreen, before a script that asked goes on. */
+  fullScreenChanged(fullScreen: boolean): void {
+    this.tellStage("onFullScreen", [fullScreen]);
+  }
+
+  /** `name` with `args` to each set's Stage's listeners, at once. */
+  private tellStage(name: string, args: avm1.Value[]): void {
     if (this.halted) {
       return;
     }
@@ -885,7 +900,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     try {
       for (const { stageFace, broadcastVersion } of this.sets) {
         this.callbacks.unqueued(() =>
-          this.callbacks.broadcast(stageFace, "onResize", [], broadcastVersion),
+          this.callbacks.broadcast(stageFace, name, args, broadcastVersion),
         );
       }
 

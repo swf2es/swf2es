@@ -5,9 +5,16 @@
 // what a person or a browser did as Flash recorded the test; what the
 // player traces of it is its own.
 //
-// Full screen is not given: Flash recorded avm2/stage_properties where
+// Full screen is given to AVM1 alone: Flash recorded avm2/stage_properties where
 // allowsFullScreen is false, and avm2/stage_display_state where it is true.
-import type { FetchResult, FileHost, Navigate, SelectedFile } from "@swf2es/player";
+import type { FetchResult, FileHost, FullScreenHost, Navigate, SelectedFile } from "@swf2es/player";
+
+/** A screen any script may take at any time, as the projector's. */
+export const corpusScreen: FullScreenHost = {
+  allowed: () => true,
+  request: () => true,
+  exit: () => {},
+};
 
 /** What Ruffle's dialogs give for every file: 13 bytes. */
 const CONTENTS = "Hello, World!";
