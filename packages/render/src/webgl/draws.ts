@@ -6,7 +6,7 @@ import {
   type PendingProgram,
 } from "@swf2es/context3d/device";
 import type { Target } from "../backend.js";
-import { type Commands, RUN, STENCIL_POP, STENCIL_PUSH } from "../commands.js";
+import { type Commands, RUN, STENCIL_MOST, STENCIL_POP, STENCIL_PUSH } from "../commands.js";
 import { FILL_SHADER, type Filters } from "../filters.js";
 import { fillKernel, kernelImagesFit } from "../kernel-shaders.js";
 import {
@@ -114,9 +114,6 @@ const RUN_STRIDE = 6 + FILL_TEXTURES * 2;
  */
 const MERGED_LEAST_MULTI = 32;
 const MERGED_LEAST = 2;
-
-/** The most masks the stencil's eight bits count. */
-const STENCIL_MOST = 255;
 
 /**
  * The masks pushed on a target drawn into: what is drawn passes where its

@@ -2,7 +2,7 @@ import type { GlState } from "@swf2es/context3d/device";
 import { RAMP_BYTES, rampOf } from "../ramps.js";
 import { ROWS_A_LINE, type Rows } from "../rows.js";
 import { MIRROR, REPEAT, SMOOTH } from "../scene.js";
-import { LINE_TEXELS, type Textures } from "../textures.js";
+import { LINE_TEXELS, LITTLE_ENDIAN, type Textures } from "../textures.js";
 import { OUTLINE_ROW, OUTLINE_UNIT, ROW_TEXELS, TEXTURE_UNIT } from "./programs.js";
 
 /**
@@ -13,9 +13,6 @@ import { OUTLINE_ROW, OUTLINE_UNIT, ROW_TEXELS, TEXTURE_UNIT } from "./programs.
  * built by the backend's pass on the GPU. Both make the same bytes.
  */
 const RAMPS_ON_GPU = 16;
-
-/** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
-const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 /**
  * The textures the programs read: the registry's, uploaded as they are
@@ -56,7 +53,7 @@ export class GpuTextures {
   /**
    * The records of the lines built from them (Textures.addRamp), a line's at
    * its line's place; which lines are built so; and those to build in the
-   * backend's next pass (WebGLBackend's ramps), each once.
+   * backend's next pass (RampBuilder), each once.
    */
   rampRecords = new Uint8Array(0);
   private built = new Uint8Array(0);

@@ -12,6 +12,7 @@ import {
   type Rows,
   type SceneList,
   SNAP,
+  STENCIL_MOST,
 } from "@swf2es/render";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { Container } from "../display/container.js";
@@ -26,9 +27,6 @@ import type { Parts } from "./parts.js";
 import { unsupported } from "./shapes.js";
 import { fieldItems, staticItems, type TextOmissions } from "./text.js";
 import { placedRow, placedRowAt } from "./text-items.js";
-
-/** The masks within one another a backend's stencil counts: it leaves out one more, what it masks drawn whole. */
-const STENCIL_MOST = 255;
 
 /** The target itself, as a place. */
 const UNIT = Float64Array.of(1, 0, 0, 1, 0, 0);
@@ -46,7 +44,7 @@ export class Masks {
     private readonly parts: Parts,
   ) {}
 
-  /** Whether the stencil has no room for one more mask. */
+  /** Whether a backend has no room to count one more mask, and would draw what it masks whole. */
   get full(): boolean {
     return this.stack.length >= 2 * STENCIL_MOST;
   }

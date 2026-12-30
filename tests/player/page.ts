@@ -1713,8 +1713,9 @@ function installCensus(view: RenderView): Census {
 
     return segment;
   };
-  const blendDirect = censusMethod(backend, "blendDirect");
-  backend.blendDirect = function (this: unknown, ...args: unknown[]) {
+  const blends = censusField<Record<string, unknown>>(backend, "blends");
+  const blendDirect = censusMethod(blends, "blendDirect");
+  blends.blendDirect = function (this: unknown, ...args: unknown[]) {
     const drawn = blendDirect.apply(this, args);
     if (drawn) {
       direct.add(args[1] as number);

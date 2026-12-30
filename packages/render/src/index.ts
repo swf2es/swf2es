@@ -18,6 +18,7 @@ export {
   operandMode,
   operandSolid,
   RUN,
+  STENCIL_MOST,
   STENCIL_POP,
   STENCIL_PUSH,
 } from "./commands.js";
