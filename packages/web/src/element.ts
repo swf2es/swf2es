@@ -18,7 +18,6 @@ import {
   avm1Controls,
   type ExternalInterfaceHost,
   type FullScreenHost,
-  type MenuItem,
   nativeMemory,
   Player,
   Scripting,
@@ -61,17 +60,8 @@ import { fetchFor, fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
 import { LOADING_SCREEN_STYLE, LoadingOverlay } from "./loading-screen.js";
 import { log, logWarningOnce } from "./logging.js";
-import {
-  isMeterCorner,
-  METER_STYLE,
-  type MeterCorner,
-  nextCorner,
-  PerformanceMeter,
-  storeCorner,
-  storedCorner,
-  storedMeter,
-  storeMeter,
-} from "./meter.js";
+import { METER_STYLE, type MeterCorner } from "./meter.js";
+import { MeterControl } from "./meter-control.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import { Session } from "./session.js";
@@ -184,18 +174,8 @@ export class Swf2esPlayerElement extends ElementBase {
   #swfBackground: number | null = null;
   /** The button over the player while its sound is held, made the first time it is. */
   #prompt: UnmutePrompt | null = null;
-  #frameListener: FrameListener | null = null;
-  /** The performance meter, made the first time it shows. */
-  #meter: PerformanceMeter | null = null;
-  #meterShown = false;
-  /** Whether the meter shows by the viewer's choice, the menu's or the one kept, not a script's. */
-  #meterChosen = false;
-  /** The element's corner the meter sits in. */
-  #meterCorner: MeterCorner = "top-left";
-  /** Whether a script put the meter in its corner, which the viewer's kept corner then leaves. */
-  #cornerSet = false;
-  /** The page's frame listener and the meter's together, made once both listen. */
-  #bothListeners: FrameListener | null = null;
+  /** The performance meter, and the page's frame listener. */
+  readonly #meter: MeterControl;
 
   constructor() {
     super();
@@ -214,6 +194,12 @@ export class Swf2esPlayerElement extends ElementBase {
     this.#box = document.createElement("div");
     this.#box.className = "box";
     shadow.append(style, this.#sizing, this.#box);
+    this.#meter = new MeterControl(
+      this,
+      this.#box,
+      () => this.#session?.playback,
+      () => this.wasmMemory,
+    );
     this.#size();
     // Unless its input field's textarea has the focus, which an IME's composition would lose.
     this.addEventListener("pointerdown", () => {
@@ -297,12 +283,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * replaces the one before.
    */
   get frameListener(): FrameListener | null {
-    return this.#frameListener;
+    return this.#meter.listener;
   }
 
   set frameListener(listener: FrameListener | null) {
-    this.#frameListener = typeof listener === "function" ? listener : null;
-    this.#listen();
+    this.#meter.listener = typeof listener === "function" ? listener : null;
   }
 
   /**
@@ -315,12 +300,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * `performancemeterchange` as it shows or hides.
    */
   get performanceMeter(): boolean {
-    return this.#meterShown;
+    return this.#meter.shown;
   }
 
   set performanceMeter(on: boolean) {
-    this.#meterChosen = false;
-    this.#showMeter(Boolean(on));
+    this.#meter.shown = Boolean(on);
   }
 
   /**
@@ -333,157 +317,11 @@ export class Swf2esPlayerElement extends ElementBase {
    * keeping nothing, and fires `performancemeterchange`.
    */
   get performanceMeterCorner(): MeterCorner {
-    return this.#meterCorner;
+    return this.#meter.corner;
   }
 
   set performanceMeterCorner(corner: MeterCorner) {
-    if (isMeterCorner(corner)) {
-      this.#cornerSet = true;
-      this.#placeMeter(corner);
-    }
-  }
-
-  /** The meter moved to `corner`, the page told where `tell` and it moved. */
-  #placeMeter(corner: MeterCorner, tell = true): void {
-    if (corner === this.#meterCorner) {
-      return;
-    }
-
-    this.#meterCorner = corner;
-    this.#meter?.place(corner);
-    if (tell) {
-      this.#changedMeter();
-    }
-  }
-
-  #changedMeter(): void {
-    dispatch(
-      this,
-      new CustomEvent("performancemeterchange", {
-        detail: { shown: this.#meterShown, corner: this.#meterCorner },
-      }),
-    );
-  }
-
-  /**
-   * The viewer's kept choice applied where the menu offers the meter, as a
-   * SWF starts and as the offer changes: read then, not as the element is
-   * connected, so that a page's configure() after its markup holds. Not
-   * offered, a meter the viewer's choice showed goes; a script's stays.
-   */
-  #applyChoice(): void {
-    const shown = this.#meterShown;
-    const corner = this.#meterCorner;
-    if (!this.#cornerSet) {
-      this.#placeMeter(this.#meterOffered() ? storedCorner() : "top-left", false);
-    }
-
-    if (this.#meterOffered()) {
-      if (!this.#meterShown && storedMeter()) {
-        this.#meterChosen = true;
-        this.#showMeter(true, false);
-      }
-    } else if (this.#meterChosen && this.#meterShown) {
-      this.#meterChosen = false;
-      this.#showMeter(false, false);
-    }
-
-    // Told once, and only of what shows differently: not of a hidden meter's corner.
-    if (this.#meterShown !== shown || (this.#meterShown && this.#meterCorner !== corner)) {
-      this.#changedMeter();
-    }
-  }
-
-  /** The meter shown or hidden, the page told where `tell`. */
-  #showMeter(on: boolean, tell = true): void {
-    const parent = this.#box.parentNode;
-    if (on === this.#meterShown || !parent) {
-      return;
-    }
-
-    this.#meterShown = on;
-    if (on) {
-      this.#meter ??= new PerformanceMeter(parent, () => this.wasmMemory);
-      this.#meter.place(this.#meterCorner);
-      const playback = this.#session?.playback;
-      this.#meter.attach(playback?.gl ?? null, !!playback);
-    }
-
-    this.#meter?.show(on);
-    this.#listen();
-    if (tell) {
-      this.#changedMeter();
-    }
-  }
-
-  /**
-   * The context menu's items for the meter, where it offers them: one to
-   * show or hide it and, while it shows, one to move it to the next corner.
-   * Flash's menus had no submenus, nor has this one. Each is the viewer's own
-   * choice, kept for the next time.
-   */
-  #meterMenu(): MenuItem[] {
-    if (!this.#meterOffered()) {
-      return [];
-    }
-
-    const items: MenuItem[] = [
-      {
-        caption: this.#meterShown ? "Hide stats" : "Show stats",
-        enabled: true,
-        select: () => {
-          const on = !this.#meterShown;
-          storeMeter(on);
-          this.#meterChosen = on;
-          this.#showMeter(on);
-        },
-      },
-    ];
-    if (this.#meterShown) {
-      items.push({
-        caption: "Move stats",
-        enabled: true,
-        select: () => {
-          const corner = nextCorner(this.#meterCorner);
-          storeCorner(corner);
-          this.#cornerSet = false;
-          this.#placeMeter(corner);
-        },
-      });
-    }
-
-    return items;
-  }
-
-  /** Whether the context menu offers the meter, by the element's attribute or the page's configuration. */
-  #meterOffered(): boolean {
-    const own = attribute(this, "performancemeter")?.trim().toLowerCase();
-    return own === "true" || (own !== "false" && configuration().performanceMeter !== false);
-  }
-
-  /** The playback told of each frame by whichever listen, the page's listener and the meter's. */
-  #listen(): void {
-    const playback = this.#session?.playback;
-    if (playback) {
-      playback.onFrame = this.#frameHook();
-    }
-  }
-
-  #frameHook(): FrameListener | null {
-    const meter = this.#meterShown ? this.#meter : null;
-    if (!meter) {
-      return this.#frameListener;
-    }
-
-    if (!this.#frameListener) {
-      return meter.heard;
-    }
-
-    this.#bothListeners ??= (stats) => {
-      this.#meter?.heard(stats);
-      this.#frameListener?.(stats);
-    };
-    return this.#bothListeners;
+    this.#meter.corner = corner;
   }
 
   /**
@@ -582,7 +420,7 @@ export class Swf2esPlayerElement extends ElementBase {
     // Taken from the viewer, the meter they turned on goes too, their choice kept for elsewhere;
     // given back, it shows again.
     if (name === "performancemeter") {
-      this.#applyChoice();
+      this.#meter.applyChoice();
       return;
     }
 
@@ -916,7 +754,7 @@ export class Swf2esPlayerElement extends ElementBase {
       session.player.quality = quality(attribute(this, "quality"));
       session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
       session.player.build = configuration().build ?? null;
-      session.player.hostMenu = () => this.#meterMenu();
+      session.player.hostMenu = () => this.#meter.menu();
       session.player.openPage = configuration().openPage ?? null;
       const playback = await Playback.create(
         this.#box,
@@ -932,13 +770,7 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       session.playback = playback;
-      playback.onFrame = this.#frameHook();
-      playback.onContext = () => this.#meter?.context(playback.gl);
-      if (this.#meterShown) {
-        this.#meter?.attach(playback.gl, true);
-      }
-
-      this.#applyChoice();
+      this.#meter.begin(playback);
       // The workers started ahead, loaded before a script may wait for one;
       // a script that never says it loaded does not keep the SWF from playing.
       if (session.workers) {
@@ -1467,7 +1299,7 @@ export class Swf2esPlayerElement extends ElementBase {
     session.callbacks.clear();
     session.abort.abort();
     if (session.playback) {
-      this.#meter?.attach(null, false);
+      this.#meter.end();
     }
 
     session.release();
