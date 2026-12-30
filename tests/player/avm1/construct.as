@@ -1,4 +1,4 @@
-// Clips made with a registered class (docs/avm1.md, "Clip events"): a
+// Clips made with a registered class (docs/avm1.md, "Clip events and buttons"): a
 // timeline's clip, constructed by the queue, its initialize events first;
 // clips a script makes, duplicateMovieClip's, attachMovie's and
 // createEmptyMovieClip's, constructed at once, their init objects' properties

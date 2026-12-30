@@ -3126,7 +3126,7 @@ const tracedEvents = (version: number, tag: string, events: (keyof typeof EVENT)
     events.map((e) => [EVENT[e], `trace("${tag} ${e} " + this._name);`]),
   );
 
-// Clip events in a SWF of `version` (docs/avm1.md, "Clip events"): a
+// Clip events in a SWF of `version` (docs/avm1.md, "Clip events and buttons"): a
 // clip's initialize, construct, load, enterFrame and unload, its child's
 // first, the events nothing brings (mouseDown, data) never; from SWF 6
 // the handlers set as methods, onLoad, onEnterFrame and onUnload, after
