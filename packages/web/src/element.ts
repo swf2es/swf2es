@@ -341,9 +341,10 @@ export class Swf2esPlayerElement extends ElementBase {
 
   /**
    * Play `source` in place of what plays now: a URL, relative to the page,
-   * or the SWF's bytes. Resolves once it plays, and rejects with what kept
-   * it from playing, as `ready` does; a load asked for before it played
-   * settles it in its place.
+   * the SWF's bytes, or the size and more of a blank movie (BlankMovie) for
+   * the page to fill by `scripting`. Resolves once it plays, and rejects
+   * with what kept it from playing, as `ready` does; a load asked for before
+   * it played settles it in its place.
    *
    * Bytes loads without an explicit `base` and `blob:` URLs are treated as
    * opaque by `allowscriptaccess="sameDomain"`; only `always` (or an explicit
@@ -420,7 +421,7 @@ export class Swf2esPlayerElement extends ElementBase {
         return;
       }
 
-      const { bytes, fetched } = movie;
+      const { bytes, fetched, blank } = movie;
       let { url } = movie;
       const swf = readSwf(bytes);
       this.#loading.read(backgroundColor(swf));
@@ -428,7 +429,7 @@ export class Swf2esPlayerElement extends ElementBase {
         "debug",
         `swf2es: ${url} is ${isAs3(swf) ? "ActionScript 3" : "ActionScript 1 or 2"}, SWF ${swf.header.version}, ${bytes.length} bytes`,
       );
-      const scripted = needsScripting(this, swf);
+      const scripted = needsScripting(this, swf, blank);
       // Made now, the module cache opens its database while the compiler and
       // the libraries load: open by the first read, or, hanging, a miss.
       if (scripted) {
@@ -480,7 +481,7 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       let avm1: Avm1 | null = null;
-      if (needsAvm1(this, swf)) {
+      if (needsAvm1(this, swf, blank)) {
         const codegen = await codegenForPlayer();
         if (!session.current()) {
           return;

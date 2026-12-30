@@ -45,22 +45,24 @@ export interface MovieUrls {
  * input its buttons and fields take, for a sound of its own, which its VM's
  * SoundHost plays, and to import from another SWF, whose code it links. The
  * page can also request AS3 objects for a timeline with no scripts of its
- * own.
+ * own, and fills a `blank` movie by them.
  */
-export function needsScripting(element: HTMLElement, swf: Swf): boolean {
+export function needsScripting(element: HTMLElement, swf: Swf, blank: boolean): boolean {
   return (
     isAs3(swf) &&
-    (attribute(element, "preloadas3")?.toLowerCase() === "true" ||
+    (blank ||
+      attribute(element, "preloadas3")?.toLowerCase() === "true" ||
       playsByVm(swf) ||
       swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2))
   );
 }
 
 /** Whether an AVM1 SWF needs its VM, for its actions or as an AS3 one with none does. */
-export function needsAvm1(element: HTMLElement, swf: Swf): boolean {
+export function needsAvm1(element: HTMLElement, swf: Swf, blank: boolean): boolean {
   return (
     !isAs3(swf) &&
-    (attribute(element, "preloadavm1")?.toLowerCase() === "true" ||
+    (blank ||
+      attribute(element, "preloadavm1")?.toLowerCase() === "true" ||
       readActions(swf).blocks.length > 0 ||
       playsByVm(swf))
   );
