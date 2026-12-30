@@ -71,25 +71,26 @@ function withoutDots(path: string): string {
 }
 
 /**
- * The names and values of a URL's query, as Flash reads them into
- * loaderInfo.parameters: decoded, `+` as a space, a name without `=` an
- * empty value, an empty name left out, and the last of a name kept.
+ * The names and values of a URL's query in their order, each a variable of
+ * an AVM1 SWF's root, as Ruffle's movie_loader_complete defines a movie's
+ * parameters: decoded, `+` a space, a name without `=` an empty value.
  */
-export function queryParameters(url: string): Map<string, string> {
-  const parameters = new Map<string, string>();
+export function queryVariables(url: string): [name: string, value: string][] {
   const path = url.split("#", 1)[0];
   const at = path.indexOf("?");
   if (at < 0) {
-    return parameters;
+    return [];
   }
 
-  for (const [name, value] of new URLSearchParams(path.slice(at + 1))) {
-    if (name !== "") {
-      parameters.set(name, value);
-    }
-  }
+  return [...new URLSearchParams(path.slice(at + 1))];
+}
 
-  return parameters;
+/**
+ * A URL's query as Flash reads it into AS3's loaderInfo.parameters: an
+ * empty name left out, and the last of a name kept.
+ */
+export function queryParameters(url: string): Map<string, string> {
+  return new Map(queryVariables(url).filter(([name]) => name !== ""));
 }
 
 export function appendQuery(url: string, query: string): string {
