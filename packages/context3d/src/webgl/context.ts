@@ -20,7 +20,6 @@ import {
   type SamplerWrap,
   ScissorBoundsError,
   type StencilAction,
-  screenPixels,
   TEXEL_BYTES,
   type Texture3D,
   TextureBindingError,
@@ -37,6 +36,7 @@ import { Context3DError } from "../errors.js";
 
 import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from "./back-buffer.js";
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
+import { clearBuffers } from "./clearing.js";
 import { constants, uploadConstants, writeConstants } from "./constants.js";
 import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import {
@@ -56,6 +56,7 @@ import {
 } from "./programs.js";
 import { readBackBuffer } from "./readback.js";
 import { samplerOf } from "./samplers.js";
+import { applyScissor, placeScissor } from "./scissor.js";
 import {
   BLEND_FUNCTIONS,
   DEPTH_FUNCTIONS,
@@ -77,18 +78,6 @@ const SAMPLER_FORMATS: Record<TextureFormat, number> = {
   bgraPacked4444: 0,
   rgbaHalfFloat: 0,
 };
-
-/**
- * A clear colour's channel as Direct3D's 8-bit clear colour holds it, which AIR fills by
- * truncation (0.5 clears to 127): within 0 to 1 and cut to its byte, NaN kept.
- */
-function clearChannel(value: number): number {
-  if (!(value > 0)) {
-    return value < 0 ? 0 : value;
-  }
-
-  return value >= 1 ? 1 : Math.floor(value * 255 + 1e-3) / 255;
-}
 
 /** AGAL's wraps (clamp, repeat, clamp_u_repeat_v, repeat_u_clamp_v) as SAMPLER_WRAPS indices. */
 const WRAPS = [0, 3, 2, 1];
@@ -187,26 +176,34 @@ export class WebGLContext3D implements Context3D {
   /** The back buffer's pixels to a CSS pixel and to a scissor rectangle's unit. */
   /** @internal */
   scale = 1;
-  private depthWrite = true;
+  /** @internal */
+  depthWrite = true;
   private depthCompare: CompareMode = "less";
   private blendEnabled = false;
   private blendSource: BlendFactor = "one";
   private blendDestination: BlendFactor = "zero";
   private cullFace: CullFace = "none";
-  private colorWrite = 15;
+  /** @internal */
+  colorWrite = 15;
   private readonly stencilFront = new StencilState();
   private readonly stencilBack = new StencilState();
   private stencilEnabled = false;
   private stencilReference = 0;
   private stencilRead = 255;
-  private stencilWrite = 255;
+  /** @internal */
+  stencilWrite = 255;
   /** @internal */
   scissor = false;
-  private scissorLeft = 0;
-  private scissorTop = 0;
-  private scissorRight = 0;
-  private scissorBottom = 0;
-  private scissorOutside = false;
+  /** @internal */
+  scissorLeft = 0;
+  /** @internal */
+  scissorTop = 0;
+  /** @internal */
+  scissorRight = 0;
+  /** @internal */
+  scissorBottom = 0;
+  /** @internal */
+  scissorOutside = false;
   private readonly vertexConstants = constants(VERTEX_CONSTANTS);
   private readonly fragmentConstants = constants(FRAGMENT_CONSTANTS);
   /** @internal */
@@ -342,13 +339,6 @@ export class WebGLContext3D implements Context3D {
     unconfigureBackBuffer(this);
   }
 
-  /** @internal Initialize the new back buffer while keeping the selected texture target. */
-  clearBackBuffer(alpha: number): void {
-    this.target(true);
-    this.resolveDirty = true;
-    this.clearBuffers(0, 0, 0, alpha, 1, 7, 0, this.depthBuffer !== null);
-  }
-
   clear(
     red: number,
     green: number,
@@ -364,77 +354,7 @@ export class WebGLContext3D implements Context3D {
     }
 
     const hasDepth = this.renderTexture ? this.renderDepth : this.depthBuffer !== null;
-    this.clearBuffers(red, green, blue, alpha, depth, mask, stencil, hasDepth);
-  }
-
-  private clearBuffers(
-    red: number,
-    green: number,
-    blue: number,
-    alpha: number,
-    depth: number,
-    mask: number,
-    stencil: number,
-    hasDepth: boolean,
-  ): void {
-    const gl = this.gl;
-    let bits = 0;
-    if (mask & 1) {
-      // A float target too: AIR clears through Direct3D's 8-bit colour.
-      gl.clearColor(
-        clearChannel(red),
-        clearChannel(green),
-        clearChannel(blue),
-        clearChannel(alpha),
-      );
-      bits |= gl.COLOR_BUFFER_BIT;
-    }
-    if (mask & 2) {
-      gl.clearDepth(depth);
-      bits |= gl.DEPTH_BUFFER_BIT;
-    }
-    if (mask & 4) {
-      gl.clearStencil(Math.min(stencil >>> 0, 255));
-      bits |= gl.STENCIL_BUFFER_BIT;
-    }
-    if (bits === 0) {
-      // Chrome warns of each clear of nothing, and stops reporting anything after 256.
-      return;
-    }
-
-    // Flash clear writes depth even while draw-time depth writes are masked.
-    const overrideDepth = hasDepth && (mask & 2) !== 0 && !this.depthWrite;
-    if (overrideDepth) {
-      gl.depthMask(true);
-    }
-
-    const overrideStencil = hasDepth && (mask & 4) !== 0 && this.stencilWrite !== 255;
-    if (overrideStencil) {
-      gl.stencilMask(255);
-    }
-
-    // AIR clears every color channel regardless of the draw-time mask.
-    const overrideColor = (mask & 1) !== 0 && this.colorWrite !== 15;
-    if (overrideColor) {
-      gl.colorMask(true, true, true, true);
-    }
-
-    if (this.scissor) {
-      gl.disable(gl.SCISSOR_TEST);
-    }
-    gl.clear(bits);
-    if (this.scissor) {
-      gl.enable(gl.SCISSOR_TEST);
-    }
-    if (overrideDepth) {
-      gl.depthMask(false);
-    }
-    if (overrideColor) {
-      this.applyColorMask();
-    }
-    if (overrideStencil) {
-      gl.stencilMask(this.stencilWrite);
-    }
+    clearBuffers(this, red, green, blue, alpha, depth, mask, stencil, hasDepth);
   }
 
   setStencilActions(
@@ -534,7 +454,8 @@ export class WebGLContext3D implements Context3D {
     this.applyColorMask();
   }
 
-  private applyColorMask(): void {
+  /** @internal */
+  applyColorMask(): void {
     const mask = this.colorWrite;
     this.gl.colorMask((mask & 1) !== 0, (mask & 2) !== 0, (mask & 4) !== 0, (mask & 8) !== 0);
   }
@@ -553,74 +474,7 @@ export class WebGLContext3D implements Context3D {
   }
 
   setScissor(x: number | null, y = 0, width = 0, height = 0): void {
-    this.alive();
-    if (
-      x !== null &&
-      (!Number.isFinite(x) ||
-        !Number.isFinite(y) ||
-        !Number.isFinite(width) ||
-        !Number.isFinite(height))
-    ) {
-      throw new Context3DError("operation", "Context3D experiment: non-finite scissor rectangle");
-    }
-
-    this.scissor = x !== null;
-    if (x !== null) {
-      // AIR rounds the edges, not the width/height, and copies the rectangle.
-      this.scissorLeft = Math.floor(x + 0.5);
-      this.scissorTop = Math.floor(y + 0.5);
-      this.scissorRight = Math.floor(x + width + 0.5);
-      this.scissorBottom = Math.floor(y + height + 0.5);
-      this.scissor = this.scissorRight > this.scissorLeft && this.scissorBottom > this.scissorTop;
-    }
-
-    this.applyScissor();
-  }
-
-  /** @internal */
-  applyScissor(): void {
-    const gl = this.gl;
-    if (!this.scissor) {
-      this.scissorOutside = false;
-      gl.disable(gl.SCISSOR_TEST);
-      return;
-    }
-
-    const width = this.renderTexture?.width ?? this.width;
-    const height = this.renderTexture?.height ?? this.height;
-    let left = Math.max(0, Math.min(width, this.scissorLeft));
-    let top = Math.max(0, Math.min(height, this.scissorTop));
-    let right = Math.max(0, Math.min(width, this.scissorRight));
-    let bottom = Math.max(0, Math.min(height, this.scissorBottom));
-    // AIR tells a rectangle outside from its own unit, then scales it to a back buffer
-    // configured for best resolution, whose pixels are the screen's.
-    this.scissorOutside = right <= left || bottom <= top;
-    if (!this.renderTexture && this.scale !== 1) {
-      const scale = this.scale;
-      left = Math.max(0, Math.min(width, screenPixels(this.scissorLeft, scale)));
-      top = Math.max(0, Math.min(height, screenPixels(this.scissorTop, scale)));
-      right = Math.max(0, Math.min(width, screenPixels(this.scissorRight, scale)));
-      bottom = Math.max(0, Math.min(height, screenPixels(this.scissorBottom, scale)));
-    }
-    let drawnHeight = height;
-    if (!this.renderTexture && (this.drawnWidth !== width || this.drawnHeight !== height)) {
-      // The back buffer's storage is smaller than its size: the rectangle shrinks with it.
-      const x = this.drawnWidth / width;
-      const y = this.drawnHeight / height;
-      left = Math.round(left * x);
-      right = Math.round(right * x);
-      top = Math.round(top * y);
-      bottom = Math.round(bottom * y);
-      drawnHeight = this.drawnHeight;
-    }
-
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(
-      left,
-      this.renderTexture ? top : drawnHeight - bottom,
-      Math.max(0, right - left),
-      Math.max(0, bottom - top),
-    );
+    placeScissor(this, x, y, width, height);
   }
 
   setBlend(source: BlendFactor, destination: BlendFactor): void {
@@ -941,7 +795,7 @@ export class WebGLContext3D implements Context3D {
           this.renderDepth = false;
           this.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
           gl.frontFace(gl.CW);
-          this.applyScissor();
+          applyScissor(this);
         }
         gl.deleteFramebuffer(state.framebuffer);
         gl.deleteFramebuffer(state.mipFramebuffer);
@@ -1268,7 +1122,7 @@ export class WebGLContext3D implements Context3D {
         }
         gl.bindRenderbuffer(gl.RENDERBUFFER, null);
         this.restoreTargetFramebuffer();
-        this.applyScissor();
+        applyScissor(this);
         throw error;
       }
 
@@ -1301,7 +1155,7 @@ export class WebGLContext3D implements Context3D {
     this.renderFace = texture ? face : 0;
     this.renderDepth = texture !== null && depth;
     gl.frontFace(texture ? gl.CCW : gl.CW);
-    this.applyScissor();
+    applyScissor(this);
   }
 
   private changedTarget(): void {

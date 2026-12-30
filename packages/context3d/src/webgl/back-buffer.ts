@@ -4,8 +4,10 @@
 import { MOST_BACK_BUFFER } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
+import { clearBuffers } from "./clearing.js";
 import type { WebGLContext3D } from "./context.js";
 import { selectSamples } from "./multisample.js";
+import { applyScissor } from "./scissor.js";
 import { range } from "./state.js";
 
 export function configureBackBuffer(
@@ -33,7 +35,7 @@ export function configureBackBuffer(
     if (scale !== ctx.scale) {
       ctx.scale = scale;
       showAt(ctx);
-      ctx.applyScissor();
+      applyScissor(ctx);
     }
 
     return;
@@ -155,8 +157,15 @@ export function configureBackBuffer(
   // Readback's storage waits for a read: a back buffer as large as a 4K screen is 33 MB each.
   ctx.pixels = new Uint8Array(0);
   ctx.topDown = new Uint8Array(0);
-  ctx.applyScissor();
-  ctx.clearBackBuffer(initialAlpha);
+  applyScissor(ctx);
+  clearBackBuffer(ctx, initialAlpha);
+}
+
+/** Initialize the new back buffer while keeping the selected texture target. */
+function clearBackBuffer(ctx: WebGLContext3D, alpha: number): void {
+  ctx.target(true);
+  ctx.resolveDirty = true;
+  clearBuffers(ctx, 0, 0, 0, alpha, 1, 7, 0, ctx.depthBuffer !== null);
 }
 
 /**
