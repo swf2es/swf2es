@@ -29,20 +29,7 @@ export function samplerOf(ctx: WebGLContext3D, index: number): WebGLSampler {
     gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, minFilter);
     gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, filter);
     if (mode > 1) {
-      if (ctx.anisotropy === undefined) {
-        ctx.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
-        if (ctx.anisotropy) {
-          ctx.maxAnisotropy = gl.getParameter(ctx.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-        }
-      }
-
-      if (ctx.anisotropy) {
-        gl.samplerParameterf(
-          sampler,
-          ctx.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
-          Math.min(1 << (mode - 1), ctx.maxAnisotropy),
-        );
-      }
+      ctx.gpu.setAnisotropy(sampler, 1 << (mode - 1));
     }
     gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, index & 1 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
     gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, index & 2 ? gl.REPEAT : gl.CLAMP_TO_EDGE);

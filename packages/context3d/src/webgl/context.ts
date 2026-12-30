@@ -35,6 +35,7 @@ import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.
 import { clearBuffers } from "./clearing.js";
 import { attachOutputs, selectColorOutput } from "./color-outputs.js";
 import { constants, uploadConstants, writeConstants } from "./constants.js";
+import { Gpu } from "./gpu.js";
 import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import { seedTarget, targetFramebuffer } from "./multisample.js";
 import {
@@ -81,6 +82,8 @@ export class WebGLContext3D implements Context3D {
   private highIndices: HighIndices | null = null;
   readonly gl: WebGL2RenderingContext;
   /** @internal */
+  readonly gpu: Gpu;
+  /** @internal */
   readonly drawState: GlState;
   width = 0;
   height = 0;
@@ -92,8 +95,6 @@ export class WebGLContext3D implements Context3D {
   drawnWidth = 0;
   /** @internal */
   drawnHeight = 0;
-  /** @internal */
-  gpuMost: Int32Array | null = null;
   disposed = false;
   samplerFormats = true;
   profile: Profile = "baseline";
@@ -126,8 +127,6 @@ export class WebGLContext3D implements Context3D {
   /** @internal */
   copyCube: CopyProgram | null = null;
   /** @internal */
-  readonly targetSamples = new Int8Array(10).fill(-1);
-  /** @internal */
   renderTexture: Texture3D | null = null;
   /** @internal */
   renderDepth = false;
@@ -144,8 +143,6 @@ export class WebGLContext3D implements Context3D {
   /** @internal */
   outputsBound = false;
   /** @internal */
-  floatTargets: boolean | undefined;
-  /** @internal */
   readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
   /** @internal */
   textureMask = 0;
@@ -154,12 +151,6 @@ export class WebGLContext3D implements Context3D {
   // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
   /** @internal */
   readonly samplerStates = new Uint8Array(16);
-  /** @internal */
-  anisotropy: EXT_texture_filter_anisotropic | null | undefined;
-  /** @internal */
-  s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
-  /** @internal */
-  maxAnisotropy = 1;
   /** @internal */
   readonly vertices: (VertexBinding | null)[] = new Array(VERTEX_SLOTS).fill(null);
   private enabledAttributes = 0;
@@ -232,8 +223,6 @@ export class WebGLContext3D implements Context3D {
   private readonly budgets: ReturnType<typeof resourceLimits>;
   /** @internal */
   ignoreResourceLimits = false;
-  /** @internal */
-  rectangleLimit: number | undefined;
 
   /** @internal */
   get limits(): Readonly<WebGLContext3DLimits> {
@@ -262,6 +251,7 @@ export class WebGLContext3D implements Context3D {
       );
     }
 
+    this.gpu = new Gpu(gl);
     this.drawState = new GlState(gl);
     const vao = gl.createVertexArray();
     if (!vao) {

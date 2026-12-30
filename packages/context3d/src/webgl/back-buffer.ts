@@ -6,7 +6,7 @@ import { Context3DError } from "../errors.js";
 
 import { clearBuffers } from "./clearing.js";
 import type { WebGLContext3D } from "./context.js";
-import { selectSamples } from "./multisample.js";
+import { selectSamples } from "./gpu.js";
 import { applyScissor } from "./scissor.js";
 import { range } from "./state.js";
 import { restoreTargetFramebuffer } from "./targets.js";
@@ -44,7 +44,7 @@ export function configureBackBuffer(
 
   const samples = selectSamples(ctx.gl, antiAlias, depth);
   const gl = ctx.gl;
-  const most = storageLimit(ctx);
+  const most = ctx.gpu.backBufferSize();
   const drawnWidth = Math.min(width, most[0]);
   const drawnHeight = Math.min(height, most[1]);
   const texture = gl.createTexture();
@@ -182,21 +182,6 @@ function showAt(ctx: WebGLContext3D): void {
   const plain = ctx.scale === 1;
   style.width = plain && ctx.drawnWidth === ctx.width ? "" : `${ctx.width / ctx.scale}px`;
   style.height = plain && ctx.drawnHeight === ctx.height ? "" : `${ctx.height / ctx.scale}px`;
-}
-
-/** The largest back buffer storage the GPU gives: a texture, a renderbuffer and a viewport. */
-function storageLimit(ctx: WebGLContext3D): Int32Array {
-  if (!ctx.gpuMost) {
-    const gl = ctx.gl;
-    const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
-    const side = Math.min(
-      gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
-      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
-    );
-    ctx.gpuMost = Int32Array.of(Math.min(side, viewport[0]), Math.min(side, viewport[1]));
-  }
-
-  return ctx.gpuMost;
 }
 
 export function unconfigureBackBuffer(ctx: WebGLContext3D): void {

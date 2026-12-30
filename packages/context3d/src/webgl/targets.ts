@@ -5,12 +5,7 @@ import { compressedFormat, type Texture3D, type TextureFormat } from "../backend
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
-import {
-  multisamples,
-  prepareMultisample,
-  resolveTarget,
-  targetFramebuffer,
-} from "./multisample.js";
+import { prepareMultisample, resolveTarget, targetFramebuffer } from "./multisample.js";
 import { applyScissor } from "./scissor.js";
 import { range } from "./state.js";
 import type { TextureState } from "./textures.js";
@@ -47,7 +42,7 @@ export function selectRenderTarget(
     }
     renderFormat(ctx, texture.format);
   }
-  const samples = texture ? multisamples(ctx, antiAlias, depth) : 0;
+  const samples = texture ? ctx.gpu.samples(antiAlias, depth) : 0;
   finishTarget(ctx);
   if (texture) {
     const state = ctx.textureState(texture);
@@ -186,8 +181,7 @@ export function renderFormat(ctx: WebGLContext3D, format: TextureFormat): void {
     return;
   }
 
-  ctx.floatTargets ??= ctx.gl.getExtension("EXT_color_buffer_float") !== null;
-  if (!ctx.floatTargets) {
+  if (!ctx.gpu.drawsFloats()) {
     throw new Context3DError("unsupported", "Context3D: this GPU draws into no half floats");
   }
 }

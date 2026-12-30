@@ -84,10 +84,7 @@ export function allocateTexture(
   if (relaxed && oversized) {
     // AIR can back larger rectangles. For mipped and cube textures it reports a
     // texture creation failure at the profile's backing size even with quotas off.
-    if (rectangle) {
-      ctx.rectangleLimit ??= ctx.gl.getParameter(ctx.gl.MAX_TEXTURE_SIZE) as number;
-    }
-    if (!rectangle || Math.max(width, height) > (ctx.rectangleLimit ?? 0)) {
+    if (!rectangle || Math.max(width, height) > ctx.gpu.textureSize()) {
       throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
     }
   }
@@ -98,7 +95,7 @@ export function allocateTexture(
   const gl = ctx.gl;
   // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
   const blocks = width >= 4 && height >= 4;
-  const storage = (blocks && s3tcFormat(ctx, format)) || storageFormat(gl, format);
+  const storage = (blocks && ctx.gpu.s3tcFormat(format)) || storageFormat(gl, format);
   const size = chainBytes(width, height, levels, faces, format);
   const kind = cube ? 2 : rectangle ? 1 : 0;
   const countLimit = cube
@@ -295,21 +292,6 @@ function storageFormat(gl: WebGL2RenderingContext, format: TextureFormat): numbe
     default:
       return gl.RGBA8;
   }
-}
-
-/** GL's internal format for a compressed texture's S3TC, or 0 where the context takes none. */
-function s3tcFormat(ctx: WebGLContext3D, format: TextureFormat): number {
-  if (ctx.s3tc === undefined) {
-    ctx.s3tc = ctx.gl.getExtension("WEBGL_compressed_texture_s3tc");
-  }
-  if (!ctx.s3tc || !compressedFormat(format)) {
-    return 0;
-  }
-
-  // AIR's DXT1 has DXT1's one bit of alpha: a block of three colours has transparent black.
-  return format === "compressed"
-    ? ctx.s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
-    : ctx.s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT;
 }
 
 /**

@@ -21,43 +21,6 @@ export interface MultisampleTarget {
   depthAttached: boolean;
 }
 
-export function selectSamples(gl: WebGL2RenderingContext, quality: number, depth: boolean): number {
-  if (!Number.isInteger(quality)) {
-    throw new Context3DError("operation", "Context3D experiment: invalid antialiasing quality");
-  }
-  if (quality < 2) {
-    return 0;
-  }
-
-  const color: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
-  const stencil: Int32Array | null = depth
-    ? gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, gl.SAMPLES)
-    : null;
-  let samples = 0;
-  // Quality is a hardware-dependent request; bound this experiment to 4x.
-  for (let i = 0; i < color.length; i++) {
-    const count = color[i];
-    if (count > samples && count <= Math.min(quality, 4) && (!stencil || stencil.includes(count))) {
-      samples = count;
-    }
-  }
-
-  return samples;
-}
-
-export function multisamples(ctx: WebGLContext3D, quality: number, depth: boolean): number {
-  if (!Number.isInteger(quality)) {
-    throw new Context3DError("operation", "Context3D experiment: invalid antialiasing quality");
-  }
-
-  const key = Math.max(0, Math.min(quality, 4)) * 2 + Number(depth);
-  if (ctx.targetSamples[key] < 0) {
-    ctx.targetSamples[key] = selectSamples(ctx.gl, quality, depth);
-  }
-
-  return ctx.targetSamples[key];
-}
-
 export function targetFramebuffer(state: TextureState): WebGLFramebuffer | null {
   return state.samples ? (state.multisample?.framebuffer ?? null) : state.framebuffer;
 }
