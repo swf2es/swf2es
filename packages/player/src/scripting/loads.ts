@@ -4,7 +4,7 @@
 // a URLStream's or a Sound's bytes, and the host's other callbacks, held
 // for the next frame; navigateToURL's and sendToURL's requests; and the
 // LoaderInfo of each, the main SWF's too.
-import { definesImports, fileAttributes, isAs3, readSwf, type Swf } from "@swf2es/format";
+import { definesImports, isAs3, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { Avm1 } from "../avm1/avm1.js";
 import type { Gathered } from "../avm1/imports.js";
@@ -16,11 +16,12 @@ import { type Container, MovieClip, unloads } from "../display/display.js";
 import { type BitmapPixels, type Library, readLibrary } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
 import { warmAudioFor } from "../media/sounds.js";
-import { type Pieces, piecesOf } from "../pieces.js";
+import { piecesOf } from "../pieces.js";
 import type { Scripting } from "../scripting.js";
-import { originOf, queryParameters } from "../urls.js";
+import { originOf } from "../urls.js";
 import { dispatchEvent } from "./events.js";
-import type { Load } from "./load.js";
+import { type Load, live, newLoad } from "./load.js";
+import { allCame, lookAt, piecesFor, tellProgress } from "./load-progress.js";
 import { NO_BYTES, NO_PARAMETERS } from "./loader-infos.js";
 import { errorText, fetchRequest } from "./requests.js";
 
@@ -121,12 +122,12 @@ export class Loads {
     info.$bytes = bytes;
     info.$total = bytes.length;
     // A listener of either event may close the Loader or load anew, which ends this load.
-    this.progress(info, 0);
+    tellProgress(this.s, info, 0);
     if (loader.$generation !== generation) {
       return;
     }
 
-    this.progress(info, bytes.length);
+    tellProgress(this.s, info, bytes.length);
     if (loader.$generation !== generation) {
       return;
     }
@@ -139,14 +140,13 @@ export class Loads {
       // Not a SWF: refused when its turn comes, as Flash refuses it in a later frame.
     }
 
+    const load = newLoad({ loader, generation, url: null, domain, parameters, swf, name });
     if (swf && !isAs3(swf)) {
-      const load = this.newLoad(loader, generation, null, domain, parameters, swf, name);
       load.bytes = bytes;
       this.requestAvm1(load, swf);
       return;
     }
 
-    const load = this.newLoad(loader, generation, null, domain, parameters, swf, name);
     const pixels = jpegXrArea(bytes);
     if (this.s.jpegXr.take(this.ownPixels + pixels)) {
       load.bytes = bytes;
@@ -251,7 +251,7 @@ export class Loads {
    */
   private deliverAvm1(pending: Avm1Load): void {
     const { load, swf, library, movie } = pending;
-    if (load.generation !== load.loader.$generation) {
+    if (!live(load)) {
       return;
     }
 
@@ -306,11 +306,6 @@ export class Loads {
     loader.$abort = null;
   }
 
-  private progress(info: AsObject, loaded: number): void {
-    info.$loaded = loaded;
-    dispatchEvent(this.s, info, this.s.progressEvent(loaded, info.$total));
-  }
-
   /** A Loader's load of a URL: the host fetches it, resolved, and the load completes in a frame after the bytes arrive. */
   requestLoadUrl(
     loader: AsObject,
@@ -331,112 +326,18 @@ export class Loads {
     const abort = new AbortController();
     loader.$abort = abort;
     const fetch = this.s.fetch;
-    const load = this.newLoad(loader, generation, outgoing.url, domain, parameters, null, name);
-    const told = piecesOf(this.piecesFor(load));
+    const load = newLoad({
+      loader,
+      generation,
+      url: outgoing.url,
+      domain,
+      parameters,
+      swf: null,
+      name,
+    });
+    const told = piecesOf(piecesFor(this.s, load));
     load.end = told.end;
     this.enqueue(load, fetch ? fetch(outgoing, abort.signal, told.progress) : Promise.reject());
-  }
-
-  /**
-   * What a Loader's LoaderInfo hears as its URL's response comes, each in
-   * the frame after: OPEN with PROGRESS of none as its head comes, then
-   * PROGRESS at each piece of its body (piecesOf), as Flash told it at each
-   * read from the network (adl and Flash Player 32's projector, a server
-   * sending a piece every 2 to 300 ms: one PROGRESS a read of up to 8 KB,
-   * whatever the frame rate). The total is the length the headers told, 0
-   * where they told none, and what came with the last PROGRESS.
-   */
-  private piecesFor(load: Load): Pieces {
-    return {
-      open: (_head, total) => {
-        load.streamed = true;
-        this.s.hostEvents.defer(() => this.opened(load, total));
-      },
-      data: (chunk, loaded, total, last) => {
-        this.lookAt(load, chunk, last);
-        this.s.hostEvents.defer(() => this.arriving(load, loaded, total, last));
-      },
-    };
-  }
-
-  /** A load's response began: OPEN, knowing nothing, then PROGRESS of none of the total. */
-  private opened(load: Load, total: number): void {
-    if (load.generation !== load.loader.$generation) {
-      return;
-    }
-
-    const info = this.s.loaderInfos.of(load.loader);
-    load.told = 0;
-    dispatchEvent(this.s, info, this.s.event("open"));
-    if (load.generation !== load.loader.$generation) {
-      return;
-    }
-
-    info.$total = total;
-    this.progress(info, 0);
-  }
-
-  /** More of a load's bytes came, `loaded` of `total` in all: PROGRESS. */
-  private arriving(load: Load, loaded: number, total: number, last: boolean): void {
-    if (load.generation !== load.loader.$generation || load.told < 0) {
-      return;
-    }
-
-    const info = this.s.loaderInfos.of(load.loader);
-    // Its URL's query comes with the bytes, as Flash tells it from the
-    // second PROGRESS on, unless the context gave parameters.
-    if (load.told === 0 && !load.parameters && load.url !== null) {
-      info.$params = queryParameters(load.url);
-    }
-
-    // The last PROGRESS tells the bytes there are, as Flash's (the corpus's loader_events), and
-    // all that came of all: where the response had all come by the frame its last read is told,
-    // as it most often has, that read's; else the word piecesOf adds once it has.
-    let all = total;
-    if (last || (load.whole && loaded === load.bytes.length)) {
-      this.arrived(load);
-      all = loaded;
-    }
-
-    if (last && load.told === loaded && info.$total === loaded) {
-      return;
-    }
-
-    load.told = loaded;
-    info.$total = all;
-    this.progress(info, loaded);
-  }
-
-  /**
-   * All of a load's bytes came: what its LoaderInfo knows of them from its
-   * last PROGRESS on, before its content comes.
-   */
-  private arrived(load: Load): void {
-    if (load.generation !== load.loader.$generation || load.told < 0 || load.known) {
-      return;
-    }
-
-    load.known = true;
-    const info = this.s.loaderInfos.of(load.loader);
-    if (!load.parameters && load.url !== null) {
-      info.$params = queryParameters(load.url);
-    }
-
-    if (imageFormat(load.bytes)) {
-      info.$domain = load.domain;
-      info.$bytes = load.bytes;
-      return;
-    }
-
-    try {
-      load.swf ??= readSwf(load.bytes);
-    } catch {
-      // Neither image nor SWF, whose bytes stay empty: refused once its turn comes (completeLoad).
-      return;
-    }
-
-    info.$domain = load.domain;
-    this.s.loaderInfos.describe(info, load.bytes, load.swf);
   }
 
   /**
@@ -476,43 +377,8 @@ export class Loads {
    * compiling ahead of it is passed over, as it will never come.
    */
   holdsFrame(): boolean {
-    const next = this.loads.find(
-      (load) => !load.ready && !load.failed && load.generation === load.loader.$generation,
-    );
+    const next = this.loads.find((load) => !load.ready && !load.failed && live(load));
     return next !== undefined && next.url === null;
-  }
-
-  private newLoad(
-    loader: AsObject,
-    generation: number,
-    url: string | null,
-    domain: avm2.Domain,
-    parameters: ReadonlyMap<string, string> | null,
-    swf: Swf | null,
-    name: string,
-  ): Load {
-    return {
-      name,
-      loader,
-      generation,
-      url,
-      domain,
-      parameters,
-      bytes: new Uint8Array(0),
-      status: 0,
-      redirected: false,
-      ready: null,
-      failed: null,
-      arrived: false,
-      swf,
-      streamed: false,
-      told: -1,
-      whole: false,
-      known: false,
-      looked: false,
-      head: null,
-      end: null,
-    };
   }
 
   private enqueue(load: Load, bytes: Promise<FetchResult>): void {
@@ -530,7 +396,7 @@ export class Loads {
         load.status = result.status;
         load.redirected = result.url !== undefined;
         if (result.bytes) {
-          this.lookAt(load, result.bytes, true);
+          lookAt(this.s, load, result.bytes, true);
         }
 
         if (!result.bytes || url === null) {
@@ -545,17 +411,7 @@ export class Loads {
           load.url = result.url;
         }
 
-        const length = result.bytes.length;
-        load.whole = true;
-        if (load.streamed) {
-          load.end?.(true);
-        } else {
-          this.s.hostEvents.defer(() => this.opened(load, length));
-          this.s.hostEvents.defer(() => this.arriving(load, length, length, true));
-        }
-
-        // An empty body has no last piece to tell it.
-        this.s.hostEvents.defer(() => this.arrived(load));
+        allCame(this.s, load);
         return result;
       });
     this.preparing = this.preparing.then(async () => {
@@ -572,45 +428,6 @@ export class Loads {
         this.noContent(load);
       }
     });
-  }
-
-  /**
-   * A load's first bytes, a kilobyte gathered from its chunks or all of
-   * them if fewer: if they begin a SWF of ActionScript 3, a domain
-   * evicted from the compiler that its code will link against starts
-   * reviving now, which can take a second or two, rather than when the
-   * load links, behind the loads before it (Code.reviveEarly).
-   */
-  private lookAt(load: Load, bytes: Uint8Array, last: boolean): void {
-    if (load.looked || (!bytes.length && !last)) {
-      return;
-    }
-
-    let head = bytes;
-    if (load.head) {
-      head = new Uint8Array(Math.min(load.head.length + bytes.length, LOOK_Bytes));
-      head.set(load.head);
-      head.set(bytes.subarray(0, head.length - load.head.length), load.head.length);
-    }
-
-    const signature = head[0];
-    const swf =
-      (signature === 0x46 || signature === 0x43 || signature === 0x5a) &&
-      (head.length < 2 || head[1] === 0x57) &&
-      (head.length < 3 || head[2] === 0x53) &&
-      (head.length < 4 || head[3] >= 9);
-    if (swf && head.length < LOOK_Bytes && !last) {
-      // A chunk is copied, as the host may reuse its buffer.
-      load.head = head === bytes ? bytes.slice() : head;
-      return;
-    }
-
-    load.looked = true;
-    load.head = null;
-    // A SWF with no ActionScript 3, as one of only art, never needs the compiler's domain.
-    if (swf && head.length >= 8 && (fileAttributes(head) & 0x08) !== 0) {
-      this.s.code.reviveEarly(load.domain);
-    }
   }
 
   /**
@@ -668,7 +485,7 @@ export class Loads {
     // here: one made before the load completes, as another SWF loaded into
     // the domain completes, is its symbol's. Not a load closed or replaced
     // meanwhile, which never completes.
-    if (load.generation === load.loader.$generation) {
+    if (live(load)) {
       this.s.bind(swf, library);
     }
 
@@ -731,7 +548,7 @@ export class Loads {
     this.frameEnds.push(() => {
       if (constructed) {
         dispatchEvent(this.s, info, this.s.event("init"));
-        this.progress(info, info.$total);
+        tellProgress(this.s, info, info.$total);
       }
 
       dispatchEvent(this.s, info, this.s.event("complete"));
@@ -777,7 +594,7 @@ export class Loads {
   }
 
   private completeLoad(load: Load, ends: (() => void)[]): void {
-    if (load.generation !== load.loader.$generation) {
+    if (!live(load)) {
       return;
     }
 
@@ -797,7 +614,7 @@ export class Loads {
 
     if (load.url !== null) {
       dispatchEvent(this.s, info, this.s.httpStatus(load.status, load.redirected));
-      if (load.generation !== load.loader.$generation) {
+      if (!live(load)) {
         return;
       }
     }
@@ -824,7 +641,6 @@ export class Loads {
   ): () => void {
     const info = this.startContent(load, swf);
 
-    const live = () => load.generation === load.loader.$generation;
     let object: AsObject;
     let root: MovieClip;
     let avm1: Avm1 | null = null;
@@ -846,7 +662,7 @@ export class Loads {
       dispatchEvent(this.s, object, this.s.event("added", true));
       // The SWF's own code has run by now, its document class's constructor
       // among it, which reaches the Loader through loaderInfo.loader.
-      if (!live()) {
+      if (!live(load)) {
         return () => {};
       }
     } else {
@@ -896,7 +712,6 @@ export class Loads {
   private attachContent(load: Load, object: AsObject): () => void {
     const info = this.s.loaderInfos.of(load.loader);
     const root = object.$display;
-    const live = () => load.generation === load.loader.$generation;
     info.$url = load.url ?? info.$dynamic ?? info.$loaderURL;
     info.$typed = true;
     info.$content = object;
@@ -906,12 +721,12 @@ export class Loads {
     this.s.lifecycle.added(root);
 
     return () => {
-      if (!live()) {
+      if (!live(load)) {
         return;
       }
 
       dispatchEvent(this.s, info, this.s.event("init"));
-      if (!live()) {
+      if (!live(load)) {
         return;
       }
 
@@ -920,7 +735,7 @@ export class Loads {
       }
 
       // An INIT or status listener that unloads has no COMPLETE, as Flash.
-      if (live()) {
+      if (live(load)) {
         dispatchEvent(this.s, info, this.s.event("complete"));
       }
     };
@@ -929,10 +744,3 @@ export class Loads {
 
 /** What loadBytes content of no one SWF is: an opaque origin, which no same-domain check passes. */
 const UNKNOWN_OWNER = "about:blank";
-
-/**
- * The bytes of a load looked at for FileAttributes, the first tag: past the
- * header and its tag header even compressed, as a kilobyte inflates to far
- * more than the 64 bytes those take at most.
- */
-const LOOK_Bytes = 1024;

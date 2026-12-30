@@ -51,3 +51,30 @@ export interface Load {
   /** The instance name the call took, which a SWF's root gets as it is made (begin). */
   name: string;
 }
+
+/** A load just asked for, nothing of it come yet. */
+export function newLoad(
+  asked: Pick<Load, "loader" | "generation" | "url" | "domain" | "parameters" | "swf" | "name">,
+): Load {
+  return {
+    ...asked,
+    bytes: new Uint8Array(0),
+    status: 0,
+    redirected: false,
+    ready: null,
+    failed: null,
+    arrived: false,
+    streamed: false,
+    told: -1,
+    whole: false,
+    known: false,
+    looked: false,
+    head: null,
+    end: null,
+  };
+}
+
+/** Whether `load` is still what its Loader asked for last: one closed or replaced does nothing. */
+export function live(load: Load): boolean {
+  return load.generation === load.loader.$generation;
+}
