@@ -15,11 +15,13 @@
 // at hand for the walks up its prototypes.
 //
 // An array keeps its elements apart, by index in a JavaScript array, while
-// they are 0 to n - 1 each there, as arrays mostly are: a read or write of
-// an element by its number, and Array's methods, then need no Map and no
-// name. A hole, an element deleted from the middle or set past the end,
-// moves them all into the Map. Each property has its sequence number, the
-// order of its adding, which for..in lists in, elements among the rest.
+// most of 0 to n - 1 are there, as they mostly are: a read or write of an
+// element by its number, and Array's methods, then need no Map and no
+// name. One missing, as in an array filled from its end, from index 1 or
+// with one deleted, is a hole there; too many, as where the indices are
+// ids, move them all into the Map, and back once enough were filled. Each
+// property has its sequence number, the order of its adding, which for..in
+// lists in, elements among the rest.
 import { lowerCase } from "./case.js";
 import { Avm1Throw, Disabled } from "./errors.js";
 import { given, handlerBit, known } from "./handlers.js";
@@ -267,6 +269,9 @@ export function elementIndex(name: string): number {
 
 const bySeq = (a: Property, b: Property) => a.seq - b.seq;
 
+/** The holes an array's elements may have however few are there. */
+const SOME_HOLES = 64;
+
 /** The index of an object none of whose names folding changes, shared. */
 const UNCHANGED = new Map<string, Property>();
 
@@ -293,10 +298,15 @@ export class Avm1Object {
   /** Whether it is an array, whose `length` follows its elements: what Array's constructor makes. */
   array = false;
   /**
-   * An array's elements by index while each of 0 to n - 1 is there, none
-   * of them in `props`; null once one is missing, and for any other object.
+   * An array's elements by index, none of them in `props`: undefined where
+   * one before the last is missing. Null once too many are (sparse), and
+   * for any other object.
    */
-  elems: Property[] | null = null;
+  elems: (Property | undefined)[] | null = null;
+  /** How many of `elems` are undefined. */
+  holes = 0;
+  /** The size of `props` from which a sparse array's elements are next looked at to move back. */
+  private retry = 0;
   /**
    * The primitive a String, Number or Boolean object boxes, a Date's
    * DateCell, undefined for any other.
@@ -411,12 +421,22 @@ export class Avm1Object {
         return p;
       }
 
+      if (i >= 0 && this.reaches(elems, i)) {
+        elems[i] = p;
+        this.holes--;
+        return p;
+      }
+
       if (i >= 0) {
         this.sparse();
       }
     }
 
     this.props.set(name, p);
+    if (elems === null && this.array && this.props.size >= this.retry) {
+      this.dense();
+    }
+
     if (proto) {
       this.protoProp = p;
       p.handler = PROTO;
@@ -446,6 +466,26 @@ export class Avm1Object {
     }
 
     return p;
+  }
+
+  /** Whether `elems` has a hole at `i`, made up to it where the array would not be mostly holes. */
+  private reaches(elems: (Property | undefined)[], i: number): boolean {
+    const n = elems.length;
+    if (i < n) {
+      return elems[i] === undefined;
+    }
+
+    const holes = this.holes + i - n;
+    if (holes > SOME_HOLES + n - this.holes) {
+      return false;
+    }
+
+    for (let k = n; k <= i; k++) {
+      elems.push(undefined);
+    }
+
+    this.holes = holes + 1;
+    return true;
   }
 
   /**
@@ -479,12 +519,19 @@ export class Avm1Object {
     if (elems !== null) {
       const i = elementIndex(p.name);
       if (i >= 0 && i < elems.length && elems[i] === p) {
-        if (i === elems.length - 1) {
+        elems[i] = undefined;
+        this.holes++;
+        while (elems.length > 0 && elems[elems.length - 1] === undefined) {
           elems.pop();
-          return;
+          this.holes--;
         }
 
-        this.sparse();
+        // A queue's elements deleted from its start would leave ever more.
+        if (this.holes > SOME_HOLES + 3 * (elems.length - this.holes)) {
+          this.sparse();
+        }
+
+        return;
       }
     }
 
@@ -518,8 +565,11 @@ export class Avm1Object {
       return own;
     }
 
-    for (const p of elems) {
-      own.push(p);
+    for (let i = 0; i < elems.length; i++) {
+      const p = elems[i];
+      if (p !== undefined) {
+        own.push(p);
+      }
     }
 
     return own.sort(bySeq);
@@ -538,23 +588,65 @@ export class Avm1Object {
     p.seq = added++;
   }
 
-  /** Its elements moved into `props`, as a hole needs: in the order they were added. */
+  /** Its elements moved into `props`, as too many holes need: in the order they were added. */
   sparse(): void {
     const elems = this.elems;
     if (elems === null) {
       return;
     }
 
+    const all = this.ownProperties();
     this.elems = null;
+    this.holes = 0;
     if (elems.length === 0) {
       return;
     }
 
-    const all = [...this.props.values(), ...elems].sort(bySeq);
     this.props.clear();
     for (const p of all) {
       this.props.set(p.name, p);
     }
+
+    this.retry = 2 * this.props.size;
+  }
+
+  /**
+   * A sparse array's elements moved back out of `props` where no more than
+   * about half would be holes, and none is past its `length`. Else looked
+   * at again once `props` is twice the size, which an array with all its
+   * elements comes to be.
+   */
+  private dense(): void {
+    const found: Property[] = [];
+    let end = 0;
+    for (const p of this.props.values()) {
+      const i = elementIndex(p.name);
+      if (i >= 0) {
+        found.push(p);
+        end = Math.max(end, i + 1);
+      }
+    }
+
+    const holes = end - found.length;
+    const length = this.props.get("length")?.value;
+    if (holes > SOME_HOLES + found.length || !(typeof length === "number" && end <= length)) {
+      this.retry = 2 * this.props.size;
+      return;
+    }
+
+    const elems: (Property | undefined)[] = [];
+    for (let i = 0; i < end; i++) {
+      elems.push(undefined);
+    }
+
+    for (let i = 0; i < found.length; i++) {
+      const p = found[i];
+      elems[elementIndex(p.name)] = p;
+      this.props.delete(p.name);
+    }
+
+    this.elems = elems;
+    this.holes = holes;
   }
 
   /** The watcher of `name` for a SWF of `version`. */
@@ -1159,15 +1251,20 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
   let i = old - 1;
   const elems = a.elems;
   if (elems !== null) {
-    // No index past a dense array's elements is there.
+    // No index past the last element is there.
     i = Math.min(i, elems.length - 1);
     while (i >= from && a.elems !== null) {
       const p = a.elems[i];
-      if ((p.flags & DONT_DELETE) === 0) {
+      if (p !== undefined && (p.flags & DONT_DELETE) === 0) {
         drop(a, p);
       }
 
       i--;
+    }
+
+    // One that stays past the end grows `length` again once set, which a set by its number passes by.
+    if (a.elems !== null && a.elems.length > from) {
+      a.sparse();
     }
   }
 
