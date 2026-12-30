@@ -588,7 +588,12 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return this.$display.alwaysShowSelection;
     }
     set alwaysShowSelection(v: Value) {
-      this.$display.alwaysShowSelection = !!v;
+      const field = this.$display;
+      if (field.alwaysShowSelection !== !!v) {
+        field.alwaysShowSelection = !!v;
+        field.airSelection = s.air;
+        field.invalidate(CONTENT);
+      }
     }
     get useRichTextClipboard(): boolean {
       return this.$display.useRichTextClipboard;

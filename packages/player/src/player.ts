@@ -15,9 +15,10 @@ import type { Rect } from "./display/geometry.js";
 import { setStageSize } from "./display/perspective.js";
 import { pictureDrawn, stageFramed, stageMade } from "./display/picture.js";
 import { framePassed } from "./display/shapeobject.js";
-import { settleFits } from "./display/textobjects.js";
+import { settleFits, TextObject } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
 import type { OpenPage } from "./hosts.js";
+import { CaretBlink } from "./input/caret-blink.js";
 import { customContextMenu, type MenuItem } from "./input/context-menu.js";
 import { type FocusHighlight, Highlights } from "./input/focus-highlight.js";
 import { highlighted, type Keyboard, KeyboardInput } from "./input/keyboard.js";
@@ -572,6 +573,7 @@ export class Player {
     this.pointer?.flush();
     this.touch?.flush();
     const passed = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.caretBlink.passed(passed);
     const frame = 1000 / this.frameRate;
     const typical = this.typicalInterval(passed);
     const overran = this.lastRan > 0 && busy / this.lastRan > frame;
@@ -803,6 +805,7 @@ export class Player {
 
     this.drawOwed = !render;
     this.played++;
+    this.caretBlink.frame(1000 / this.frameRate, this.focusedField());
     this.drawersFrame();
     embeddedVideosFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
@@ -839,6 +842,17 @@ export class Player {
 
     // The fits a set size left pending happen before the frame is drawn, as in Flash.
     settleFits();
+  }
+
+  private readonly caretBlink = new CaretBlink();
+
+  /** The text field that has the focus, a loaded AVM1 movie's too. */
+  private focusedField(): TextObject | null {
+    const s = this.scripting;
+    const focused = s
+      ? (s.focus ?? s.avm1Input?.focused()?.focused)
+      : this.avm1?.focusTracker.focusedObject;
+    return focused instanceof TextObject ? focused : null;
   }
 
   /** The frame told to the drawers of BitmapData.draw (Drawer.frame), each once. */
