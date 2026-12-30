@@ -30,6 +30,7 @@ import {
   HELD,
   HOLD_POP,
   HOLD_PUSH,
+  holdsOneEntry,
   LAYER_POP,
   LAYER_PUSH,
   LAYER_SOLID,
@@ -37,6 +38,7 @@ import {
   operandMode,
   operandSolid,
   RUN,
+  STENCIL_MOST,
   STENCIL_POP,
   STENCIL_PUSH,
 } from "../commands.js";
@@ -45,7 +47,6 @@ import type { Rows } from "../rows.js";
 import {
   ADD,
   ALPHA_MASK,
-  blendsDirect,
   DRAW,
   ERASE,
   MESH,
@@ -65,13 +66,6 @@ import {
 import type { Textures } from "../textures.js";
 import type { LayerOutputs } from "./layer-outputs.js";
 import type { TextureSources } from "./texture-sources.js";
-
-/**
- * The most masks a sample's count holds, the eight bits of the WebGL
- * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
- * out, and their pops with them, there as here.
- */
-const STENCIL_MOST = 255;
 
 /** A RUN's draws in ERASE: what they cover taken away, whatever layer they are in. */
 const ERASING: RasterBlend = {
@@ -694,26 +688,11 @@ export function drawsDirect(
   textures: Textures,
   presenting: boolean,
 ): boolean {
-  const ops = commands.ops;
-  const at = k * 4;
-  const run = at + 4;
-  const pop = at + 8;
-  if (
-    !(
-      k + 2 < commands.length &&
-      ops[at + 2] === 0 &&
-      ops[run] === RUN &&
-      ops[run + 2] === 1 &&
-      ops[run + 3] === NORMAL &&
-      ops[pop] === LAYER_POP &&
-      ops[pop + 3] < 0 &&
-      blendsDirect(ops[pop + 1])
-    )
-  ) {
+  if (!holdsOneEntry(commands, k)) {
     return false;
   }
 
-  const i = ops[run + 1];
+  const i = commands.ops[k * 4 + 5];
   if (scene.kind[i] !== DRAW || scene.sampler[i] & (MESH | PLANE | SHADED)) {
     return false;
   }

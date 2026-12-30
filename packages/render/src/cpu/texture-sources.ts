@@ -3,8 +3,7 @@
 // pixels are, of which the kernel keeps a copy in its instance by id, generation and version.
 import type { RasterKernel, RasterTexture } from "@swf2es/native/render";
 import { RAMP_BYTES, RAMP_COUNT, RAMP_STOPS, rampOf } from "../ramps.js";
-import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
-import { LITTLE_ENDIAN } from "./layer-outputs.js";
+import { LINE_TEXELS, LITTLE_ENDIAN, type TextureData, type Textures } from "../textures.js";
 
 /** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
 export const TEXTURE_SIDE = 32767;

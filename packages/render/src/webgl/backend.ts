@@ -8,6 +8,7 @@ import {
   HELD,
   HOLD_POP,
   HOLD_PUSH,
+  holdsOneEntry,
   LAYER_FILTERED,
   LAYER_POP,
   LAYER_PUSH,
@@ -26,7 +27,6 @@ import type { Rows } from "../rows.js";
 import {
   ADD,
   ALPHA,
-  blendsDirect,
   DARKEN,
   DIFFERENCE,
   ERASE,
@@ -1491,22 +1491,7 @@ export class WebGLBackend implements Backend {
    * geometry alone drawn normally in it, in a mode that blendsDirect.
    */
   private drawsDirect(commands: Commands, k: number, scene: SceneList): boolean {
-    const ops = commands.ops;
-    const at = k * 4;
-    const run = at + 4;
-    const pop = at + 8;
-    return (
-      k + 2 < commands.length &&
-      ops[at] === LAYER_PUSH &&
-      ops[at + 2] === 0 &&
-      ops[run] === RUN &&
-      ops[run + 2] === 1 &&
-      ops[run + 3] === NORMAL &&
-      ops[pop] === LAYER_POP &&
-      ops[pop + 3] < 0 &&
-      blendsDirect(ops[pop + 1]) &&
-      this.draws.blendable(scene, ops[run + 1])
-    );
+    return holdsOneEntry(commands, k) && this.draws.blendable(scene, commands.ops[k * 4 + 5]);
   }
 
   /** The rectangle of the layer pushed at command `k`, into rect. */

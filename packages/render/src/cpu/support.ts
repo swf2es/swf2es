@@ -21,7 +21,7 @@ import {
 } from "../commands.js";
 import type { Filters } from "../filters.js";
 import { type Geometries, samplesStage } from "../geometry.js";
-import { ROW_FLOATS, type Rows } from "../rows.js";
+import { ROW_FLOATS, ROW_LINE, ROW_RADIAL, type Rows } from "../rows.js";
 import {
   DRAW,
   ERASE,
@@ -52,10 +52,6 @@ export const TEXTURE_LIMIT = 32768;
 
 /** How an entry reads its texture, which an entry of none says nothing by. */
 const SAMPLING = SMOOTH | REPEAT | MIRROR;
-
-/** Where a row holds the line its draws read their texture on, and a radial gradient's focal point. */
-const ROW_LINE = 6;
-const ROW_RADIAL = 7;
 
 /**
  * Whether a frame's commands ask for no more than the backend draws, and
