@@ -52,9 +52,11 @@ export type { Target } from "../backend.js";
  * is packed again from the geometries' own arrays once the holes outweigh
  * what is live. Its parts, which it owns and makes again with the context:
  * the geometry atlas (atlas.ts), the textures and rows (gpu-textures.ts),
- * the entries' draws (draws.ts), the render targets (targets.ts), the held
- * layers (holds.ts), the composites (composite.ts) and the stage's way onto
- * the canvas (stage.ts).
+ * the textures' reads and copies (texture-pixels.ts), the entries' draws
+ * (draws.ts), the render targets (targets.ts), the held layers (holds.ts),
+ * the composites (composite.ts), the blends drawn with no layer
+ * (direct-blends.ts), what BitmapData.draw draws put onto its texture
+ * (store-composite.ts) and the stage's way onto the canvas (stage.ts).
  */
 export class WebGLBackend implements Backend {
   readonly gl: WebGL2RenderingContext;
@@ -429,7 +431,6 @@ export class WebGLBackend implements Backend {
       this.programs.step();
     }
 
-    const gl = this.gl;
     this.frameFilters = filters;
     this.atlas.place(geometries);
     this.uploadTextures(textures);
@@ -474,15 +475,45 @@ export class WebGLBackend implements Backend {
     this.layers.length = 0;
     this.blends.begin();
     this.draws.drawInto(canvas, target);
-
     this.draws.forgetRow();
+    this.drawCommands(commands, scene, filters, target, canvas);
+
+    if (canvas.msaa) {
+      this.stage.present(canvas.msaa);
+    }
+
+    if (cleared) {
+      // Its rows run down, the canvas' up.
+      this.stage.toCanvas(cleared.framebuffer, target.width, target.height, true);
+    }
+
+    this.holds.givePages();
+    if (counted) {
+      // The free layers, and the stage's (stageAlpha), undrawn into for LAYER_IDLE_FRAMES let go of.
+      this.stage.dropIdleLayer();
+      this.pool.endFrame();
+    }
+  }
+
+  /**
+   * The commands drawn onto `canvas`, bound, the target of the whole draw,
+   * and onto the layers they open on it.
+   */
+  private drawCommands(
+    commands: Commands,
+    scene: SceneList,
+    filters: Filters,
+    target: Target,
+    canvas: Open,
+  ): void {
+    const gl = this.gl;
+    const state = this.state;
     // The masks pushed on the target drawn into. A layer has a stencil of its own, and the
     // target below keeps its count meanwhile.
     const masks = this.masks;
     masks.depth = 0;
     masks.past = 0;
-    const below = this.below;
-    below.length = 0;
+    this.below.length = 0;
     state.stencil(null);
     const ops = commands.ops;
     for (let k = 0; k < commands.length; k++) {
@@ -530,141 +561,161 @@ export class WebGLBackend implements Backend {
           );
           break;
 
-        case LAYER_PUSH: {
+        case LAYER_PUSH:
           if (this.blends.blendDirect(commands, k, scene, this.layers.at(-1) ?? canvas, masks)) {
             // Its run and its pop with it.
             k += 2;
-            break;
-          }
-
-          below.push(masks.depth, masks.past);
-          masks.depth = 0;
-          masks.past = 0;
-          const p = commands.params;
-          const from = ops[at + 1];
-          const width = p[from + 2];
-          const height = p[from + 3];
-          const filtered = (ops[at + 2] & LAYER_FILTERED) !== 0;
-          // A filtered one of the size its filters' targets take for it, which they read alike.
-          const layer = this.pool.takeLayer(width, height, filtered);
-          const open: Open = {
-            layer,
-            msaa: this.pool.layerMsaa(layer, this.pool.frameSamples),
-            x: p[from],
-            y: p[from + 1],
-            width,
-            height,
-            object: objectOf(p, from + 4),
-            cutLeft: cutOf(p, from + 4, 0),
-            cutRight: cutOf(p, from + 4, 1),
-            fresh: (ops[at + 3] & 1) === 1,
-            below: ops[at + 3] >> 1,
-            solid: (ops[at + 2] & LAYER_SOLID) !== 0,
-          };
-          this.layers.push(open);
-          this.draws.drawInto(open, target);
-          state.stencil(null);
-          state.colorMask(15);
-          gl.clearColor(0, 0, 0, 0);
-          gl.clearStencil(0);
-          gl.stencilMask(0xff);
-          // Its rectangle alone, as a layer taken may be larger, unless filters read past it, as far
-          // as they read.
-          state.scissor(filtered ? [0, 0, layer.width, layer.height] : [0, 0, width, height]);
-          gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-          state.scissor(null);
-          break;
-        }
-
-        case FILTER: {
-          const open = this.layers.at(-1);
-          if (open?.layer) {
-            state.stencil(null);
-            // Whole, as the filters read past its rectangle.
-            this.pool.resolve(open, open.layer.width, open.layer.height);
-            open.layer = this.filters.run(
-              filters,
-              ops[at + 1],
-              open.layer,
-              open.width,
-              open.height,
-              target.resolution,
-              open.object,
-              target.filterPixel,
-              open.cutLeft,
-              open.cutRight,
-            );
-          }
-
-          break;
-        }
-
-        case LAYER_POP: {
-          const open = this.layers.pop() as Open;
-          masks.past = below.pop() as number;
-          masks.depth = below.pop() as number;
-          this.pool.resolve(open, open.width, open.height);
-          const under = this.layers.at(-1) ?? canvas;
-          this.draws.drawInto(under, target);
-          // Composited where the masks on the target below let it be.
-          this.draws.maskBy(masks);
-          this.compositor.compositeLayer(open, under, ops[at + 1], ops[at + 2]);
-          const keep = ops[at + 3];
-          if (keep >= 0) {
-            // Kept for the frames after, the output kept before given back.
-            this.pool.keep(keep, open.layer as Layer);
           } else {
-            this.pool.giveLayer(open.layer as Layer);
+            this.pushLayer(commands, at, target);
           }
 
           break;
-        }
-
-        case COMPOSITE: {
-          const p = commands.params;
-          const from = ops[at + 1];
-          const layer = this.pool.keptLayer(p[from + 4]);
-          if (layer) {
-            const kept: Open = {
-              layer,
-              msaa: null,
-              x: p[from],
-              y: p[from + 1],
-              width: p[from + 2],
-              height: p[from + 3],
-              below: operandBelow(ops[at + 2]),
-              solid: operandSolid(ops[at + 2]),
-            };
-            this.draws.maskBy(masks);
-            this.compositor.compositeLayer(
-              kept,
-              this.layers.at(-1) ?? canvas,
-              operandMode(ops[at + 2]),
-              ops[at + 3],
-            );
-          }
-
+        case FILTER:
+          this.filterLayer(filters, ops[at + 1], target);
           break;
-        }
+        case LAYER_POP:
+          this.popLayer(commands, at, target, canvas);
+          break;
+        case COMPOSITE:
+          this.compositeKept(commands, at, canvas);
+          break;
       }
     }
 
     state.stencil(null);
-    if (canvas.msaa) {
-      this.stage.present(canvas.msaa);
+  }
+
+  /**
+   * The layer pushed at `at` in the commands' operations opened, clear, and
+   * drawn into from here on.
+   */
+  private pushLayer(commands: Commands, at: number, target: Target): void {
+    const gl = this.gl;
+    const state = this.state;
+    const ops = commands.ops;
+    const masks = this.masks;
+    this.below.push(masks.depth, masks.past);
+    masks.depth = 0;
+    masks.past = 0;
+    const p = commands.params;
+    const from = ops[at + 1];
+    const width = p[from + 2];
+    const height = p[from + 3];
+    const filtered = (ops[at + 2] & LAYER_FILTERED) !== 0;
+    // A filtered one of the size its filters' targets take for it, which they read alike.
+    const layer = this.pool.takeLayer(width, height, filtered);
+    const open: Open = {
+      layer,
+      msaa: this.pool.layerMsaa(layer, this.pool.frameSamples),
+      x: p[from],
+      y: p[from + 1],
+      width,
+      height,
+      object: objectOf(p, from + 4),
+      cutLeft: cutOf(p, from + 4, 0),
+      cutRight: cutOf(p, from + 4, 1),
+      fresh: (ops[at + 3] & 1) === 1,
+      below: ops[at + 3] >> 1,
+      solid: (ops[at + 2] & LAYER_SOLID) !== 0,
+    };
+    this.layers.push(open);
+    this.draws.drawInto(open, target);
+    state.stencil(null);
+    state.colorMask(15);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearStencil(0);
+    gl.stencilMask(0xff);
+    // Its rectangle alone, as a layer taken may be larger, unless filters read past it, as far
+    // as they read.
+    state.scissor(filtered ? [0, 0, layer.width, layer.height] : [0, 0, width, height]);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    state.scissor(null);
+  }
+
+  /**
+   * Chain `chain` of the frame's filters run over the layer drawn into,
+   * which its output replaces.
+   */
+  private filterLayer(filters: Filters, chain: number, target: Target): void {
+    const open = this.layers.at(-1);
+    if (!open?.layer) {
+      return;
     }
 
-    if (cleared) {
-      // Its rows run down, the canvas' up.
-      this.stage.toCanvas(cleared.framebuffer, target.width, target.height, true);
+    this.state.stencil(null);
+    // Whole, as the filters read past its rectangle.
+    this.pool.resolve(open, open.layer.width, open.layer.height);
+    open.layer = this.filters.run(
+      filters,
+      chain,
+      open.layer,
+      open.width,
+      open.height,
+      target.resolution,
+      open.object,
+      target.filterPixel,
+      open.cutLeft,
+      open.cutRight,
+    );
+  }
+
+  /**
+   * The layer drawn into popped at `at` in the commands' operations:
+   * composited onto the one below it, or `canvas`, which is drawn into from
+   * here on, and kept or given back.
+   */
+  private popLayer(commands: Commands, at: number, target: Target, canvas: Open): void {
+    const ops = commands.ops;
+    const masks = this.masks;
+    const below = this.below;
+    const open = this.layers.pop() as Open;
+    masks.past = below.pop() as number;
+    masks.depth = below.pop() as number;
+    this.pool.resolve(open, open.width, open.height);
+    const under = this.layers.at(-1) ?? canvas;
+    this.draws.drawInto(under, target);
+    // Composited where the masks on the target below let it be.
+    this.draws.maskBy(masks);
+    this.compositor.compositeLayer(open, under, ops[at + 1], ops[at + 2]);
+    const keep = ops[at + 3];
+    if (keep >= 0) {
+      // Kept for the frames after, the output kept before given back.
+      this.pool.keep(keep, open.layer as Layer);
+    } else {
+      this.pool.giveLayer(open.layer as Layer);
+    }
+  }
+
+  /**
+   * The kept output named at `at` in the commands' operations composited
+   * onto what is drawn into.
+   */
+  private compositeKept(commands: Commands, at: number, canvas: Open): void {
+    const ops = commands.ops;
+    const p = commands.params;
+    const from = ops[at + 1];
+    const layer = this.pool.keptLayer(p[from + 4]);
+    if (!layer) {
+      return;
     }
 
-    this.holds.givePages();
-    if (counted) {
-      // The free layers, and the stage's (stageAlpha), undrawn into for LAYER_IDLE_FRAMES let go of.
-      this.stage.dropIdleLayer();
-      this.pool.endFrame();
-    }
+    const kept: Open = {
+      layer,
+      msaa: null,
+      x: p[from],
+      y: p[from + 1],
+      width: p[from + 2],
+      height: p[from + 3],
+      below: operandBelow(ops[at + 2]),
+      solid: operandSolid(ops[at + 2]),
+    };
+    this.draws.maskBy(this.masks);
+    this.compositor.compositeLayer(
+      kept,
+      this.layers.at(-1) ?? canvas,
+      operandMode(ops[at + 2]),
+      ops[at + 3],
+    );
   }
 
   /**
@@ -720,14 +771,14 @@ export class WebGLBackend implements Backend {
    * BitmapData.draw on the GPU: the commands drawn as `snapshot` draws
    * them, into a layer of their own (the object may show the texture
    * itself), then over texture `id` of the registry at (x, y), as Flash's
-   * store composites source over (compositeOver), where it stays: nothing
+   * store composites source over (StoreCompositor), where it stays: nothing
    * is read back; `opaque` for an opaque store's texture. Pending
    * textures, the one drawn into among them, are uploaded first. Whether
    * it was drawn; not on a lost context or without the texture. With a
    * `margin`, the commands are drawn that much wider each way, as filters
    * near the edge of a tile of a larger draw read past it, and only what
    * lies within the margin is composited. With a `tint`, the layer is
-   * tinted as it is composited, and it blends by `mode` (compositeOver).
+   * tinted as it is composited, and it blends by `mode`.
    */
   drawIntoTexture(
     commands: Commands,
