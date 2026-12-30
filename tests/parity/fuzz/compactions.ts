@@ -1,10 +1,10 @@
 // Compactions that happen: a domain whose children each take the builtin
 // library, compiled and then dropped or evicted until enough dead weight
 // builds up for a compaction, done as the host does it
-// (packages/codegen/src/index.ts): a move to a fresh instance (saved,
+// (packages/codegen/src/rebuilds.ts): a move to a fresh instance (saved,
 // loaded, rebuilt a part at a time, and taken only if all of that
-// succeeded, as moved() takes it), or a compaction in place a part at a
-// time, the domain saved first as rebuild()'s checkpoint saves it. After
+// succeeded, as inSpare() takes it), or a compaction in place a part at a
+// time, the domain saved first as inPlace()'s checkpoint saves it. After
 // each, every live ABC's module and context, the usage and the summary;
 // evicted domains revived, mostly ones a compaction let go of, with their
 // ABCs restored and the rebuild that links them. Other suites compact
@@ -25,7 +25,7 @@ import { structuredAbcs } from "../../fuzz/bodies.ts";
 import type { Compiler, Results } from "../suite.ts";
 import { count, type FuzzOptions, generator, type Live, sha } from "./common.ts";
 
-/** What wantsRebuild is asked (lifetime.zig's Want, index.ts's WANT_*). */
+/** What wantsRebuild is asked (lifetime.zig's Want, compaction.ts's WANT_*). */
 const WANT_InPlace = 0;
 const WANT_InPlaceBesideSpare = 1;
 const WANT_Move = 2;

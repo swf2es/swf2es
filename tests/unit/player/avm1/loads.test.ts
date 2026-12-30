@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { ClipEvent } from "@swf2es/format";
-import type { Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import {
   type FetchProgress,
   type FetchRequest,

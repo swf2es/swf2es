@@ -102,6 +102,9 @@ export function setHitArea(sprite: DisplayObject, area: DisplayObject | null): v
   } else {
     hitAreas.delete(sprite);
   }
+
+  // Kept without the area, its bounds and those above it would have a pick pass over it there.
+  sprite.pickChanged(true);
 }
 
 export function hitAreaOf(sprite: DisplayObject): DisplayObject | null {

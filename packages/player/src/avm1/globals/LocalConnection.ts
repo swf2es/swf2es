@@ -30,13 +30,13 @@ export function localConnectionClass(set: Builtins, movie: Avm1): avm1.Avm1Funct
         ...origin,
         key: null,
         // An unloaded movie's connections live on (Avm1.unloadFromLoader).
-        alive: () => !movie.halted && !movie.closed,
+        alive: () => !movie.halted && !movie.destroyed,
         allows: (sender) => {
           const v = movie.version;
           const insecure = endpoint.secure && !sender.secure && v >= 7;
           const name = insecure ? "allowInsecureDomain" : "allowDomain";
           return avm1.toBoolean(
-            movie.localInvoke(
+            movie.localMessages.invoke(
               self,
               name,
               [sender.domain],
@@ -45,11 +45,11 @@ export function localConnectionClass(set: Builtins, movie: Avm1): avm1.Avm1Funct
             v,
           );
         },
-        defer: (deliver) => movie.deferLocal(deliver),
+        defer: (deliver) => movie.localMessages.defer(deliver),
         status: (success) => {
           const info = realm.newObject(movie.version);
           info.define("level", success ? "status" : "error", 0);
-          movie.localInvoke(self, "onStatus", [info]);
+          movie.localMessages.invoke(self, "onStatus", [info]);
         },
         receive: (method, message) => {
           const bytes = message.encoding === 0 ? message.bytes : message.legacy();
@@ -62,7 +62,7 @@ export function localConnectionClass(set: Builtins, movie: Avm1): avm1.Avm1Funct
             undefined,
             classes,
           ).arguments();
-          movie.localInvoke(self, method, args, undefined, () => classes.construct());
+          movie.localMessages.invoke(self, method, args, undefined, () => classes.construct());
         },
       };
       states.set(self, endpoint);

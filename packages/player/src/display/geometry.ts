@@ -124,6 +124,10 @@ export function apply(m: Matrix, x: number, y: number): [number, number] {
 
 /** The matrix from `d`'s space to the stage's (`stage` itself excluded), through every parent, scroll shifts and all. */
 export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
+  if (d === stage) {
+    return IDENTITY;
+  }
+
   let m = d.placed;
   for (let p = d.parent; p && p !== stage; p = p.parent) {
     m = concat(m, p.placed);

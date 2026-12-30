@@ -1030,6 +1030,35 @@ nothing from them: content that calls them means them to be seen.
 
 ## The player
 
+### The player's parts
+
+`Avm1` (`player/src/avm1/avm1.ts`) is an AVM1 movie as the rest of the
+player, the hosts and the builtins see it. It makes the parts below and
+keeps what they share: the main SWF and which SWF a clip is of (`swfOf`),
+the sets of builtins, an activation of code, and the movie's start and
+end. Each part has a file in `player/src/avm1/` and is the only one that
+writes its state:
+
+| What | File |
+|---|---|
+| The blocks of its SWFs, found, compiled and let go of | `code.ts` |
+| What compiled code asks of the player, `fscommand` and `getURL` | `host.ts` |
+| Imports: fetched, then given to the SWFs that ask | `imports.ts`, `import-links.ts` |
+| A frame, the first one, and what comes between two | `frame.ts` |
+| What a clip queues as it enters a frame or an event comes | `events.ts`, `handlers.ts` |
+| The queue, and the callbacks that do not go through it | `queue.ts`, `callbacks.ts` |
+| The clock and `setInterval`'s timers | `timers.ts` |
+| The AVM1 object of a clip, a button or a field | `faces.ts`, `text-fields.ts`, `clip-native.ts` |
+| The display properties, depths and paths | `display-properties.ts`, `depths.ts`, `paths.ts` |
+| Levels, `_root` and `_target` | `levels.ts` |
+| The clips that play, and those that leave | `playing-clips.ts`, `removals.ts` |
+| What scripts make and remove | `clips.ts` |
+| Loads, and what they show in a clip | `loads.ts`, `contents.ts` |
+| The network, and policy files | `net.ts` |
+| LocalConnection's messages | `local-messages.ts` |
+| The stage's quality, a right click's menu | `quality.ts`, `menu.ts` |
+| Keys and pointer, focus, sounds, the page | `input.ts`, `focus.ts`, `sound.ts`, `external.ts` |
+
 ### Hosting AVM1 objects
 
 An AVM1 movie's display objects have, beside their AS3 face, an `avm1`
@@ -1245,8 +1274,7 @@ so it is the first name enumerated, as in Flash.
 
 ### The frame
 
-`Avm1` (`player/src/avm1/avm1.ts`) holds a player's AVM1: the modules of
-each AVM1 SWF loaded, the action queue and the global registers. An AVM1
+A movie's `Frames` (`player/src/avm1/frame.ts`) plays each frame. An AVM1
 main SWF needs no AS3 runtime and no playerglobal, as AVM1 has a pointer
 and a keyboard of its own. The order of a frame is Flash's, as Ruffle has
 it (`Avm1::run_frame`, `MovieClip::run_frame_avm1`, `ActionQueue`) and
@@ -1860,7 +1888,7 @@ returns, then gone, for the next timer too, and has no `unload`: not its
 `removeMovieClip`, a goto or another clip at its depth removed it. An
 `unloadMovie` waits for the end of the next frame's actions ("Loading
 movies"). All of it was the same at SWF 5, 6, 7, 8, 10 and 15 in Flash
-Player 32, and in adl (`Avm1.unqueued`; the `avm1-timer-queue-swf*` cases).
+Player 32, and in adl (`Callbacks.unqueued`; the `avm1-timer-queue-swf*` cases).
 
 So do the other callbacks the player makes itself, each measured alone:
 LoadVars' `onLoad` and `onData`, XML's `onLoad`, XMLSocket's `onConnect`,
@@ -2364,7 +2392,7 @@ find a clip's children as code does: its own property, then the lowest child
 of that name, then its prototypes. What a path finds changes with a child
 put, taken, renamed or moved as well, which its parent's `ChildNames`
 (`paths.ts`) are told of anyway: they tell the hooks in turn (`changed`),
-null where there are none, and `Avm1.made` does once a clip has its object. A
+null where there are none, and `Faces.made` does once a clip has its object. A
 level has no name and counts as a child "" of the stage. A hook on a path leaves what the path
 led to before, where a class's hook keeps the last class's instances. A
 variable on the path that refers to a clip is followed as it is set, not as
@@ -2377,7 +2405,7 @@ again (`ExternalCalls.realmsChanged`) as the second set is made and as level
 0 gets another SWF. A path in a test's snapshot starts the same way.
 
 A clip that `loadMovie` fills stays the same display object with the same
-object, emptied of its variables (`Avm1.empty`), so the hook finds the new
+object, emptied of its variables (`Contents.empty`), so the hook finds the new
 SWF's function, and the snapshot's `id`, which goes by that object, stays.
 
 A snapshot (`snapshot.ts`) reads the stored properties, the matrices in
@@ -2663,7 +2691,7 @@ run on at every event, but as SWF 4 code (Flash Player 32 and the
 `avm1-failed-load-swf*` cases): `this` and `_root` are nothing there, so
 that a handler that counts in `_root` seems to have stopped, while a
 slash path still finds its variable. The player compiles those blocks
-again as SWF 4's as the first of them runs (`blocksOn`), and from a
+again as SWF 4's as the first of them runs (`Avm1Code.blocksOn`), and from a
 module compiled ahead of time takes them with SWF 4's operations. Flash
 goes further: a clip action runs by the version of the SWF its clip
 shows, whichever placed it, and one of SWF 6 or later on a failed clip as

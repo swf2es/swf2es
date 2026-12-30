@@ -684,7 +684,7 @@ export class Avm1Pointer implements Pointer {
       d = d.parent;
     }
 
-    return d === null || this.avm1.levelOf(d) !== null ? null : d;
+    return d === null || this.avm1.levels.levelOf(d) !== null ? null : d;
   }
 
   /** Whether this movie has a button or a clip in button mode under the host's pointer, not a field. */

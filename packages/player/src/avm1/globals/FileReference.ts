@@ -33,7 +33,7 @@ export function fileReferenceClasses({ realm, version }: Builtins, movie: Avm1):
     },
   };
   const notify = (self: Obj, name: string, args: avm1.Value[] = []) => {
-    movie.broadcast(self, name, [self, ...args]);
+    movie.callbacks.broadcast(self, name, [self, ...args]);
   };
   const state = (self: Obj): FileReference => {
     let ref = states.get(self);

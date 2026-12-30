@@ -6,7 +6,7 @@
 // OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, MovieClip } from "../display/display.js";
-import type { SoundCharacter } from "../display/timeline.js";
+import type { Library, SoundCharacter } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
 import { prepareArriving } from "../media/arriving-sound.js";
 import type { AudioHost, DecodedSound } from "../media/audio.js";
@@ -18,7 +18,7 @@ import {
 } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
 import type { Avm1 } from "./avm1.js";
-import { targetOf } from "./globals/MovieClip.js";
+import { targetOf } from "./clip-native.js";
 import type { SoundClassHost } from "./globals/Sound.js";
 import { NO_ARGS } from "./queue.js";
 import {
@@ -27,6 +27,21 @@ import {
   mixOfTransform,
   transformOfMix,
 } from "./sound-transform.js";
+
+/** Whether `sound` is of `library`'s SWF: its own, or one it imported, or one of a SWF it imported from. */
+function ownsSound(library: Library, sound: SoundCharacter): boolean {
+  if (library.characters.get(sound.id) === sound) {
+    return true;
+  }
+
+  for (const from of library.origins?.values() ?? []) {
+    if (from.characters.get(sound.id) === sound) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /** The movie's sounds, as Sound and the timeline's sounds see them. */
 export class Avm1Sounds implements SoundClassHost {
@@ -74,8 +89,28 @@ export class Avm1Sounds implements SoundClassHost {
       },
       updateMicrophones: () => movie.capture.updateMixes(),
       scriptSounds: () => (this.shared === null ? 0 : this.shared.otherSounds(this.sounds)),
-      movieOf: (owner, character) => movie.movieOfSound(owner, character),
+      movieOf: (owner, character) => this.movieOf(owner, character),
     };
+  }
+
+  /**
+   * The loaded movie that `character`, playing on `owner`, goes with, by the
+   * clip it fills: the nearest at or above `owner` whose own library has it.
+   * Flash stops such a sound, none completing, as that movie is removed or
+   * unloaded, though the movie removed or replaced `owner` before, until
+   * when the sound plays on (Flash Player 32). A sound of another movie
+   * plays on then too, as the parent's Sound on the clip a load fills does
+   * in adl.
+   */
+  private movieOf(owner: DisplayObject, character: SoundCharacter): DisplayObject | null {
+    for (let o: DisplayObject | null = owner; o !== null; o = o.parent) {
+      const library = o instanceof MovieClip ? this.movie.contents.of(o)?.library : undefined;
+      if (library && ownsSound(library, character)) {
+        return o;
+      }
+    }
+
+    return null;
   }
 
   atPath(path: string, version: number): DisplayObject | null {
@@ -86,7 +121,7 @@ export class Avm1Sounds implements SoundClassHost {
     // `_levelN` from that level; the rest as any target path is, a variable too.
     const movie = this.movie;
     const dot = path.indexOf(".");
-    const level = movie.atPath(dot < 0 ? path : path.slice(0, dot));
+    const level = movie.levels.atPath(dot < 0 ? path : path.slice(0, dot));
     if (level === null) {
       return movie.resolve(path, version);
     }
@@ -101,7 +136,7 @@ export class Avm1Sounds implements SoundClassHost {
       movie.hosted &&
       d instanceof MovieClip &&
       d !== movie.root &&
-      Boolean(movie.contents.get(d)?.library)
+      Boolean(movie.contents.of(d)?.library)
     );
   }
 
@@ -125,7 +160,7 @@ export class Avm1Sounds implements SoundClassHost {
     }
 
     let d = owner;
-    while (d instanceof MovieClip && d.parent !== null && movie.contents.get(d)?.library === null) {
+    while (d instanceof MovieClip && d.parent !== null && movie.contents.of(d)?.library === null) {
       d = d.parent;
     }
 
@@ -212,7 +247,9 @@ export class Avm1Sounds implements SoundClassHost {
     const cx = movie.activationOf(root);
     for (const o of completed) {
       if (cx !== null && !movie.halted && !avm1.dropped(o)) {
-        movie.unqueued(() => movie.rt.callMethod(cx, o, "onSoundComplete", NO_ARGS, movie.version));
+        movie.callbacks.unqueued(() =>
+          movie.rt.callMethod(cx, o, "onSoundComplete", NO_ARGS, movie.version),
+        );
       }
     }
 

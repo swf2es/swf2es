@@ -5,7 +5,7 @@
 import type { Matrix } from "@swf2es/format";
 import type { DisplayObject } from "./displayobject.js";
 import type { Drawing } from "./drawing.js";
-import { concat, invert, type Rect, shifted } from "./geometry.js";
+import { concat, IDENTITY, invert, type Rect, shifted } from "./geometry.js";
 import type { ShapeCharacter } from "./timeline.js";
 
 /**
@@ -286,6 +286,10 @@ export function drawnPlace(d: DisplayObject): Matrix {
 
 /** toStage (geometry.ts), as it was drawn. */
 export function drawnToStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
+  if (d === stage) {
+    return IDENTITY;
+  }
+
   let m = drawnPlace(d);
   for (let p = d.parent; p && p !== stage; p = p.parent) {
     m = concat(m, drawnPlace(p));

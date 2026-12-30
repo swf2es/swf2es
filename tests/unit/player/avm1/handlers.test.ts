@@ -326,7 +326,7 @@ test("the page's listeners are heard on clips with no handler, and once they sto
   const stop = [listen("c", "onEnterFrame"), listen("c", "onMouseDown"), listen("c", "onPress")];
   const unload = listen("gone", "onUnload");
   assert.equal(isButton(p), true);
-  assert.equal(p.avm1.delays(child(p, "gone")), true);
+  assert.equal(p.avm1.removals.delays(child(p, "gone")), true);
   p.player.tick();
   p.player.pointer?.handle("down", { x: 1, y: 1, button: 0 });
   assert.deepEqual(heard.splice(0), ["c onEnterFrame", "c onMouseDown"]);
@@ -336,7 +336,7 @@ test("the page's listeners are heard on clips with no handler, and once they sto
   }
 
   assert.equal(isButton(p), false);
-  assert.equal(p.avm1.delays(child(p, "gone")), false);
+  assert.equal(p.avm1.removals.delays(child(p, "gone")), false);
   p.player.tick();
   assert.deepEqual(heard, []);
 });
@@ -366,10 +366,11 @@ test("a frame dispatches nothing to clips without handlers, however many", async
     var on = _root.c7; on.onEnterFrame = function () { trace("frame"); };`,
   );
   const sent: string[] = [];
-  const dispatch = p.avm1.dispatch;
-  p.avm1.dispatch = (clip, event, methods) => {
+  const { events } = p.avm1;
+  const dispatch = events.dispatch;
+  events.dispatch = (clip, event, methods) => {
     sent.push(clip.name);
-    dispatch.call(p.avm1, clip, event, methods);
+    dispatch.call(events, clip, event, methods);
   };
   p.player.tick();
   p.player.tick();

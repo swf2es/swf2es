@@ -721,7 +721,7 @@ test("broadcasters' events, and those of the objects that listen to them", async
   m.on(Selection, "onSetFocus", (_old: object, now: object) => lines.push(`now ${now === root.t}`));
   Selection.setFocus && (Selection as unknown as Handle).setFocus(root.t);
   const face = (player.root.children.find((d) => d.name === "t") as { avm1: object }).avm1;
-  avm1.broadcast(face as never, "onChanged", [face]);
+  avm1.callbacks.broadcast(face as never, "onChanged", [face]);
   assert.deepEqual(take(p), ["focused", "now true", "changed true"]);
 });
 
