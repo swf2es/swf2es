@@ -4008,6 +4008,80 @@ _root.describe("swapped");`,
   );
 }
 
+// What a rewind gives back of what a script set (docs/avm1.md, "Clips and
+// paths"): on a clip it did not move, one it moved, a button, a clip whose
+// place has a blend mode and a filter of its own, a field, and two clips of
+// different characters that swapped depths.
+function avm1RewindLooks(version: number): Uint8Array {
+  const placed = (depth: number, character: number, name: string, x: number, y: number) => ({
+    depth,
+    character,
+    name,
+    matrix: { tx: x * 20, ty: y * 20 },
+  });
+  const names = ["clip", "moved", "button", "own", "field", "low", "high"];
+  return avm1Swf(
+    version,
+    [
+      square(1, 0x00cccc, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 })]]),
+      w.button(4, 1, []),
+      w.editText(5, "", 400, 400),
+    ],
+    [
+      [
+        w.place(placed(1, 2, "clip", 4, 4)),
+        w.place(placed(2, 2, "moved", 28, 4)),
+        w.place(placed(3, 4, "button", 52, 4)),
+        w.place({ ...placed(4, 2, "own", 76, 4), blendMode: 3, blurs: [2] }),
+        w.place(placed(5, 5, "field", 4, 28)),
+        w.place(placed(6, 2, "low", 28, 28)),
+        w.place(placed(7, 3, "high", 52, 28)),
+        as1(
+          `if (!this.done) {
+  this.tell = function (when) {
+    var names = [${names.map((n) => `"${n}"`).join(", ")}];
+    for (var i = 0; i < names.length; i++) {
+      var o = _root[names[i]];
+      trace(when + " " + names[i] + ": " + [o._x, o._alpha, o.blendMode, o.filters.length,
+        o.cacheAsBitmap, o.opaqueBackground, o.scrollRect].join(" "));
+    }
+  };
+} else {
+  tell("back");
+  clip.scrollRect = 5;
+  trace(clip.scrollRect);
+  clip.scrollRect = undefined;
+  stop();
+}`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `${names
+            .map(
+              (n) => `${n}.blendMode = "invert";
+${n}.filters = [new flash.filters.BlurFilter(8, 8, 1), new flash.filters.BlurFilter(4, 4, 1)];
+${n}.cacheAsBitmap = true;
+${n}.opaqueBackground = 0xffcc00;
+${n}.scrollRect = new flash.geom.Rectangle(0, 0, 10, 10);
+${n}._alpha = 80;`,
+            )
+            .join("\n")}
+moved._x = 30;
+low.swapDepths(high);
+this.done = true;
+tell("set");`,
+          version,
+        ),
+      ],
+      [as1("gotoAndStop(1);", version)],
+    ],
+  );
+}
+
 // scale9Grid as scripts read and set it (docs/avm1.md, "Clips and paths"):
 // on a clip and a button stretched after, on one whose own is taken off, and
 // on duplicates of them; and as the timeline then moves two clips, each
@@ -6316,6 +6390,18 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       frames: 8,
       capture: [8],
       tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-rewind-looks-swf${version}`,
+      swf: avm1RewindLooks(version),
+      traced: true,
+      frames: 4,
+      capture: [4],
+      // The blurs' rounding.
+      tolerance: 2,
       maxOutliers: 0,
     }),
   ),

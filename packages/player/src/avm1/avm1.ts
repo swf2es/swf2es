@@ -483,6 +483,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       skipped: (clip, first, last) => events.skipped(clip, first, last),
       actions: (clip, tag) => events.queueTag(clip, tag),
       occupied: (depth) => this.host.trace(`Warning: Failed to place object at depth ${depth}.`),
+      rewound: (display, places, place) => faces.rewound(display, places, place),
       keeps: (display) => this.removals.keeps(display),
     };
     library.removing = (display) => this.removals.removing(display);

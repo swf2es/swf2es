@@ -2213,6 +2213,12 @@ matrix and colours, where `Color` always does (Flash Player 32,
 `-swf9`). A movie loaded into a clip counts for the
 clip, and the version of the code that sets it does not. In an earlier SWF
 the timeline's next place moves the object on, and gives it what it says.
+A rewind that keeps the object takes away more there, though a script has
+set its `_x` or its matrix, which stay with its colours, its variables and
+its `scale9Grid`: its `blendMode`, `filters` and `cacheAsBitmap` are its
+place's again, and a clip's `opaqueBackground`, which its place may give
+too, and `scrollRect`. One at a script's depth is no part of it (Flash
+Player 32 and adl; the `avm1-rewind-looks` cases).
 
 A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
 a new `flash.geom.Rectangle` each time, undefined where it has none.
@@ -3096,7 +3102,11 @@ AVM1, so nothing is expected from it.
   `_global.TextField`, `Button` or `MovieClip` gives a placed object its
   prototype, but its constructor is not called for it, as Flash Player 32
   calls it.
-- **Display.** AVM1 does not expose `Stage.displayState`, nor MovieClip's
+- **Display.** In a SWF 8, a move with a list of filters takes a clip's
+  `scrollRect` and `opaqueBackground` away in Flash Player 32, and leaves
+  them here; two clips of one character that swapped depths keep their
+  names through a rewind there, and take their places' here. AVM1 does
+  not expose `Stage.displayState`, nor MovieClip's
   undocumented `beginMeshFill`. What a clip reads of a matrix it got
   whole differs in small ways: the angle Flash works out is up to 0.0004
   degrees from the true one, which is what is read here; and a main

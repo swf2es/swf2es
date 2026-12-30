@@ -27,7 +27,14 @@ import {
 } from "./places.js";
 import { cached, ShapeObject, StaleCache } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
-import type { Character, DisplayCharacter, Library, ShapeCharacter, Timeline } from "./timeline.js";
+import type {
+  Character,
+  DisplayCharacter,
+  Library,
+  ShapeCharacter,
+  Timeline,
+  TimelineActions,
+} from "./timeline.js";
 import { VideoObject } from "./videoobject.js";
 
 /**
@@ -119,6 +126,7 @@ function replaceOnRewind(
   character: Character | undefined,
   places: Places,
   i: number,
+  avm1: TimelineActions | null | undefined,
 ): void {
   const { character: was, ratio } = existing;
   const before = existing[LOCAL_MATRIX];
@@ -127,6 +135,7 @@ function replaceOnRewind(
   }
 
   existing.applyPlace(places, i);
+  avm1?.rewound(existing, places, i);
   if (!(existing instanceof ShapeObject || existing instanceof StaticTextObject)) {
     return;
   }
@@ -848,7 +857,7 @@ export class MovieClip extends Container {
       const id = place >= 0 ? scratch.character(place) : -1;
       if (existing && kept.has(depth) && place >= 0) {
         const character = id < 0 ? undefined : this.library.characters.get(id);
-        replaceOnRewind(existing, character, scratch, place);
+        replaceOnRewind(existing, character, scratch, place, this.library.avm1);
         continue;
       }
 
@@ -883,12 +892,13 @@ export class MovieClip extends Container {
       ) {
         scratch.unnamed(place);
         existing.applyPlace(scratch, place);
+        this.library.avm1.rewound(existing, scratch, place);
         continue;
       }
 
       const same = existing?.character === character;
       if (existing && rewind && same) {
-        replaceOnRewind(existing, character, scratch, place);
+        replaceOnRewind(existing, character, scratch, place, this.library.avm1);
         continue;
       }
 
