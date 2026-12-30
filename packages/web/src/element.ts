@@ -17,7 +17,6 @@ import {
   type Avm1Movie,
   avm1Controls,
   type ExternalInterfaceHost,
-  type FullScreenHost,
   nativeMemory,
   Player,
   Scripting,
@@ -45,18 +44,10 @@ import {
   playerLibraries,
   socketHost,
 } from "./config.js";
-import {
-  attribute,
-  connected,
-  dispatch,
-  focus,
-  hasAttribute,
-  idOf,
-  requestFullscreen,
-  setAttribute,
-} from "./dom.js";
+import { attribute, connected, dispatch, focus, hasAttribute, idOf, setAttribute } from "./dom.js";
 import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
+import { fullScreenHost } from "./full-screen.js";
 import { scaleMode } from "./layout.js";
 import { LOADING_SCREEN_STYLE, LoadingOverlay } from "./loading-screen.js";
 import { log, logWarningOnce } from "./logging.js";
@@ -951,7 +942,7 @@ export class Swf2esPlayerElement extends ElementBase {
       onUncaught: (error) => session.report(error),
       print: (line) => log("info", line),
       warn: (message) => log("warn", message),
-      fullScreen: this.#fullScreen(session),
+      fullScreen: fullScreenHost(this, session),
       apiVersion: apiVersion(attribute(this, "apiversion"), configuration().apiVersion),
       swfVersion,
       workerHost,
@@ -984,134 +975,6 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     return undefined;
-  }
-
-  /**
-   * Full screen for a load's Stage.displayState. The embedder's window
-   * where it gave one (`configure`'s fullScreen), which any SWF may ask
-   * for at any time. Else the Fullscreen API on the element, as Flash
-   * Player's plug-in had it: only with `allowfullscreen="true"`, and
-   * `allowfullscreeninteractive="true"` for the interactive kind, which an
-   * AIR application needs neither of; and only while the user's click or
-   * key is handled, which a browser asks too. Either way the player hears
-   * of what it did not ask for, as the user's Esc.
-   */
-  #fullScreen(session: Session): FullScreenHost {
-    const told = (fullScreen: boolean) => {
-      if (session.current()) {
-        session.scripting?.fullScreen.hostChanged(fullScreen);
-      }
-    };
-    const { signal } = session.abort;
-    // A load that goes while its SWF holds the screen gives it back.
-    const leave = (exit: () => void) =>
-      signal.addEventListener(
-        "abort",
-        () => {
-          if (session.scripting?.fullScreen.active) {
-            exit();
-          }
-        },
-        { once: true },
-      );
-    const own = configuration().fullScreen;
-    if (own) {
-      signal.addEventListener("abort", own.onChange(told), { once: true });
-      leave(() => own.set(false));
-      return {
-        allowed: () => true,
-        request: () => {
-          own.set(true);
-          return true;
-        },
-        exit: () => own.set(false),
-      };
-    }
-
-    // The browser enters and leaves asynchronously, and its word of a change can come after
-    // the SWF has changed its mind, or after a later request: what the element last asked
-    // for, `wanted`, holds while any request of its own is still under way, and the browser's
-    // changes meanwhile are the element's doing, not the user's, of which the stage, changed
-    // at once, is not told. Once none is under way, the page is brought to what was wanted.
-    let wanted: boolean | null = null;
-    let pending = 0;
-    let tries = 0;
-    const inside = () => document.fullscreenElement === this;
-    const settle = () => {
-      if (pending > 0 || wanted === null) {
-        return;
-      }
-
-      if (inside() === wanted) {
-        wanted = null;
-        tries = 0;
-      } else if (!wanted && tries < 60) {
-        // In after all, or the browser would not let go while it was still entering: out
-        // again, a frame later.
-        tries++;
-        requestAnimationFrame(() => {
-          if (pending === 0 && wanted === false && inside()) {
-            track(document.exitFullscreen());
-          }
-        });
-      }
-    };
-    const track = (step: Promise<void>, refused?: () => void) => {
-      pending++;
-      step
-        .catch(() => refused?.())
-        .finally(() => {
-          pending--;
-          settle();
-        });
-    };
-    const exit = () => {
-      wanted = false;
-      if (inside()) {
-        track(document.exitFullscreen());
-      }
-    };
-    document.addEventListener(
-      "fullscreenchange",
-      () => {
-        if (wanted === null && pending === 0) {
-          told(inside());
-        } else {
-          settle();
-        }
-      },
-      { signal },
-    );
-    leave(exit);
-    return {
-      allowed: (interactive) =>
-        (session.air !== null && !session.air.auto) ||
-        attribute(this, interactive ? "allowfullscreeninteractive" : "allowfullscreen")
-          ?.trim()
-          .toLowerCase() === "true",
-      request: () => {
-        if (!document.fullscreenEnabled || !navigator.userActivation?.isActive) {
-          return false;
-        }
-
-        // What the browser turns down after all leaves the stage as it was, unless it has
-        // left since.
-        wanted = true;
-        tries = 0;
-        const asked = requestFullscreen(this);
-        if (asked) {
-          track(asked, () => {
-            if (wanted === true) {
-              wanted = null;
-              told(false);
-            }
-          });
-        }
-
-        return true;
-      },
-      exit,
-    };
   }
 
   /** Whether the SWFs the element plays next have workers: its `workers` attribute, else the page's configuration. */
