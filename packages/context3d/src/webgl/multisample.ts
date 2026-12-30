@@ -1,3 +1,5 @@
+// The multisampled storage of a texture drawn into: made, resolved into the texture and let go of.
+
 import type { Texture3D } from "../backend.js";
 import { Context3DError } from "../errors.js";
 import type { TextureState } from "./textures.js";

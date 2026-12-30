@@ -39,6 +39,14 @@ import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from ".
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
 import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import {
+  allocateMultisample,
+  deleteMultisample,
+  type MultisampleTarget,
+  resolveTarget,
+  selectSamples,
+  targetFramebuffer,
+} from "./multisample.js";
+import {
   type CopyProgram,
   createCopyProgram,
   deriveSamplers,
@@ -53,14 +61,6 @@ import {
   STENCIL_FUNCTIONS,
   StencilState,
 } from "./state.js";
-import {
-  allocateMultisample,
-  deleteMultisample,
-  type MultisampleTarget,
-  resolveTarget,
-  selectSamples,
-  targetFramebuffer,
-} from "./targets.js";
 import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
 import { storageFormat, type TextureState } from "./textures.js";
 import { validateIndices, validateVertices } from "./validation.js";

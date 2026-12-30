@@ -1,5 +1,5 @@
 import type { TextureFormat } from "../backend.js";
-import type { MultisampleTarget } from "./targets.js";
+import type { MultisampleTarget } from "./multisample.js";
 
 export interface TextureState {
   handle: WebGLTexture;

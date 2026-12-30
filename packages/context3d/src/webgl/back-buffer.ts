@@ -5,8 +5,8 @@ import { MOST_BACK_BUFFER } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
+import { selectSamples } from "./multisample.js";
 import { range } from "./state.js";
-import { selectSamples } from "./targets.js";
 
 export function configureBackBuffer(
   ctx: WebGLContext3D,
