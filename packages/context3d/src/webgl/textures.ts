@@ -7,6 +7,7 @@ import {
   profileLimits,
   TEXEL_BYTES,
   type Texture3D,
+  TextureBindingError,
   type TextureFormat,
 } from "../backend.js";
 import { blockBytes } from "../dxt.js";
@@ -333,4 +334,53 @@ function chainBytes(
   }
 
   return size * faces;
+}
+
+/**
+ * The level a streaming texture is drawn from, as AIR 51 draws one: with mip filtering, the
+ * finest whose levels down to the smallest are uploaded on every face, which must reach its
+ * streaming level (#3700 before); without, its level 0 alone (#3713), as a texture that
+ * does not stream.
+ */
+export function streamingBase(
+  ctx: WebGLContext3D,
+  texture: Texture3D,
+  resource: TextureState,
+  slot: number,
+): number {
+  const faces = resource.uploaded.length;
+  let uploaded = 0;
+  for (let face = 0; face < faces; face++) {
+    uploaded |= resource.uploaded[face];
+  }
+  if (!uploaded) {
+    throw new TextureBindingError("unuploaded", slot);
+  }
+  if (ctx.samplerStates[slot] >>> 5 === 0) {
+    for (let face = 0; face < faces; face++) {
+      if (!(resource.uploaded[face] & 1)) {
+        throw new TextureBindingError("streaming", slot);
+      }
+    }
+
+    return 0;
+  }
+
+  let base = texture.levels;
+  while (base > 0) {
+    let whole = true;
+    for (let face = 0; face < faces; face++) {
+      whole &&= (resource.uploaded[face] & (1 << (base - 1))) !== 0;
+    }
+    if (!whole) {
+      break;
+    }
+
+    base--;
+  }
+  if (base > texture.streaming) {
+    throw new TextureBindingError("mipmaps", slot);
+  }
+
+  return base;
 }

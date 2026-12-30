@@ -54,7 +54,7 @@ import {
   StencilState,
 } from "./state.js";
 import { changedTarget, halveDrawn, selectRenderTarget } from "./targets.js";
-import { allocateTexture, type TextureState } from "./textures.js";
+import { allocateTexture, streamingBase, type TextureState } from "./textures.js";
 import { validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
 
@@ -72,9 +72,10 @@ const SAMPLER_FORMATS: Record<TextureFormat, number> = {
 const WRAPS = [0, 3, 2, 1];
 
 /**
- * An owned WebGL2 context, deliberately independent of the 2D renderer. Its members that are
- * neither private nor Context3D's are for back-buffer.ts, buffers.ts and readback.ts, which
- * hold parts of it as functions over it.
+ * An owned WebGL2 context, deliberately independent of the 2D renderer. The class has what is
+ * bound and set, and the draw that reads it all; the rest of it is functions over it, in the
+ * files beside this one, which its members that are neither private nor Context3D's are for.
+ * The draw stays whole: a call more is a few in a hundred of what it costs.
  */
 export class WebGLContext3D implements Context3D {
   private highIndices: HighIndices | null = null;
@@ -887,7 +888,7 @@ export class WebGLContext3D implements Context3D {
           throw new TextureBindingError("unuploaded", slot);
         }
       }
-      const base = texture.streaming ? this.streamingBase(texture, resource, slot) : 0;
+      const base = texture.streaming ? streamingBase(this, texture, resource, slot) : 0;
       for (let face = 0; !texture.streaming && face < resource.uploaded.length; face++) {
         if (!texture.cube && !(resource.uploaded[face] & 1)) {
           throw new TextureBindingError("unuploaded", slot);
@@ -971,50 +972,6 @@ export class WebGLContext3D implements Context3D {
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
     }
     changedTarget(this);
-  }
-
-  /**
-   * The level a streaming texture is drawn from, as AIR 51 draws one: with mip filtering, the
-   * finest whose levels down to the smallest are uploaded on every face, which must reach its
-   * streaming level (#3700 before); without, its level 0 alone (#3713), as a texture that
-   * does not stream.
-   */
-  private streamingBase(texture: Texture3D, resource: TextureState, slot: number): number {
-    const faces = resource.uploaded.length;
-    let uploaded = 0;
-    for (let face = 0; face < faces; face++) {
-      uploaded |= resource.uploaded[face];
-    }
-    if (!uploaded) {
-      throw new TextureBindingError("unuploaded", slot);
-    }
-    if (this.samplerStates[slot] >>> 5 === 0) {
-      for (let face = 0; face < faces; face++) {
-        if (!(resource.uploaded[face] & 1)) {
-          throw new TextureBindingError("streaming", slot);
-        }
-      }
-
-      return 0;
-    }
-
-    let base = texture.levels;
-    while (base > 0) {
-      let whole = true;
-      for (let face = 0; face < faces; face++) {
-        whole &&= (resource.uploaded[face] & (1 << (base - 1))) !== 0;
-      }
-      if (!whole) {
-        break;
-      }
-
-      base--;
-    }
-    if (base > texture.streaming) {
-      throw new TextureBindingError("mipmaps", slot);
-    }
-
-    return base;
   }
 
   read(width = this.width, height = this.height): Uint8Array {
