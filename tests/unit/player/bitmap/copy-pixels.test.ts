@@ -88,6 +88,25 @@ test("a gap of a copy in place on the GPU is filled there, after the copy", () =
   }
 });
 
+test("no copy is lost as the pixels move into native memory that takes no row so wide", () => {
+  const [width, height] = [40_000, 4];
+  const rect = { x: 0, y: 0, width, height };
+  const source = new BitmapStore(width, height, true, 0x80ff0000);
+  // Not of one colour, so that its pixels are read.
+  source.setPixel32(0, 0, 0x80ff0001);
+  const store = new BitmapStore(width, height, true, 0);
+  let moved = false;
+  for (let i = 0; i < 40; i++) {
+    const before = store.copyTarget;
+    store.fillRect(rect, 0);
+    store.copyPixels(source, rect, 0, 0, true);
+    moved ||= before === null && store.copyTarget !== null;
+    assert.equal(store.getPixel32(5, 1), source.getPixel32(5, 1), `copy ${i}`);
+  }
+
+  assert.ok(moved);
+});
+
 test("copyPixels through the tile's own alpha agrees with a separate identical mask", () => {
   const tile = new BitmapStore(16, 16, true, 0);
   for (let i = 0; i < 256; i++) {
