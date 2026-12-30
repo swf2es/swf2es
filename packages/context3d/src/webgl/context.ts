@@ -47,11 +47,11 @@ import {
   targetFramebuffer,
 } from "./multisample.js";
 import {
+  allocateProgram,
   type CopyProgram,
   createCopyProgram,
-  deriveSamplers,
   type ProgramState,
-  uploadProgram,
+  relinkForSamplerStates,
 } from "./programs.js";
 import { readBackBuffer } from "./readback.js";
 import {
@@ -147,7 +147,8 @@ export class WebGLContext3D implements Context3D {
   bufferBytes = 0;
   /** @internal */
   vertexBufferBytes = 0;
-  private readonly programs = new Map<Program3D, ProgramState>();
+  /** @internal */
+  readonly programs = new Map<Program3D, ProgramState>();
   private readonly textures = new Map<Texture3D, TextureState>();
   private readonly textureCounts = new Float64Array(3);
   private readonly textureQuotaBytes = new Float64Array(3);
@@ -173,7 +174,8 @@ export class WebGLContext3D implements Context3D {
   private textureMask = 0;
   private readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
   // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
-  private readonly samplerStates = new Uint8Array(16);
+  /** @internal */
+  readonly samplerStates = new Uint8Array(16);
   private anisotropy: EXT_texture_filter_anisotropic | null | undefined;
   private s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
   private maxAnisotropy = 1;
@@ -184,7 +186,8 @@ export class WebGLContext3D implements Context3D {
   indexBuffer: WebGLBuffer | null = null;
   /** @internal */
   readonly texturesApplied = new Uint8Array(SAMPLER_SLOTS);
-  private selected: Program3D | null = null;
+  /** @internal */
+  selected: Program3D | null = null;
   /** @internal */
   framebuffer: WebGLFramebuffer | null = null;
   /** @internal */
@@ -707,87 +710,11 @@ export class WebGLContext3D implements Context3D {
   }
 
   createProgram(): Program3D {
-    this.alive();
-    if (this.programs.size >= this.limits.maxPrograms) {
-      throw new Context3DError("limit", "Context3D experiment: program limit");
-    }
-
-    const state: ProgramState = {
-      handle: null,
-      targetY: null,
-      targetYValue: Number.NaN,
-      attributes: [],
-      attributeMask: 0,
-      vertex: [],
-      vertexBank: null,
-      outputs: 1,
-      fragment: [],
-      samplers: [],
-      samplerMask: 0,
-      samplersSet: false,
-      level: 0,
-      agal: null,
-      vertexVersions: new Float64Array(0),
-      fragmentVersions: new Float64Array(0),
-      vertexValues: new Uint32Array(0),
-      fragmentValues: new Uint32Array(0),
-      vertexVersion: -1,
-      fragmentVersion: -1,
-    };
-    const program: Program3D = {
-      get outputs() {
-        return state.outputs;
-      },
-      get attributes() {
-        return state.attributeMask;
-      },
-      upload: (vertex, fragment) => {
-        this.alive();
-        this.program(program);
-        this.drawState.forget();
-        uploadProgram(this.gl, state, vertex, fragment, this.profile);
-
-        if (this.selected === program) {
-          this.setProgram(program);
-        }
-      },
-      dispose: () => {
-        if (!this.programs.delete(program)) {
-          return;
-        }
-
-        // WebGL keeps a deleted program alive while it is still current.
-        this.drawState.forget();
-        if (this.gl.getParameter(this.gl.CURRENT_PROGRAM) === state.handle) {
-          this.gl.useProgram(null);
-        }
-
-        this.gl.deleteProgram(state.handle);
-        state.handle = null;
-        state.targetY = null;
-        state.attributes.length = 0;
-        state.attributeMask = 0;
-        state.vertex.length = 0;
-        state.vertexBank = null;
-        state.fragment.length = 0;
-        state.samplers.length = 0;
-        state.samplerMask = 0;
-        state.level = 0;
-        state.agal = null;
-        state.vertexVersions = new Float64Array(0);
-        state.fragmentVersions = new Float64Array(0);
-        state.vertexValues = new Uint32Array(0);
-        state.fragmentValues = new Uint32Array(0);
-        if (this.selected === program) {
-          this.selected = null;
-        }
-      },
-    };
-    this.programs.set(program, state);
-    return program;
+    return allocateProgram(this);
   }
 
-  private program(program: Program3D): ProgramState {
+  /** @internal */
+  program(program: Program3D): ProgramState {
     const state = this.programs.get(program);
     if (!state) {
       throw new Context3DError(
@@ -1761,31 +1688,6 @@ export class WebGLContext3D implements Context3D {
     }
   }
 
-  /**
-   * A program whose conditionals read samplers at level 0 alone, held to the samplers' state:
-   * one that now filters between mip levels or is anisotropic has it linked again to read
-   * them so, once, and it stays so whatever their state comes to. One that does not link so
-   * is not tried again.
-   */
-  private relinkForSamplerStates(state: ProgramState): void {
-    let mask = 0;
-    for (let i = 0; i < state.samplers.length; i++) {
-      const slot = state.samplers[i].source.index;
-      const sampler = this.samplerStates[slot];
-      if (state.level & (1 << slot) && (sampler >>> 5 !== 0 || ((sampler >>> 2) & 7) > 1)) {
-        mask |= 1 << slot;
-      }
-    }
-
-    if (!mask) {
-      return;
-    }
-
-    // As an upload: the program it replaces may be the one current.
-    this.drawState.forget();
-    deriveSamplers(this.gl, state, mask);
-  }
-
   setVertex(index: number, buffer: Buffer3D | null, offset: number, format: VertexFormat): void {
     this.alive();
     range(index, 1, VERTEX_SLOTS);
@@ -1891,7 +1793,7 @@ export class WebGLContext3D implements Context3D {
       throw new TextureBindingError("unused", 31 - Math.clz32(unused & -unused));
     }
     if (state.level) {
-      this.relinkForSamplerStates(state);
+      relinkForSamplerStates(this, state);
     }
 
     for (let i = 0; i < state.samplers.length; i++) {
