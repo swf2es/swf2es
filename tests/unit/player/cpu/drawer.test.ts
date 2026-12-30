@@ -435,8 +435,8 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
   const right = (pixels: Uint32Array) =>
     pixels.length - pixels.slice().reverse().findIndex(Boolean);
 
-  // The bitmap extends one stage pixel beyond this Shape. Its right and
-  // bottom edges may be fractional, or several texels past the layer.
+  // The bitmap extends one of the screen's pixels beyond this Shape,
+  // whatever the stage's scale.
   shape.filters = [
     { ...filterDefaults("convolution"), matrixX: 1, matrixY: 1, matrix: [1], divisor: 1 },
   ];
@@ -447,8 +447,8 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
     assert.equal(right(pixels), 20 * scale);
   }
 
-  // The box ends at 15.75. Its last centre (15.5) reads clear,
-  // but a tap past it clamps to the centre at 14.5 on both axes.
+  // The Shape ends at 15, the box a pixel on: the taps there and past it
+  // read that clear pixel, as they do at the stage's own size.
   const clamped = {
     ...filterDefaults("convolution"),
     matrixX: 3,
@@ -459,7 +459,8 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
     preserveAlpha: false,
   };
   shape.filters = [clamped];
-  assert.deepEqual([...row(0.75).subarray(13, 17)], [RED, 0, RED, RED]);
+  assert.deepEqual([...row(1).subarray(18, 22)], [RED, 0, 0, 0]);
+  assert.deepEqual([...row(0.75).subarray(13, 17)], [RED, 0, 0, 0]);
 
   // The other end clamps to the first covered pixel, before the solid fill.
   shape.filters = [{ ...clamped, matrix: [1, 0, 0] }];
@@ -467,8 +468,8 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
   assert.ok(left[8]);
   assert.deepEqual([...left.subarray(6, 9)], [left[8], left[8], left[8]]);
 
-  // A tap above or left of the box clamps its other axis too, even
-  // when that axis alone would read its last, transparent pixel.
+  // Each axis of a tap clamps to the box alone, on its last row or
+  // column to the clear pixel past the Shape.
   shape.filters = [{ ...clamped, matrixY: 3, matrix: [1, 0, 0, 0, 0, 0, 0, 0, 0] }];
   shape.invalidate(CONTENT);
   const corner = drawer.render(player, { scale: 0.75, transparent: true });
@@ -476,8 +477,10 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
   const at = (x: number, y: number) => corner.pixels[y * corner.width + x];
   assert.ok(at(8, 8));
   assert.equal(at(6, 6), at(8, 8));
-  assert.equal(at(7, 16), at(8, 12));
-  assert.equal(at(16, 7), at(12, 8));
+  assert.equal(at(7, 15), at(8, 12));
+  assert.equal(at(7, 16), 0);
+  assert.equal(at(15, 7), at(12, 8));
+  assert.equal(at(16, 7), 0);
   assert.equal(at(8, 16), 0);
   assert.equal(at(16, 8), 0);
 
@@ -505,7 +508,7 @@ test("filters at a stage scale cover the pixel centres in the scaled box", () =>
   for (const scale of [1, 2, 3]) {
     const pixels = row(scale);
     assert.equal(pixels.findIndex(Boolean), 8 * scale);
-    assert.equal(right(pixels), 23 * scale);
+    assert.equal(right(pixels), 22 * scale + 1);
   }
 
   // A disabled axis stays disabled however large its unit.
