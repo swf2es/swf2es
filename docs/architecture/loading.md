@@ -246,7 +246,7 @@ Messages snapshot arguments as bounded bytes (40 KiB) and wait on one
 queue where the frame's host events are, which delivers up to 16 a frame,
 first in first out, so that a message a handler sends arrives in the same
 frame unless a chain keeps sending, as Flash's real-time delivery has it
-(`Loads.deferLocal`). AVM1 sends AMF0; AS3 sends AMF3 to preserve
+(`HostEvents.deferLocal`). AVM1 sends AMF0; AS3 sends AMF3 to preserve
 ByteArray, XML, Vector and class aliases, converting the snapshot to AMF0
 only when an AVM1 receiver needs it. AMF3 scratch buffers are reused
 except for externalizable streams that may escape the call. A broker with
@@ -329,7 +329,7 @@ SWF (`loadPolicyFile`), and names the sandbox `Security.sandboxType`
 reports (`sandboxType`, "remote" by default). The getter answers for the
 SWF whose code calls it: one loaded from the network is "remote", the
 main SWF and any other in the host's sandbox (`loadedSandbox` in
-`scripting/loads.ts`). It reports and gates nothing; a check that must
+`urls.ts`). It reports and gates nothing; a check that must
 hold asks `Code.securityUrls`, which fails closed. The result
 arrives on the player thread in a later frame.
 A successful stream reports `OPEN`, `PROGRESS`, `HTTP_STATUS`, `COMPLETE`;

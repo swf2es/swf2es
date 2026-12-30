@@ -94,10 +94,6 @@ const KEPT = 512;
 const SPAN = 1000;
 const EVERY = 500;
 const MB = 1024 * 1024;
-/** Where the viewer's choice is kept for every element of the origin, "1" for on. */
-const STORED = "swf2es.performanceMeter";
-/** Where the viewer's choice of corner is kept, likewise. */
-const STORED_CORNER = "swf2es.performanceMeterCorner";
 
 /** The element's corners the meter may sit in, in the order the context menu moves it through. */
 export const METER_CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
@@ -105,54 +101,6 @@ export type MeterCorner = (typeof METER_CORNERS)[number];
 
 export function isMeterCorner(value: unknown): value is MeterCorner {
   return METER_CORNERS.includes(value as MeterCorner);
-}
-
-/** The corner after `corner`, the first after the last. */
-export function nextCorner(corner: MeterCorner): MeterCorner {
-  return METER_CORNERS[(METER_CORNERS.indexOf(corner) + 1) % METER_CORNERS.length];
-}
-
-/** The viewer's corner as last kept: top-left where none is, or storage is refused. */
-export function storedCorner(): MeterCorner {
-  try {
-    const corner = localStorage.getItem(STORED_CORNER);
-    return isMeterCorner(corner) ? corner : "top-left";
-  } catch {
-    return "top-left";
-  }
-}
-
-export function storeCorner(corner: MeterCorner): void {
-  try {
-    if (corner === "top-left") {
-      localStorage.removeItem(STORED_CORNER);
-    } else {
-      localStorage.setItem(STORED_CORNER, corner);
-    }
-  } catch {
-    // Kept for this page alone.
-  }
-}
-
-/** The viewer's choice as last kept: off where none is, or storage is refused. */
-export function storedMeter(): boolean {
-  try {
-    return localStorage.getItem(STORED) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function storeMeter(on: boolean): void {
-  try {
-    if (on) {
-      localStorage.setItem(STORED, "1");
-    } else {
-      localStorage.removeItem(STORED);
-    }
-  } catch {
-    // Kept for this page alone.
-  }
 }
 
 /**

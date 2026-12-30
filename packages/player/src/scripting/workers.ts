@@ -788,7 +788,7 @@ export class Workers {
       channel.queue.push(message.value);
     }
 
-    this.s.loads.deferHostEvent(() => this.dispatch(channel, "channelMessage"));
+    this.s.hostEvents.defer(() => this.dispatch(channel, "channelMessage"));
   }
 
   /**
@@ -820,7 +820,7 @@ export class Workers {
   }
 
   private stateEvent(channel: Channel): void {
-    this.s.loads.deferHostEvent(() => this.dispatch(channel, "channelState"));
+    this.s.hostEvents.defer(() => this.dispatch(channel, "channelState"));
   }
 
   private dispatch(channel: Channel, type: string): void {
@@ -831,7 +831,7 @@ export class Workers {
 
   /** workerState for worker `id` in the next frame; `last`, its object is let go after it. */
   private stateChanged(id: number, last = false): void {
-    this.s.loads.deferHostEvent(() => {
+    this.s.hostEvents.defer(() => {
       const o = this.objects.get(id);
       if (o) {
         dispatchEvent(this.s, o, this.s.event("workerState"));
@@ -1014,7 +1014,7 @@ export class Workers {
    */
   private wait(background: Background, upTo: number): void {
     const sync = avm2.syncOf(this.s.rt);
-    this.s.loads.trackRequest(
+    this.s.hostEvents.track(
       new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setInterval> | null = null;
         const done = () => {

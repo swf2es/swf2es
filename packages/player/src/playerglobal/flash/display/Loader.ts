@@ -60,7 +60,7 @@ export function loaderNatives(s: Scripting): avm2.Natives {
 
     get contentLoaderInfo(): Value {
       if (!this.$loaderInfo) {
-        this.$loaderInfo = s.loads.loaderInfo(this);
+        this.$loaderInfo = s.loaderInfos.make(this);
       }
 
       return this.$loaderInfo;

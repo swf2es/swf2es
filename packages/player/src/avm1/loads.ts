@@ -30,6 +30,7 @@ import type { FetchResult } from "../hosts.js";
 import { warmAudioFor } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
+import { queryVariables } from "../urls.js";
 import type { Avm1 } from "./avm1.js";
 import { give, misses, nativeOf } from "./clip-native.js";
 import { formRequest, parseForm } from "./globals/LoadVars.js";
@@ -99,21 +100,6 @@ async function arrive(
 
   await decodeImages(library, decode);
   return { type: "swf", swf, library, size: bytes.length, status };
-}
-
-/**
- * A URL's query as a SWF's root gets it, each name a variable, as
- * Ruffle's movie_loader_complete defines a movie's parameters: decoded,
- * `+` a space, a name without `=` an empty value.
- */
-export function queryVariables(url: string): [name: string, value: string][] {
-  const path = url.split("#", 1)[0];
-  const at = path.indexOf("?");
-  if (at < 0) {
-    return [];
-  }
-
-  return [...new URLSearchParams(path.slice(at + 1))];
 }
 
 /**

@@ -1,4 +1,4 @@
-// The AS3 host of tests/unit/player/scripting/avm1-movie.test.ts: it loads
+// The AS3 host of tests/unit/player/scripting/avm1-movies.test.ts: it loads
 // movie.swf, an AVM1 SWF (tests/avm1-lifecycle.ts), by URL or from its
 // bytes, and does what the test asks through control(), at once or,
 // through later(), in its next ENTER_FRAME or EXIT_FRAME, commands parted

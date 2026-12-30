@@ -16,8 +16,8 @@ import type {
   SocketTransport,
 } from "../hosts.js";
 import { type Pieces, piecesOf } from "../pieces.js";
-import { resolve } from "../scripting/loads.js";
 import { fetchWhile } from "../signals.js";
+import { resolve } from "../urls.js";
 
 export type Fetch = FetchHost;
 

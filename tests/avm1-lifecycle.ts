@@ -1,5 +1,5 @@
 // Authored AVM1 movies for an AS3 Loader's lifecycle tests
-// (tests/unit/player/scripting/avm1-movie.test.ts): what a loaded movie's
+// (tests/unit/player/scripting/avm1-movies.test.ts): what a loaded movie's
 // sounds, unload, stage and SharedObjects do with the AS3 player around it.
 // Each logs "avm1:" lines; `ef` counts its frames from its first.
 import { flashAssembler, script } from "./avm1-script.ts";

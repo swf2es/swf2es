@@ -24,6 +24,7 @@ import type {
 } from "../../../../packages/player/dist/hosts.js";
 import { pointerTarget } from "../../../../packages/player/dist/input/hit-test.js";
 import { Player } from "../../../../packages/player/dist/player.js";
+import { requestBytes, streamError } from "../../../../packages/player/dist/scripting/requests.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import { bare, innerSwf } from "../../../player/cases.ts";
@@ -472,7 +473,7 @@ test("a stalled URLStream does not hold up a later Loader load", { skip }, async
         : Promise.resolve({ bytes: inner, status: 200, headers: [] }),
   });
   assert.equal(
-    scripting.loads.streamError("missing.bin"),
+    streamError(scripting, "missing.bin"),
     "Error #2032: Stream Error. URL: http://example.test/missing.bin",
   );
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -483,7 +484,7 @@ test("a stalled URLStream does not hold up a later Loader load", { skip }, async
   const player = new Player(bare(root, 1, "StreamLoaderRoot"), scripting);
   await player.start();
 
-  scripting.loads.requestBytes("never.bin", new AbortController().signal, () => {});
+  requestBytes(scripting, "never.bin", new AbortController().signal, () => {});
   const loader = scripting.rt.construct(
     scripting.rt.classNamed("flash.display::Loader"),
   ) as avm2.AsObject;
@@ -517,7 +518,7 @@ test("URLRequest data reaches the host as a query or a copied body", { skip }, a
   const rt = scripting.rt;
   const name = (property: string) => rt.publicName(property);
   const load = (request: avm2.AsObject) =>
-    scripting.loads.requestBytes(request, new AbortController().signal, () => {});
+    requestBytes(scripting, request, new AbortController().signal, () => {});
   const cls = rt.classNamed("flash.net::URLRequest");
 
   const get = rt.construct(cls, "/api?old=1#part") as avm2.AsObject;
@@ -602,7 +603,7 @@ test("a POST with nothing to send is a GET in Flash Player, and a POST in AIR", 
     const none = [null, "", make("flash.utils::ByteArray"), make("flash.net::URLVariables")];
     for (const data of [...none, "a=1"]) {
       set("data", data);
-      scripting.loads.requestBytes(post, new AbortController().signal, () => {});
+      requestBytes(scripting, post, new AbortController().signal, () => {});
     }
 
     await scripting.settled();
@@ -641,7 +642,7 @@ test("a base resolves every relative URL a SWF asks for, as a page's base parame
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const rt = scripting.rt;
   const load = (request: avm2.AsObject | string) =>
-    scripting.loads.requestBytes(request, new AbortController().signal, () => {});
+    requestBytes(scripting, request, new AbortController().signal, () => {});
 
   load("data/level.bin");
   load(rt.construct(rt.classNamed("flash.net::URLRequest"), "../root.xml") as avm2.AsObject);

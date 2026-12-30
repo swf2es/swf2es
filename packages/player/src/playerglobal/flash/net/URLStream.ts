@@ -19,7 +19,7 @@
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
-import type { BytesProgress } from "../../../scripting/loads.js";
+import { type BytesProgress, requestBytes, streamError } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { type ByteArrayMethod, registerDataInput } from "../utils/data-streams.js";
 import { requestGiven } from "./URLRequest.js";
@@ -97,7 +97,8 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           dispatchEvent(s, this, s.progressEvent(loaded, total));
         },
       };
-      s.loads.requestBytes(
+      requestBytes(
+        s,
         source,
         abort.signal,
         (result, url) => {
@@ -126,7 +127,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
               return;
             }
 
-            dispatchEvent(s, this, s.ioErrorEvent(s.loads.streamError(url, local), 2032));
+            dispatchEvent(s, this, s.ioErrorEvent(streamError(s, url, local), 2032));
             return;
           }
 
@@ -165,7 +166,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
             s,
             this,
             error && !errorsComplete
-              ? s.ioErrorEvent(s.loads.streamError(url, local), 2032)
+              ? s.ioErrorEvent(streamError(s, url, local), 2032)
               : s.event("complete"),
           );
         },
