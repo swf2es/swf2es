@@ -1083,7 +1083,7 @@ test("a frame clock that stands still moves for a script waiting on getTimer", a
   assert.deepEqual(lines, ["true"]);
 });
 
-test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the first keyPress, and Key keeps its state", async () => {
+test("a key goes to the clips' keyDown, the newest first, then Key's listeners, then the first keyPress, and Key keeps its state", async () => {
   const keyDown = 1 << 6;
   const keyPress = 1 << 17;
   const traced = (source: string) => [...script(source, 6)(flashAssembler()).end().bytes()];
@@ -1104,6 +1104,7 @@ test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the 
         character: 1,
         name: "b",
         clipActions: w.clipActions(6, [
+          { events: keyDown, actions: traced(`trace("keyDown b");`) },
           { events: keyPress, key: 65, actions: traced(`trace("keyPress b");`) },
         ]),
       }),
@@ -1123,9 +1124,11 @@ test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the 
   keyboard.handle("up", { keyCode: 65, charCode: 65 });
 
   assert.deepEqual(lines, [
+    "keyDown b",
     "keyDown a 65",
     "listener true 65",
     "keyPress a",
+    "keyDown b",
     "keyDown a 65",
     "listener true 65",
     "keyPress a",

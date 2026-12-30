@@ -1760,9 +1760,12 @@ for `rollOut` and `releaseOutside`, `_over` for `rollOver`, `release`
 and `dragOut`, `_down` for `press` and `dragOver`), then queues its clip
 actions and method, itself their target.
 
-A key pressed goes, as Ruffle orders it, to every clip's `keyDown` clip
-actions, as they are drawn, the lowest first and what is in one before
-it (a clip's `onKeyDown` waits for focus), then to Key's listeners'
+A key pressed goes to every clip's `keyDown` clip actions, the newest clip
+first as a mouse event does (Flash Player 32 at SWF 5 to 9; Ruffle has
+them as they are drawn), the focused clip's `onKeyDown` after its own
+(another's waits for focus, and a focused button's comes before every
+clip's, where Flash has it at the button's own place among them), then to
+Key's listeners'
 `onKeyDown`; then, if the key is a keyPress, to the first button or
 clip, in drawing order, whose keyPress it is: a button's condition
 blocks with that key, enabled or not, or a clip's `on (keyPress)`. A
@@ -3085,9 +3088,7 @@ AVM1, so nothing is expected from it.
   `onLoad` for a clip in B comes before the next frame's script there,
   and after it here. `initialize` clip events and DoInitAction blocks of
   one frame of a SWF without imports run in the order of their tags in
-  Flash (adl), and here all the `initialize` events first; a key's go to
-  the clips the newest first in Flash Player 32's plug-in, and here the
-  lowest first, as in Ruffle.
+  Flash (adl), and here all the `initialize` events first.
 - **Scopes.** `SetVariable` in a With's body whose object only inherits a
   plain value of the name sets it on that object, where Flash (adl and
   Flash Player 32) goes on to the next scope, as `DefineLocal` on a

@@ -153,14 +153,14 @@ export class Avm1Input implements InputState {
   }
 
   /**
-   * A key pressed or let go (avm1/keyboard.ts), as Ruffle orders it:
-   * every clip's keyDown or keyUp clip actions, as they are drawn, then Key's
-   * listeners' onKeyDown or onKeyUp; then, for a press of a key that
-   * `press` is a keyPress of, the first button or clip in the order they
-   * are drawn whose keyPress it is runs its actions for it. The queue runs
-   * once. Whether a keyPress ran. Without `tabs`, as for a movie an AS3
-   * host holds, whose Tab moves the focus through the host's order, Tab
-   * moves nothing here.
+   * A key pressed or let go (avm1/keyboard.ts): every clip's keyDown or
+   * keyUp clip actions, the newest first as a mouse event's (Flash Player
+   * 32), then Key's listeners' onKeyDown or onKeyUp; then, for a press of a
+   * key that `press` is a keyPress of, the first button or clip in the
+   * order they are drawn whose keyPress it is runs its actions for it. The
+   * queue runs once. Whether a keyPress ran. Without `tabs`, as for a movie
+   * an AS3 host holds, whose Tab moves the focus through the host's order,
+   * Tab moves nothing here.
    */
   key(
     down: boolean,
@@ -179,8 +179,9 @@ export class Avm1Input implements InputState {
     this.keyAscii = charCode;
     this.movie.timers.begin();
     try {
-      // To the clips as they are drawn, the lowest first, what is in one before it (Ruffle's order).
-      // What has the focus also hears onKeyDown or onKeyUp, from SWF 6, while the highlight is active.
+      // What has the focus also hears onKeyDown or onKeyUp, from SWF 6, while the highlight is
+      // active: a clip after its own clip actions, a button before every clip's, where Flash has
+      // it among them by when it was made.
       const event = down ? ClipEvent.keyDown : ClipEvent.keyUp;
       const focused = this.movie.focusTracker.focusedObject;
       const heard =
@@ -190,23 +191,11 @@ export class Avm1Input implements InputState {
         this.flag(focused, "enabled")
           ? focused
           : null;
-      const visit = (d: DisplayObject) => {
-        if (d instanceof Container) {
-          for (const child of d.children) {
-            visit(child);
-          }
-        }
-
-        if (d instanceof MovieClip) {
-          this.movie.events.dispatch(d, event, d === heard);
-        } else if (d instanceof ButtonObject && d === heard) {
-          this.movie.events.method(d, event, false);
-        }
-      };
-      for (const level of this.movie.levels.levelClips()) {
-        visit(level);
+      if (heard instanceof ButtonObject) {
+        this.movie.events.method(heard, event, false);
       }
 
+      this.toClips(event, (clip) => clip === heard);
       this.notify("keyFace", down ? "onKeyDown" : "onKeyUp");
       const pressed = down && press !== 0 && this.queueKeyPress(press);
 
@@ -302,6 +291,17 @@ export class Avm1Input implements InputState {
     };
 
     return this.movie.levels.levelClips().some((level) => visit(level, false));
+  }
+
+  /** Every clip's clip actions for `event` queued, the newest clip first, and its method for it where `methods`. */
+  private toClips(event: number, methods: (clip: MovieClip) => boolean): void {
+    const { clips, events } = this.movie;
+    for (let i = clips.list.length - 1; i >= 0; i--) {
+      const clip = clips.list[i];
+      if (!this.movie.removed(clip)) {
+        events.dispatch(clip, event, methods(clip));
+      }
+    }
   }
 
   /** Key's or Mouse's listeners told `name` with `args`, each set's, queued after what is queued now. */
@@ -519,12 +519,7 @@ export class Avm1Input implements InputState {
 
     this.movie.timers.begin();
     try {
-      for (let i = this.movie.clips.list.length - 1; i >= 0; i--) {
-        const clip = this.movie.clips.list[i];
-        if (!this.movie.removed(clip)) {
-          this.movie.events.dispatch(clip, event);
-        }
-      }
+      this.toClips(event, () => true);
 
       // Mouse's listeners after every clip's, as Ruffle queues them.
       const message = MOUSE_MESSAGES.get(event);
