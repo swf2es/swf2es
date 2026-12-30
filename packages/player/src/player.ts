@@ -361,7 +361,7 @@ export class Player {
    */
   saveSharedObjects(): void {
     this.scripting?.flushSharedObjects?.();
-    this.scripting?.loads.saveAvm1SharedObjects();
+    this.scripting?.avm1Movies.saveSharedObjects();
     this.avm1?.saveSharedObjects();
   }
 
@@ -683,7 +683,7 @@ export class Player {
       if (ahead <= 0) {
         timers?.betweenFrames(frame);
         // An AVM1 SWF's setInterval timers too.
-        this.scripting?.loads.lookAtAvm1Timers();
+        this.scripting?.avm1Movies.lookAtTimers();
         this.avm1?.idle();
       }
 
@@ -717,7 +717,7 @@ export class Player {
     }
 
     const s = this.scripting;
-    return s ? Math.max(streamFrames(soundHostOf(s)), s.loads.streamFrames()) : 0;
+    return s ? Math.max(streamFrames(soundHostOf(s)), s.avm1Movies.streamFrames()) : 0;
   }
 
   /** `dt` recorded, and the lower median of the recent intervals; 0 until there are a few. */

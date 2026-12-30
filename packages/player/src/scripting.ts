@@ -88,6 +88,7 @@ import {
   playerNatives,
 } from "./playerglobal/index.js";
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
+import { Avm1Movies } from "./scripting/avm1-movies.js";
 import { playState, putState, showState } from "./scripting/button-states.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
@@ -164,6 +165,8 @@ export class Scripting {
   readonly hostEvents = new HostEvents(this);
   /** What Loaders asked for, till the frame it comes in. */
   readonly loads = new Loads(this);
+  /** The AVM1 movies its Loaders hold. */
+  readonly avm1Movies = new Avm1Movies(this);
   /** The LoaderInfo of each SWF and image. */
   readonly loaderInfos: LoaderInfos;
   /** The clocks, getTimer's, and the timers that fire by them. */
@@ -835,7 +838,7 @@ export class Scripting {
   halt(): void {
     this.halted = true;
     stopAllSounds(this);
-    this.loads.haltAvm1();
+    this.avm1Movies.halt();
     this.workers.stopAll();
   }
 
@@ -862,7 +865,7 @@ export class Scripting {
     this.stopped.abort();
     this.gameInputs?.destroy();
     this.captureSession.destroy();
-    this.loads.destroyAvm1();
+    this.avm1Movies.destroy();
     this.workers.stopAll();
     this.code.recorder?.drop();
     this.localConnections.destroy(this);
@@ -1095,7 +1098,7 @@ export class Scripting {
     }
 
     // Then the loaded AVM1 movies' Stage.onResize (Flash Player 32).
-    this.loads.stageResized();
+    this.avm1Movies.stageResized();
   }
 
   /** A script's scale mode, one of AS3's names: the host lays the stage out again for a new one. */

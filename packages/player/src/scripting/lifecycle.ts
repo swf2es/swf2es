@@ -559,7 +559,7 @@ export class Lifecycle {
       if (o instanceof MovieClip) {
         o.playing = false;
         if (o.avm1Root) {
-          this.s.loads.stopAvm1Capture(o);
+          this.s.avm1Movies.stopCapture(o);
         }
       }
 

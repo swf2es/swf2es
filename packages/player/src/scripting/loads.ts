@@ -6,82 +6,26 @@
 // LoaderInfo of each, the main SWF's too.
 import { definesImports, fileAttributes, isAs3, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
-import { Avm1 } from "../avm1/avm1.js";
-import type { StageHost } from "../avm1/globals/Stage.js";
-import { getUrlNavigate } from "../avm1/host.js";
-import { Avm1Imports, type Gathered } from "../avm1/imports.js";
+import type { Avm1 } from "../avm1/avm1.js";
+import type { Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, hasUndecoded, imageFormat } from "../bitmap/images.js";
 import { jpegXrArea } from "../bitmap/jpegxr-file.js";
-import { type Container, MovieClip, rootOf, unloads } from "../display/display.js";
+import { type Container, MovieClip, unloads } from "../display/display.js";
 import { type BitmapPixels, type Library, readLibrary } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
-import { LoadedAvm1Input } from "../input/avm1.js";
-import {
-  type SoundHost,
-  sharedMixerOf,
-  stopTimelineSounds,
-  streamFrames,
-  warmAudioFor,
-} from "../media/sounds.js";
+import { warmAudioFor } from "../media/sounds.js";
 import { type Pieces, piecesOf } from "../pieces.js";
 import type { Scripting } from "../scripting.js";
-import type { StageScaleMode } from "../stage.js";
-import { loadedSandbox, originOf, queryParameters } from "../urls.js";
+import { originOf, queryParameters } from "../urls.js";
 import { dispatchEvent } from "./events.js";
+import type { Load } from "./load.js";
 import { NO_BYTES, NO_PARAMETERS } from "./loader-infos.js";
 import { errorText, fetchRequest } from "./requests.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
-
-/**
- * A load a Loader asked for. Its SWF's code is compiled and linked as
- * the bytes come, off the frame; what it then does on the display list
- * waits for a frame, as `ready`, or is the error it ended in.
- */
-interface Load {
-  loader: AsObject;
-  /** The Loader's count of requests when this was asked: an older one was closed or replaced, and does nothing. */
-  generation: number;
-  /** The URL asked for, resolved; null for a load from bytes, which told its progress in the call. */
-  url: string | null;
-  bytes: Uint8Array;
-  status: number;
-  /** Whether a redirect led to its response, which its status event tells. */
-  redirected: boolean;
-  /** What the content's frame does: it returns what the frame's end does, INIT and COMPLETE. */
-  ready: (() => () => void) | null;
-  /** The IOErrorEvent text the load ended in, as Flash words one. */
-  failed: string | null;
-  /** Whether it failed after its bytes came, as content of no type Flash knows. */
-  arrived: boolean;
-  /** The application domain its code loads into, as the Loader's context chose it when asked. */
-  domain: avm2.Domain;
-  /** The LoaderContext's parameters, which take the place of the URL's query; null when it set none. */
-  parameters: ReadonlyMap<string, string> | null;
-  /** The SWF, where the call read it already (a load from bytes), or once read. */
-  swf: Swf | null;
-  /** Whether the host tells its response as it comes (FetchProgress), not whole at the end. */
-  streamed: boolean;
-  /** The bytes told so far, after OPEN; -1 before it, and for a load from bytes. */
-  told: number;
-  /** Whether all its bytes have come, and whether its LoaderInfo has been told what they are. */
-  whole: boolean;
-  known: boolean;
-  /**
-   * Whether its first bytes were looked at for an ActionScript 3 SWF, whose
-   * domain's revival starts then (Code.reviveEarly), and those that came
-   * before there were enough to.
-   */
-  looked: boolean;
-  head: Uint8Array | null;
-  /** Tells piecesOf the response has come or failed, for its last word. */
-  end: ((whole: boolean) => void) | null;
-  /** The instance name the call took, which a SWF's root gets as it is made (begin). */
-  name: string;
-}
 
 /**
  * An AVM1 movie a loadBytes made, for the end of a frame: Flash makes its
@@ -99,42 +43,7 @@ interface Avm1Load {
   imports: Gathered[];
 }
 
-const NO_SOUND_HOSTS: SoundHost[] = [];
-
-/**
- * An AVM1 movie its Loader let go of, until it goes (Loads.unloadedAvm1):
- * then kept "listening" without an unload handler, or "sending" with one,
- * its connections closed, until its sends are delivered.
- */
-interface UnloadedAvm1 {
-  vm: Avm1;
-  state: "play" | "played" | "unload" | "listening" | "sending";
-}
-
 export class Loads {
-  /** Only loaded AVM1 movies enter this map; ordinary AS3 players create no AVM1 runtime. */
-  private readonly avm1Movies = new Map<MovieClip, { vm: Avm1; first: Swf | null }>();
-  /**
-   * Movies unloaded and not yet let go of, which Flash Player 32 lets go
-   * of at the frame's end, their LocalConnections' names and their sounds'
-   * channels held until then. One unloaded before the frame's AVM1 has
-   * played (in ENTER_FRAME, or a timer due at the frame) plays it
-   * ("play"), its unload handlers never run; one unloaded after
-   * ("unload"), or between frames (a mouse event, a timer shorter than a
-   * frame), runs its clips' unload handlers as it goes, at the frame's end,
-   * or as the next frame starts. One with an interval or a timeout to come,
-   * which unloadAndStop clears first, does neither, wherever it is
-   * unloaded. A movie with no unload handler anywhere in it whose
-   * LocalConnections still listen or send is then kept for them
-   * ("listening", Avm1.unloadFromLoader), as Flash keeps it, until neither
-   * holds (keeps); one with a handler and sends still to deliver, until they
-   * are ("sending", Avm1.closeForSends).
-   */
-  private readonly unloadedAvm1: UnloadedAvm1[] = [];
-  /** Whether the frame's AVM1 has played, from then until the next frame starts. */
-  private avm1Ticked = false;
-  /** The stage the loaded movies' Stage reads and sets, once one is loaded. */
-  private stage: StageHost | null = null;
   /** Loads asked for and not yet completed, in order; each prepared after the one before it. */
   private readonly loads: Load[] = [];
   /**
@@ -155,210 +64,6 @@ export class Loads {
   readonly frameEnds: (() => void)[] = [];
 
   constructor(private readonly s: Scripting) {}
-
-  /** A frame starts: the movies unloaded since the last one ended go. */
-  beginAvm1Frame(): void {
-    this.avm1Ticked = false;
-    this.releaseUnloadedAvm1();
-  }
-
-  tickAvm1(): void {
-    this.avm1Ticked = true;
-    if (this.avm1Movies.size === 0 && this.unloadedAvm1.length === 0) {
-      return;
-    }
-
-    for (const [root, movie] of this.avm1Movies) {
-      if (movie.first) {
-        const swf = movie.first;
-        movie.first = null;
-        root.fresh = false;
-        movie.vm.startScripts(swf);
-      } else {
-        movie.vm.tick(this.s.frameRate);
-      }
-    }
-
-    for (const movie of this.unloadedAvm1) {
-      if (movie.state === "play") {
-        movie.state = "played";
-        movie.vm.tick(this.s.frameRate);
-      }
-    }
-  }
-
-  /** Between frames: the AVM1 movies' timers, which wait as AS3's do while a frame is held. */
-  lookAtAvm1Timers(): void {
-    if (this.s.timers.held) {
-      return;
-    }
-
-    for (const movie of this.avm1Movies.values()) {
-      movie.vm.lookAtTimers();
-    }
-  }
-
-  /**
-   * The frame over: the movies unloaded in it go, or, listening, are kept
-   * stopped; those kept go once nothing keeps them.
-   */
-  releaseUnloadedAvm1(): void {
-    if (this.unloadedAvm1.length === 0) {
-      return;
-    }
-
-    const batch = this.unloadedAvm1.splice(0);
-    let next = 0;
-    try {
-      while (next < batch.length && !this.s.destroyed) {
-        this.releaseUnloaded(batch[next++]);
-      }
-    } finally {
-      // What a throw, or a handler that had the host destroy the player, left: gone now.
-      for (const movie of batch.slice(next)) {
-        movie.vm.destroy(false);
-      }
-    }
-  }
-
-  /**
-   * An unloaded movie at the frame's end. One with an unload handler (as it
-   * is now, its last frame played) runs it and goes, though not before its
-   * sends are delivered, as Flash delivers one its onUnload makes (adl, the
-   * projector); one without is kept while it listens or sends.
-   */
-  private releaseUnloaded(movie: UnloadedAvm1): void {
-    const vm = movie.vm;
-    if (movie.state === "listening" || movie.state === "sending") {
-      if (this.keeps(vm)) {
-        this.unloadedAvm1.push(movie);
-      } else {
-        vm.destroy(false);
-      }
-
-      return;
-    }
-
-    const handled = vm.hasUnloadHandler();
-    try {
-      if (handled && movie.state === "unload") {
-        vm.runUnloadHandlers();
-      }
-    } catch (error) {
-      // As the movie's own errors go: AVM1 has no event for them.
-      this.s.tellHost(error);
-    }
-
-    if (this.s.destroyed || !this.keeps(vm) || (handled && vm.localPending === 0)) {
-      vm.destroy(false);
-      return;
-    }
-
-    if (handled) {
-      movie.state = "sending";
-      vm.closeForSends();
-    } else {
-      movie.state = "listening";
-      vm.unloadFromLoader();
-    }
-
-    this.unloadedAvm1.push(movie);
-  }
-
-  /** The stage resized in noScale: each loaded movie's Stage.onResize. */
-  stageResized(): void {
-    for (const movie of [...this.avm1Movies.values()]) {
-      movie.vm.stageResized();
-    }
-  }
-
-  /** The stage as a loaded movie's Stage has it: this player's, one for every movie. */
-  private avm1Stage(): StageHost {
-    if (this.stage === null) {
-      const s = this.s;
-      this.stage = {
-        get stageWidth() {
-          return s.stageWidth;
-        },
-        get stageHeight() {
-          return s.stageHeight;
-        },
-        get scaleMode() {
-          return s.stageScaleMode;
-        },
-        set scaleMode(mode: string) {
-          s.setStageScaleMode(mode as StageScaleMode);
-        },
-        get align() {
-          return s.stageAlign;
-        },
-        set align(align: string) {
-          s.setStageAlign(align);
-        },
-        get showMenu() {
-          return s.showDefaultContextMenu;
-        },
-        set showMenu(show: boolean) {
-          s.showDefaultContextMenu = show;
-        },
-      };
-    }
-
-    return this.stage;
-  }
-
-  /** The loaded movies' sounds, which play under this player's mixer, those unloaded in the frame among them. */
-  avm1SoundHosts(): SoundHost[] {
-    if (this.avm1Movies.size === 0 && this.unloadedAvm1.length === 0) {
-      return NO_SOUND_HOSTS;
-    }
-
-    return [...this.avm1Movies.values(), ...this.unloadedAvm1].map((movie) => movie.vm.sounds);
-  }
-
-  streamFrames(): number {
-    if (this.avm1Movies.size === 0) {
-      return 0;
-    }
-
-    let frames = 0;
-    for (const movie of this.avm1Movies.values()) {
-      frames = Math.max(frames, streamFrames(movie.vm.sounds));
-    }
-
-    return frames;
-  }
-
-  /** The AVM1 movies' SharedObjects written, as the page may be going. */
-  saveAvm1SharedObjects(): void {
-    for (const movie of [...this.avm1Movies.values(), ...this.unloadedAvm1]) {
-      movie.vm.saveSharedObjects();
-    }
-  }
-
-  /**
-   * Whether an unloaded movie is kept: while it listens or has a send to
-   * deliver, as Flash keeps it; never once its script stopped it for good.
-   */
-  private keeps(vm: Avm1): boolean {
-    return !vm.stopped && (vm.localPending > 0 || this.s.localConnections.listening(vm));
-  }
-
-  /** The AVM1 movies stopped with the movie that loaded them (Scripting.halt). */
-  haltAvm1(): void {
-    for (const movie of [...this.avm1Movies.values(), ...this.unloadedAvm1]) {
-      movie.vm.halted = true;
-    }
-  }
-
-  destroyAvm1(): void {
-    for (const movie of [...this.avm1Movies.values(), ...this.unloadedAvm1.splice(0)]) {
-      movie.vm.destroy(false);
-    }
-
-    this.avm1Movies.clear();
-    this.s.avm1Input = null;
-  }
 
   /**
    * The domain a load goes into: the LoaderContext's applicationDomain, or
@@ -484,12 +189,12 @@ export class Loads {
    * whose images the decoder refuses ends in IOError #2124 there instead.
    */
   private requestAvm1(load: Load, swf: Swf): void {
-    const library = this.avm1Library(swf, load.domain);
+    const library = this.s.avm1Movies.library(swf, load.domain);
     const pending: Avm1Load = {
       load,
       swf,
       library,
-      movie: this.avm1Movie(library, load.name),
+      movie: this.s.avm1Movies.object(library, load.name),
       ready: false,
       failed: false,
       imports: [],
@@ -503,11 +208,11 @@ export class Loads {
     }
 
     const gathered = imports
-      ? this.avm1Imports(swf, this.s.loaderInfos.of(load.loader).$loaderURL ?? this.s.url).then(
-          (found) => {
+      ? this.s.avm1Movies
+          .imports(swf, this.s.loaderInfos.of(load.loader).$loaderURL ?? this.s.url)
+          .then((found) => {
             pending.imports = found;
-          },
-        )
+          })
       : null;
     this.s.hostEvents.track(
       Promise.all([decodeImages(library, this.s.decodeImage), gathered, capture]).then(
@@ -520,47 +225,6 @@ export class Loads {
         },
       ),
     );
-  }
-
-  /**
-   * What an AVM1 SWF a Loader loads imports, at `url`: gathered by a VM's
-   * Avm1Imports of its own, as its clips are its VM's alone, the bytes
-   * read once with AS3's imports. Their URLs resolve where that VM's loads do.
-   */
-  private avm1Imports(swf: Swf, url: string): Promise<Gathered[]> {
-    if (!definesImports(swf)) {
-      return Promise.resolve([]);
-    }
-
-    return new Avm1Imports(
-      (at) => this.s.imports.read(at),
-      this.s.base ?? url,
-      this.s.decodeImage,
-      this.s.captureSession,
-      undefined,
-      (bytes, list) => findActions(this.s.codegen, this.s.moduleCache, bytes, list),
-      () => this.s.rt.swfVersion,
-    ).gather(swf, url);
-  }
-
-  /** An AVM1 SWF's library: its timelines play by themselves, with no AS3 objects but the root's. */
-  private avm1Library(swf: Swf, domain: avm2.Domain): Library {
-    const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
-    library.domain = domain;
-    warmAudioFor(this.s.audio, library);
-    return library;
-  }
-
-  /**
-   * An AVM1 SWF's root, not yet on its first frame, as AS3 sees it: an
-   * AVM1Movie, which is no InteractiveObject, so the pointer's hits on the
-   * movie's artwork go to its Loader; its own VM picks its buttons (input/avm1.ts).
-   */
-  private avm1Movie(library: Library, name: string): AsObject {
-    const root = new MovieClip(library.root, library);
-    root.avm1Root = true;
-    root.name = name;
-    return this.s.constructAs(root, this.s.rt.classNamed("flash.display::AVM1Movie"));
   }
 
   /** The AVM1 movies from bytes ready by the end of this frame, the last asked first. */
@@ -782,7 +446,7 @@ export class Loads {
    */
   settled(): Promise<void> {
     // A loaded AVM1 movie's own loads, as loadMovie and MovieClipLoader ask them, count too.
-    const movies = [...this.avm1Movies.values()].map((movie) => movie.vm.settled());
+    const movies = this.s.avm1Movies.settled();
     return Promise.all([this.preparing, ...this.s.hostEvents.asked, ...movies]).then(() => {});
   }
 
@@ -975,10 +639,10 @@ export class Loads {
     const swf = load.swf;
     if (!isAs3(swf)) {
       // An AVM1 SWF from a URL: its content comes as an AS3 SWF's does.
-      const library = this.avm1Library(swf, load.domain);
+      const library = this.s.avm1Movies.library(swf, load.domain);
       const [, imports] = await Promise.all([
         decodeImages(library, this.s.decodeImage),
-        this.avm1Imports(swf, load.url ?? this.s.loaderInfos.ownerUrl(load.loader)),
+        this.s.avm1Movies.imports(swf, load.url ?? this.s.loaderInfos.ownerUrl(load.loader)),
         this.s.captureSession.prepareActions(swf, library.actions),
         // Its module, if the swf2es command compiled it, for its VM as its scripts start.
         findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
@@ -1011,22 +675,12 @@ export class Loads {
     return () => this.complete(load, swf, library, run);
   }
 
-  /** A nested AVM1 movie can outlive the Loader subtree that unloadAndStop stops. */
-  stopAvm1Capture(root: MovieClip): void {
-    this.avm1Movies.get(root)?.vm.capture.destroy();
-  }
-
   /** A Loader's unload: a pending load dropped, its content out of the display list, its LoaderInfo empty, the Loader kept; stopped for good if `stop`, as unloadAndStop has it, else playing on as an orphan. */
   unload(loader: AsObject, stop = false): void {
     this.closeLoad(loader);
     const content: AsObject | null = loader.$content ?? null;
-    // unloadAndStop stops an AVM1 movie's sounds and timers at once, before the frame it may still play.
     if (stop && content) {
-      const movie = this.avm1Movies.get(content.$display);
-      if (movie) {
-        stopTimelineSounds(movie.vm.sounds);
-        movie.vm.rt.shared.timers.clear();
-      }
+      this.s.avm1Movies.stop(content.$display);
     }
 
     this.dropContent(loader);
@@ -1051,29 +705,7 @@ export class Loads {
     }
 
     if (content) {
-      const movie = this.avm1Movies.get(content.$display);
-      if (movie) {
-        this.avm1Movies.delete(content.$display);
-        // A final script turn may still run, even if the player never advances again.
-        movie.vm.capture.destroy();
-        // One with an interval or a timeout to come plays no more frames.
-        const timers = movie.vm.rt.shared.timers;
-        this.unloadedAvm1.push({
-          vm: movie.vm,
-          state:
-            movie.first !== null || timers.size > 0
-              ? "played"
-              : this.avm1Ticked
-                ? "unload"
-                : "play",
-        });
-        timers.clear();
-        this.s.avm1Input?.unloading(content.$display as MovieClip);
-        if (this.s.avm1Input?.remove(content.$display)) {
-          this.s.avm1Input = null;
-        }
-      }
-
+      this.s.avm1Movies.unload(content.$display);
       unloads.count++;
     }
 
@@ -1219,57 +851,10 @@ export class Loads {
       }
     } else {
       // Its scripts run in AVM1, sharing only the message broker and host services with AS3.
-      object = made ?? this.avm1Movie(library, load.name);
+      object = made ?? this.s.avm1Movies.object(library, load.name);
       root = object.$display;
       root.loaderInfo = info;
-      const s = this.s;
-      const vm = new Avm1(s.codegen, {
-        print: s.rt.print,
-        warnings: s.avm1Warnings,
-        // AVM1 has no event for it: the host's alone.
-        onUncaught: (error) => s.tellHost(error),
-        // One from bytes has the URL of the SWF that loaded it, not its LoaderInfo's
-        // [[DYNAMIC]] one: its _url, and its SharedObjects' path (Flash Player 32).
-        url: load.url ?? info.$loaderURL ?? s.url,
-        base: s.base ?? undefined,
-        fetch: s.fetch ?? undefined,
-        socket: s.socket ?? undefined,
-        audio: s.audio,
-        deviceFonts: s.deviceFonts,
-        mixer: sharedMixerOf(s),
-        captureSession: s.captureSession,
-        quality: s,
-        shownOn: s,
-        drawing: s,
-        scrolled: s.scrolled,
-        storage: s.storage,
-        fileHost: s.fileHost,
-        decodeImage: s.decodeImage,
-        decodeJpegXr: s.jpegXr.host,
-        externalInterface: s.externalInterface ?? undefined,
-        moduleCache: s.moduleCache,
-        // The page's base, as its loads take it, else its own URL.
-        navigate: getUrlNavigate(s.navigate, s.base ?? load.url ?? s.url),
-        fsCommand: s.fsCommand ?? undefined,
-        sendToUrl: s.sendToUrl,
-        allowNetworking: s.allowNetworking,
-        localConnections: s.localConnections,
-        deferLocal: (deliver) => s.hostEvents.deferLocal(deliver),
-        realTime: s.timers.realTime,
-        hostClock: s.timers.host,
-        platform: s.platform,
-        screenCapabilities: s.screenCapabilities,
-        debugger: s.rt.debugger,
-        // As Security.sandboxType asks of a loaded SWF: one from the network is remote.
-        sandboxType: loadedSandbox(s, load.url),
-        loadPolicyFile: s.loadPolicyFile ?? undefined,
-      });
-      vm.attach(swf, library, root, load.bytes.length, s.frameRate, this.avm1Stage(), false);
-      vm.installImports(library, imports, root);
-      this.avm1Movies.set(root, { vm, first: load.url === null ? swf : null });
-      s.avm1Input ??= new LoadedAvm1Input(s);
-      s.avm1Input.add(root, vm);
-      avm1 = vm;
+      avm1 = this.s.avm1Movies.play(load, swf, library, root, imports);
       root.enterFirstFrame();
     }
 
