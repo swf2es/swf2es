@@ -41,7 +41,6 @@ import {
 import type { Filters } from "../filters.js";
 import { type Geometries, samplesStage } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
-import { RAMP_BYTES, RAMP_COUNT, RAMP_STOPS, rampOf } from "../ramps.js";
 import { ROW_FLOATS, type Rows } from "../rows.js";
 import {
   ADD,
@@ -64,9 +63,10 @@ import {
   SMOOTH,
   SNAP,
 } from "../scene.js";
-import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
+import type { Textures } from "../textures.js";
 import { chainRuns } from "./filters.js";
-import { asRgba, LayerOutputs, LITTLE_ENDIAN, OUTPUT_BYTES } from "./layer-outputs.js";
+import { asRgba, LayerOutputs, OUTPUT_BYTES } from "./layer-outputs.js";
+import { fits, readable, TEXTURE_SIDE, TextureSources } from "./texture-sources.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -138,13 +138,6 @@ interface Destination extends RasterDestination {
   scratch?: Uint32Array;
 }
 
-/** A ramp built from its record (rampOf): its 256 texels, RGBA bytes, as of the texture's version. */
-interface BuiltRamp {
-  bytes: Uint8Array;
-  words: Uint32Array;
-  version: number;
-}
-
 export interface CpuBackendOptions extends RasterKernelOptions {
   /**
    * The largest target side it says it draws (Backend.textureLimit), in
@@ -192,18 +185,10 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * count is that of the masks pushed. The kernel holds the counts a sample
  * of its band (RasterKernel's mask).
  *
- * A gradient's ramp, a line of the lines' texture on the GPU, built there
- * from its record (Textures.addRamp), is built here from the same record
- * by rampOf, the GPU's entries byte for byte, and given to the kernel as a
- * texture of its own, 256 texels by 1, which the row's line reads the one
- * row of; a radial gradient's fill reads it at each sample's own place
- * (the kernel's RASTER_RADIAL).
- *
- * Alone, a texture's pixels stay its registry's. When a GPU shares the
- * registries it lets them go after upload, and the CPU can ask the owner
- * for them. The kernel keeps a copy by id, generation and version. The
- * instance let go of (release), the copies go with it, and the next draw
- * copies in what it names from the registry.
+ * Textures and gradients' ramps it reads as its registry holds them
+ * (texture-sources.ts), of which the kernel keeps copies. The instance let
+ * go of (release), the copies go with it, and the next draw copies in what
+ * it names from the registry.
  */
 export class CpuBackend implements Backend {
   /** The CPU resolves a grid of samples supplied by the view, without multisampling. */
@@ -270,6 +255,7 @@ export class CpuBackend implements Backend {
   private height = 0;
   private readonly kernel: RasterKernel;
   private readonly outputs: LayerOutputs;
+  private readonly sources: TextureSources;
   private readonly drains: boolean;
   private outlines: Float32Array | null = null;
   private segments = 0;
@@ -283,22 +269,6 @@ export class CpuBackend implements Backend {
   private readonly stage = new Float32Array(4);
   /** Owners to ask for pixels only after the whole plan passed the feature probe. */
   private readonly needed: number[] = [];
-  private sources: Textures | null = null;
-  private readonly load = (id: number): Uint8Array | null => {
-    const bytes = this.sources?.read(id)?.pixels;
-    return bytes instanceof Uint8Array ? bytes : null;
-  };
-  /** Only the registry owns these pixels once the snapshot ends. */
-  private readonly borrowed: number[] = [];
-  /**
-   * Only the registry the copies belong to. A WeakRef would keep each
-   * registry alive until a synchronous batch of draws yields.
-   */
-  private registry: WeakSet<Textures> | null = null;
-  /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
-  private readonly told: (RasterTexture | undefined)[] = [];
-  /** The ramps built from their records, by their textures' ids. */
-  private readonly ramps: (BuiltRamp | undefined)[] = [];
 
   /** The raster kernel's options among `options`: SwiftShader's 4 sub-pixel bits by default. */
   constructor(options: CpuBackendOptions = {}) {
@@ -311,6 +281,7 @@ export class CpuBackend implements Backend {
     this.drains = drainsRegistries;
     this.kernel = new RasterKernel(kernel);
     this.outputs = new LayerOutputs(this.kernel);
+    this.sources = new TextureSources(this.kernel, drainsRegistries);
   }
 
   /** A shared view needs the GPU to take the registry lists. */
@@ -358,7 +329,7 @@ export class CpuBackend implements Backend {
     this.outputs.release();
     this.outlines = null;
     this.segments = 0;
-    this.ramps.length = 0;
+    this.sources.release();
     this.kernel.release();
   }
 
@@ -829,7 +800,7 @@ export class CpuBackend implements Backend {
         }
       }
 
-      this.sources = textures;
+      this.sources.beginDraw(textures);
       return this.drawArgb(
         commands,
         scene,
@@ -851,18 +822,10 @@ export class CpuBackend implements Backend {
     } finally {
       // There may never be another draw to replace a filtered layer or
       // drain the registry's removals. Drop these references even on refusal.
-      this.sources = null;
       this.target = null;
       this.blend.rows = null;
       this.outputs.endDraw();
-      for (const id of this.borrowed) {
-        const texture = this.told[id];
-        if (texture) {
-          texture.pixels = null;
-        }
-      }
-      this.borrowed.length = 0;
-      textures.endReads();
+      this.sources.endDraw(textures);
     }
   }
 
@@ -1623,7 +1586,7 @@ export class CpuBackend implements Backend {
       }
 
       // A texture gone draws nothing, as on the GPU, which holds none for it then.
-      const texture = sampler & PLANE ? this.outputs.get(id) : this.textureOf(textures, id);
+      const texture = sampler & PLANE ? this.outputs.get(id) : this.sources.textureOf(textures, id);
       if (texture) {
         kernel.fill(
           data.positions,
@@ -1771,8 +1734,7 @@ export class CpuBackend implements Backend {
   /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
     this.release();
-    this.registry = null;
-    this.told.length = 0;
+    this.sources.forget();
     this.kernel.dispose();
   }
 
@@ -1784,16 +1746,7 @@ export class CpuBackend implements Backend {
    * of for one removed. Unless another backend takes them.
    */
   private take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
-    // A host can use the backend with another view. Its first texture
-    // can match every field of a cached one from the last view.
-    if (!this.registry?.has(textures)) {
-      if (this.registry) {
-        this.kernel.release();
-        this.ramps.length = 0;
-        this.told.length = 0;
-      }
-      this.registry = new WeakSet([textures]);
-    }
+    this.sources.follow(textures);
 
     // A companion CPU backend sees writes by version and removals through
     // Textures.share. Only the GPU may empty the lists the stage will use.
@@ -1813,7 +1766,7 @@ export class CpuBackend implements Backend {
     // Removed first: an id let go of and given to another texture since is in both lists.
     const removed = textures.removed;
     for (let k = 0; k < removed.length; k++) {
-      this.dropTexture(removed[k]);
+      this.sources.drop(removed[k]);
     }
 
     removed.length = 0;
@@ -1823,104 +1776,7 @@ export class CpuBackend implements Backend {
 
   /** A texture let go of by either a shared registry or the CPU's own. */
   dropTexture(id: number): void {
-    this.kernel.dropTexture(id);
-    this.told[id] = undefined;
-    this.ramps[id] = undefined;
-  }
-
-  /**
-   * A fill can reuse its descriptor after WebGL releases the upload.
-   * Keep the loader even if a filtered layer evicts the instance between
-   * the probe and the fill. The kernel can then reload or refuse the draw.
-   * Filter maps still need JS bytes in chainRuns.
-   */
-  private deferred(textures: Textures, id: number): boolean {
-    const texture = this.told[id];
-    if (!texture?.load) {
-      return false;
-    }
-
-    const data = textures.get(id);
-    return (
-      !!data?.recover &&
-      !data.ramp &&
-      data.fill === null &&
-      texture.width === data.width &&
-      texture.height === data.height &&
-      texture.version === textures.version(id) &&
-      texture.generation === textures.generation(id)
-    );
-  }
-
-  /**
-   * Texture `id` as the kernel takes it, its pixels where the registry holds
-   * them now, or for a ramp's record the ramp built from it; null for one
-   * that is gone.
-   */
-  private textureOf(textures: Textures, id: number): RasterTexture | null {
-    let texture = this.told[id];
-    if (texture && this.deferred(textures, id)) {
-      return texture;
-    }
-
-    const data = textures.read(id);
-    if (!data) {
-      return null;
-    }
-
-    if (!texture) {
-      texture = { id, generation: 0, version: 0, width: 0, height: 0, pixels: null, fill: 0 };
-      this.told[id] = texture;
-    }
-
-    texture.generation = textures.generation(id);
-    texture.version = textures.version(id);
-    if (!texture.pixels && data.pixels) {
-      this.borrowed.push(id);
-    }
-    texture.width = data.width;
-    texture.height = data.height;
-    texture.pixels = data.ramp
-      ? this.builtRamp(id, data.pixels as Uint8Array, texture.version)
-      : (data.pixels as Uint8Array | null);
-    // Retain no owner or upload bytes. After the draw, load can get
-    // the same version back should an instance be discarded mid-draw.
-    texture.load =
-      !this.drains && data.recover && !data.ramp && data.pixels ? this.load : undefined;
-    texture.fill = data.fill ?? 0;
-    return texture;
-  }
-
-  /**
-   * The ramp `record` holds, texture `id`'s as of `version`, as the 256
-   * texels the GPU builds of it: built by rampOf once a version, straight
-   * into the bytes as words where the machine is little-endian.
-   */
-  private builtRamp(id: number, record: Uint8Array, version: number): Uint8Array {
-    let ramp = this.ramps[id];
-    if (!ramp) {
-      const bytes = new Uint8Array(LINE_TEXELS * 4);
-      ramp = { bytes, words: new Uint32Array(bytes.buffer), version: -1 };
-      this.ramps[id] = ramp;
-    }
-
-    if (ramp.version !== version) {
-      ramp.version = version;
-      const { bytes, words } = ramp;
-      rampOf(record, words, LITTLE_ENDIAN);
-      if (!LITTLE_ENDIAN) {
-        // ARGB words there: each read before its bytes are written over it.
-        for (let i = 0; i < LINE_TEXELS; i++) {
-          const pixel = words[i];
-          bytes[i * 4] = pixel >>> 16;
-          bytes[i * 4 + 1] = pixel >>> 8;
-          bytes[i * 4 + 2] = pixel;
-          bytes[i * 4 + 3] = pixel >>> 24;
-        }
-      }
-    }
-
-    return ramp.bytes;
+    this.sources.drop(id);
   }
 
   /** The kernel's draw begun over, cleared to `clear`, premultiplied ARGB, with no fills. */
@@ -2034,7 +1890,7 @@ export class CpuBackend implements Backend {
         return false;
       }
       if (!texture.pixels && texture.fill === null && texture.recover) {
-        if (!this.deferred(textures, scene.texture[i])) {
+        if (!this.sources.deferred(textures, scene.texture[i])) {
           this.needed.push(scene.texture[i]);
         }
       } else if (!readable(texture)) {
@@ -2068,44 +1924,6 @@ export class CpuBackend implements Backend {
 
     return true;
   }
-}
-
-/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
-const TEXTURE_SIDE = 32767;
-
-/** Check before recovering any pixels, since a source may require a GPU readback. */
-function fits(texture: TextureData): boolean {
-  const { width, height } = texture;
-  return (
-    !texture.source &&
-    width >= 1 &&
-    height >= 1 &&
-    width <= TEXTURE_SIDE &&
-    height <= TEXTURE_SIDE &&
-    (texture.line === undefined || (width === LINE_TEXELS && height === 1))
-  );
-}
-
-/**
- * Whether the kernel reads `texture` from what its registry holds: bytes
- * for its size or one colour, within the kernel's limit, or a ramp's
- * record of 1 to RAMP_STOPS stops, which the backend builds the texels of.
- * A line is one of the lines' texture's only at its size, as it is added.
- */
-function readable(texture: TextureData): boolean {
-  const { width, height, pixels } = texture;
-  if (texture.ramp) {
-    return (
-      pixels instanceof Uint8Array &&
-      pixels.length >= RAMP_BYTES &&
-      pixels[RAMP_COUNT] >= 1 &&
-      pixels[RAMP_COUNT] <= RAMP_STOPS
-    );
-  }
-
-  return pixels
-    ? pixels instanceof Uint8Array && pixels.length >= width * height * 4
-    : texture.fill !== null;
 }
 
 /**
