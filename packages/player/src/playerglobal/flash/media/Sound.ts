@@ -31,7 +31,7 @@ import {
   stopChannel,
 } from "../../../media/sounds.js";
 import { dispatchEvent, hears } from "../../../scripting/events.js";
-import type { BytesProgress } from "../../../scripting/loads.js";
+import { type BytesProgress, requestBytes, streamError } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { requestGiven } from "../net/URLRequest.js";
 
@@ -458,7 +458,8 @@ export function soundNatives(s: Scripting): avm2.Natives {
           dispatchEvent(s, this as AsObject, s.progressEvent(loaded, total));
         },
       };
-      s.loads.requestBytes(
+      requestBytes(
+        s,
         source,
         abort.signal,
         ({ bytes, local }, url) => {
@@ -470,7 +471,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           sound.url = url;
           if (!bytes) {
             discardPending(sound);
-            dispatchEvent(s, this as AsObject, s.ioErrorEvent(s.loads.streamError(url, local)));
+            dispatchEvent(s, this as AsObject, s.ioErrorEvent(streamError(s, url, local)));
             return;
           }
 
@@ -506,7 +507,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           const completed = sound.clip.then(
             (clip) => {
               sound.length = clip.durationMs;
-              s.loads.deferHostEvent(() => {
+              s.hostEvents.defer(() => {
                 if (sound.generation === generation) {
                   dispatchEvent(s, this as AsObject, s.event("complete"));
                 }
@@ -514,18 +515,14 @@ export function soundNatives(s: Scripting): avm2.Natives {
             },
             () => {
               discardPending(sound);
-              s.loads.deferHostEvent(() => {
+              s.hostEvents.defer(() => {
                 if (sound.generation === generation) {
-                  dispatchEvent(
-                    s,
-                    this as AsObject,
-                    s.ioErrorEvent(s.loads.streamError(url, local)),
-                  );
+                  dispatchEvent(s, this as AsObject, s.ioErrorEvent(streamError(s, url, local)));
                 }
               });
             },
           );
-          s.loads.trackRequest(completed);
+          s.hostEvents.track(completed);
         },
         "content",
         progress,

@@ -1,5 +1,5 @@
 // LocalConnection's registry is shared by the VMs of one player. Deliveries
-// wait on the AS3 host's queue (Loads.deferLocal), or a standalone AVM1
+// wait on the AS3 host's queue (HostEvents.deferLocal), or a standalone AVM1
 // player's network queue: an idle registry does no frame work.
 
 export const LOCAL_MESSAGE_LIMIT = 40 * 1024;

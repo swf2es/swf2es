@@ -3,7 +3,7 @@
 // each made with its own SWF's library.
 import { isAs3, readImports, readSwf, type Swf, tags } from "@swf2es/format";
 import type { Character, Library } from "./display/timeline.js";
-import { resolve } from "./scripting/loads.js";
+import { resolve } from "./urls.js";
 
 /** An imported SWF, with its library. */
 export interface Imported {

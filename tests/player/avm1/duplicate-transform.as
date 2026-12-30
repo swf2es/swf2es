@@ -1,5 +1,5 @@
 // What duplicateMovieClip's copy reads for its scales and rotation
-// (docs/avm1.md, "Clip events"): those of the matrix it takes, whatever
+// (docs/avm1.md, "Clip events and buttons"): those of the matrix it takes, whatever
 // percentages the source was given, and what setting one of them then makes.
 // Matrices in 65536ths, rotations to a thousandth of a degree.
 function read(c) {

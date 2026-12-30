@@ -576,12 +576,12 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     /** The LoaderInfo of the SWF this is in; null off the display list. */
     // The stage's, and that of what is on the stage itself, tells the main SWF's but is an
-    // object of its own (Loads.stageLoaderInfo; adl's `stage-hits` case).
+    // object of its own (LoaderInfos.ofStage; adl's `stage-hits` case).
     get loaderInfo(): Value {
       const root = rootOf(this.$display);
       if (root === s.stage) {
         const main = s.root?.loaderInfo;
-        return main ? s.loads.stageLoaderInfo(main) : null;
+        return main ? s.loaderInfos.ofStage(main) : null;
       }
 
       return root?.loaderInfo ?? null;

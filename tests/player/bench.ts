@@ -204,7 +204,7 @@
 // each a new parent around 40 ellipses filled with gradients, into new
 // BitmapDatas of 580 by 600 with BlendMode.ADD, and reads a pixel of each:
 // draws that need their pixels on the CPU, of objects the automatic drawer
-// has not seen (docs/cpu-raster.md, "Trying the automatic drawer"). --parts
+// has not seen (docs/cpu-raster.md, "New objects"). --parts
 // P gives them P ellipses, --paint solid colours or a bitmap that changes
 // each frame (every eighth ellipse), --filtered K a glow to K of them, and
 // --kept draws the same object each time. --icons K adds K small ones a

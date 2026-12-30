@@ -108,17 +108,18 @@ export function copyPixels(
   // writable pixels after copy-on-write. A plain copy between
   // opaque stores moves whole words. A mask or a transparent destination
   // reads an opaque source at alpha 255, as a draw does.
-  const into = plain ? store.movedPixelsIn(d) : store.pixelsIn(d);
+  let into = plain ? store.movedPixelsIn(d) : store.pixelsIn(d);
   const raw = replaces && !store.transparent && source.holdsAlpha;
   store.holdsAlpha ||= raw;
   const pixels = source === store ? into : raw ? source.readable : source.drawable;
   const area = d.width * d.height;
-  if (
-    apart &&
-    store.movesPixels(into, replaces ? area >> MOVED_SHIFT : area) &&
-    copyPlaced(store, source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
-  ) {
-    return;
+  if (apart && store.movesPixels(into, replaces ? area >> MOVED_SHIFT : area)) {
+    if (copyPlaced(store, source, rect, dx, dy, mergeAlpha, alpha, ax, ay)) {
+      return;
+    }
+
+    // Refused, as rows past the module's width are: the store keeps the pixels elsewhere now.
+    into = store.pixelsIn(d);
   }
 
   if (moves) {
@@ -284,13 +285,14 @@ function copyTile(
 ): void {
   const { width, height } = rect;
   const to = { x: dx, y: dy, width, height };
-  const into = store.pixelsIn(to);
+  let into = store.pixelsIn(to);
   const pixels = source.readable;
-  if (
-    store.movesPixels(into, width * height) &&
-    copyPlaced(store, source, rect, dx, dy, true, source, 0, 0)
-  ) {
-    return;
+  if (store.movesPixels(into, width * height)) {
+    if (copyPlaced(store, source, rect, dx, dy, true, source, 0, 0)) {
+      return;
+    }
+
+    into = store.pixelsIn(to);
   }
 
   const stride = store.width;

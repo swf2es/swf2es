@@ -41,8 +41,6 @@ const crossCutting: Record<string, string> = {
     "keys and focus between an AS3 host and the AVM1 movies it loads: keyboard.ts, avm1.ts and AVM1's focus",
   "input/avm1-focus.test.ts":
     "one focus and one Selection across an AS3 host and its AVM1 movies: keyboard.ts, avm1.ts, Selection",
-  "scripting/avm1-movie.test.ts":
-    "AVM1 movies an AS3 Loader holds: loads.ts with sounds.ts, AVM1's Sound and Stage, and unloads",
   "avm1/callbacks.test.ts":
     "clips removed by what the player calls and by what the queue runs: timers.ts, loads, input and sockets",
   "avm1/super.test.ts":
@@ -63,6 +61,12 @@ const crossCutting: Record<string, string> = {
     "Matrix's invert and concat, which playerglobal has in AS3: as3/playerglobal/src/flash/geom/Matrix.as",
   "playerglobal/flash/utils/describeType.test.ts":
     "flash.utils.describeType, which playerglobal has in AS3: as3/playerglobal/src/flash/utils/describeType.as",
+  "scripting/avm1-loads.test.ts":
+    "AVM1 SWFs as Loaders' content: loads.ts, load-content.ts and avm1-movies.ts",
+  "scripting/evicted-domains.test.ts":
+    "loads into domains the compiler let go of: loads.ts, load-progress.ts and code.ts",
+  "scripting/load-images.test.ts":
+    "images as Loaders' content: loads.ts, load-content.ts and bitmap's decoders",
   "playerglobal/air-only.test.ts":
     "AIR's classes on the web and in AIR: playerglobal's marks, codegen's series, lookups by name",
 };

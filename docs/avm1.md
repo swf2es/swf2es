@@ -2810,7 +2810,7 @@ player's; the pointer reaches its buttons and clips by AVM1's rules
 through the parent's bridge, beside the host's own calls and callbacks,
 as the plug-in passed every movie's on; AS3 hears none of its
 fscommands, as in Flash. It has no levels, as Flash Player 32's projector
-traced it (`tests/unit/player/scripting/loads.test.ts`): its root is
+traced it (`tests/unit/player/scripting/avm1-loads.test.ts`): its root is
 `_root`, which is what it converts to and `targetPath` gives, its clips
 `_root.a.b` and `_target` `/a/b`; `_level0` and every `_levelN` are
 undefined, and the root has no `_parent`. Nothing loads into a level or
@@ -2846,7 +2846,7 @@ with a getter goes as the value it was put over, the getter never called
 its length, which AMF3 does not carry. Under an AS3 host, AS3's and its
 movies' deliveries share one queue, which delivers up to 16 a frame, so
 that a message a handler sends arrives in the same frame unless a chain
-keeps sending (`Loads.deferLocal`): Flash delivers as it polls, in real
+keeps sending (`HostEvents.deferLocal`): Flash delivers as it polls, in real
 time, which adl shows as a median of 10 to 25 a frame at 30 fps and
 Flash Player 32's projector as 2 to 4, so the tests trace no frame
 numbers for it. A standalone AVM1 player delivers on its network's

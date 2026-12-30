@@ -1,4 +1,4 @@
-// Which clips get an onLoad, and when (docs/avm1.md, "Clip events"): one
+// Which clips get an onLoad, and when (docs/avm1.md, "Clip events and buttons"): one
 // with clip actions as it enters its first frame, whoever assigned the
 // method and whenever; any other only as its registered class's, after all
 // its frame queued, and only an onLoad there as its constructor returned.

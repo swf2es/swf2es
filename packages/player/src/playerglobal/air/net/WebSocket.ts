@@ -95,7 +95,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
     c.transport?.close();
     c.transport = null;
     c.state = "closed";
-    s.loads.deferHostEvent(() => broken(o, c));
+    s.hostEvents.defer(() => broken(o, c));
   };
 
   const send = (c: Connection, opcode: number, bytes: Uint8Array) => {
@@ -207,7 +207,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
       };
       const host = s.webSocket;
       if (!host) {
-        s.loads.deferHostEvent(fail);
+        s.hostEvents.defer(fail);
         return;
       }
 
@@ -215,7 +215,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
         // AIR sends a URL's fragment in its request line; a browser refuses one.
         c.transport = host.connect(text.replace(/#.*$/s, ""), offered, {
           open: (protocol) =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (c.state !== "connecting") {
                 return;
               }
@@ -228,7 +228,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
               dispatchEvent(s, this, s.event("connect"));
             }),
           message: (data, isText) =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (c.state !== "open" && c.state !== "closing") {
                 return;
               }
@@ -242,7 +242,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
               dispatchEvent(s, this, s.rt.construct(cls, "websocketData", format, array));
             }),
           close: (code) =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (c.state === "connecting") {
                 fail();
                 return;
@@ -263,9 +263,9 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
                 dispatchEvent(s, this, s.event("close"));
               }
             }),
-          error: (failure) => s.loads.deferHostEvent(() => failed(failure)),
+          error: (failure) => s.hostEvents.defer(() => failed(failure)),
           certificateError: (proceed) =>
-            s.loads.deferHostEvent(() => {
+            s.hostEvents.defer(() => {
               if (c.state !== "connecting") {
                 proceed(false);
                 return;
@@ -288,7 +288,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
       } catch (e) {
         if ((e as { name?: unknown } | null)?.name === "SecurityError") {
           c.state = "failed";
-          s.loads.deferHostEvent(() =>
+          s.hostEvents.defer(() =>
             errorEvent(
               this,
               "flash.events::SecurityErrorEvent",
@@ -298,7 +298,7 @@ export function webSocketNatives(s: Scripting): avm2.Natives {
             ),
           );
         } else {
-          s.loads.deferHostEvent(fail);
+          s.hostEvents.defer(fail);
         }
       }
     }

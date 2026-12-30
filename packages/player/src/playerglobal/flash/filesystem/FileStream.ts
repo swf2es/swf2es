@@ -95,7 +95,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
 
     stream.$flushing = true;
     const generation = stream.$generation;
-    s.loads.deferHostEvent(() => {
+    s.hostEvents.defer(() => {
       // An open since has its own.
       if (stream.$generation !== generation) {
         return;
@@ -265,13 +265,13 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
       }
 
       if (loaded < bytes.length) {
-        s.loads.deferHostEvent(next);
+        s.hostEvents.defer(next);
       } else {
         done();
         event(stream, s.event("complete"));
       }
     };
-    s.loads.deferHostEvent(next);
+    s.hostEvents.defer(next);
   };
 
   class FileStreamNatives {
@@ -320,7 +320,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
       };
       if (at.mode === "read") {
         const bytes = contents(at.path);
-        s.loads.deferHostEvent(() => {
+        s.hostEvents.defer(() => {
           if (this.$generation !== generation) {
             return;
           }
@@ -339,7 +339,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
         fill(this, host?.read?.(at.path) ?? EMPTY);
       }
 
-      s.loads.deferHostEvent(() => {
+      s.hostEvents.defer(() => {
         if (this.$generation !== generation) {
           return;
         }
@@ -385,7 +385,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
       // An asynchronous stream says so on a later frame; a synchronous one says nothing.
       if (this.$async) {
         const generation = this.$generation;
-        s.loads.deferHostEvent(() => {
+        s.hostEvents.defer(() => {
           if (this.$generation === generation) {
             if (wrote) {
               outputProgress(this);

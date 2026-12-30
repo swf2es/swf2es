@@ -1,5 +1,5 @@
 // flash.display.LoaderInfo: what is known of a SWF or image, the main one's or a
-// Loader's; Loads.loaderInfo makes one and keeps its facts on it.
+// Loader's; LoaderInfos makes one and keeps its facts on it.
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 
@@ -71,7 +71,7 @@ export function loaderInfoNatives(s: Scripting): avm2.Natives {
     declare $typed: boolean;
     declare $image: ImageFacts | null;
     declare $url: string | null;
-    /** What `parameters` tells (Loads.loaderInfo): its LoaderContext's, its URL's query, or the main SWF's flashvars. */
+    /** What `parameters` tells (LoaderInfos): its LoaderContext's, its URL's query, or the main SWF's flashvars. */
     declare $params: ReadonlyMap<string, string>;
     /** The application domain its content loads into, as its load chose it; unset for the main SWF's. */
     declare $domain: avm2.Domain | undefined;

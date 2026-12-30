@@ -1,6 +1,7 @@
 // setInterval, setTimeout, clearInterval and clearTimeout (docs/avm1.md,
-// "Time"), as Ruffle's (https://github.com/ruffle-rs/ruffle)
-// core/src/timer.rs and avm1/globals.rs (create_timer) have them: MIT OR
+// "Time and the script timeout"), as Ruffle's
+// (https://github.com/ruffle-rs/ruffle) core/src/timer.rs and
+// avm1/globals.rs (create_timer) have them: MIT OR
 // Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 // The timers are the runtime's, the clock the player's: it tells the
 // runtime the time and has it look at them, some 60 times a second as
