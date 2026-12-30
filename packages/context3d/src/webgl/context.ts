@@ -37,6 +37,7 @@ import { Context3DError } from "../errors.js";
 
 import { configureBackBuffer, presentBackBuffer, unconfigureBackBuffer } from "./back-buffer.js";
 import { allocateBuffer, type BufferState, type VertexBinding } from "./buffers.js";
+import { constants, uploadConstants, writeConstants } from "./constants.js";
 import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import {
   allocateMultisample,
@@ -54,6 +55,7 @@ import {
   relinkForSamplerStates,
 } from "./programs.js";
 import { readBackBuffer } from "./readback.js";
+import { samplerOf } from "./samplers.js";
 import {
   BLEND_FUNCTIONS,
   DEPTH_FUNCTIONS,
@@ -90,29 +92,6 @@ function clearChannel(value: number): number {
 
 /** AGAL's wraps (clamp, repeat, clamp_u_repeat_v, repeat_u_clamp_v) as SAMPLER_WRAPS indices. */
 const WRAPS = [0, 3, 2, 1];
-
-interface Constants {
-  data: Float32Array;
-  bits: Uint32Array;
-  versions: Float64Array;
-  version: number;
-  writing: number;
-  /** How many, from the first, reach the last one ever set: those past it are still 0. */
-  used: number;
-}
-
-function constants(registers: number): Constants {
-  const data = new Float32Array(registers * 4);
-
-  return {
-    data,
-    bits: new Uint32Array(data.buffer),
-    versions: new Float64Array(registers),
-    version: 0,
-    writing: 0,
-    used: 0,
-  };
-}
 
 /**
  * An owned WebGL2 context, deliberately independent of the 2D renderer. Its members that are
@@ -172,13 +151,16 @@ export class WebGLContext3D implements Context3D {
   private floatTargets: boolean | undefined;
   private readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
   private textureMask = 0;
-  private readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
+  /** @internal */
+  readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
   // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
   /** @internal */
   readonly samplerStates = new Uint8Array(16);
-  private anisotropy: EXT_texture_filter_anisotropic | null | undefined;
+  /** @internal */
+  anisotropy: EXT_texture_filter_anisotropic | null | undefined;
   private s3tc: WEBGL_compressed_texture_s3tc | null | undefined;
-  private maxAnisotropy = 1;
+  /** @internal */
+  maxAnisotropy = 1;
   /** @internal */
   readonly vertices: (VertexBinding | null)[] = new Array(VERTEX_SLOTS).fill(null);
   private enabledAttributes = 0;
@@ -1057,7 +1039,7 @@ export class WebGLContext3D implements Context3D {
     this.texturesApplied[0] = 0;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, state.handle);
-    gl.bindSampler(0, this.sampler(0));
+    gl.bindSampler(0, samplerOf(this, 0));
     gl.bindVertexArray(this.vao);
     gl.useProgram(program.handle);
     if (texture.cube) {
@@ -1129,7 +1111,7 @@ export class WebGLContext3D implements Context3D {
     }
 
     this.copyProgram(texture.cube);
-    this.sampler(0);
+    samplerOf(this, 0);
     this.drawState.forget();
     this.texturesApplied[0] = 0;
     const target = allocateMultisample(
@@ -1616,58 +1598,6 @@ export class WebGLContext3D implements Context3D {
     }
   }
 
-  private sampler(index: number): WebGLSampler {
-    let sampler = this.samplers[index];
-    if (!sampler) {
-      const gl = this.gl;
-      sampler = gl.createSampler();
-      if (!sampler) {
-        throw new Context3DError("operation", "Context3D experiment: cannot create sampler");
-      }
-
-      const mode = (index >>> 2) & 7;
-      const linear = mode !== 0;
-      const filter = linear ? gl.LINEAR : gl.NEAREST;
-      let minFilter: number = filter;
-      switch (index >>> 5) {
-        case 1:
-          minFilter = linear ? gl.LINEAR_MIPMAP_NEAREST : gl.NEAREST_MIPMAP_NEAREST;
-          break;
-        case 2:
-          minFilter = linear ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_LINEAR;
-          break;
-      }
-      gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, minFilter);
-      gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, filter);
-      if (mode > 1) {
-        if (this.anisotropy === undefined) {
-          this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
-          if (this.anisotropy) {
-            this.maxAnisotropy = gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-          }
-        }
-
-        if (this.anisotropy) {
-          gl.samplerParameterf(
-            sampler,
-            this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
-            Math.min(1 << (mode - 1), this.maxAnisotropy),
-          );
-        }
-      }
-      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, index & 1 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, index & 2 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-      gl.samplerParameteri(
-        sampler,
-        gl.TEXTURE_WRAP_R,
-        (index & 3) === 3 ? gl.REPEAT : gl.CLAMP_TO_EDGE,
-      );
-      this.samplers[index] = sampler;
-    }
-
-    return sampler;
-  }
-
   setProgram(program: Program3D | null): void {
     this.alive();
     if (!program) {
@@ -1748,25 +1678,8 @@ export class WebGLContext3D implements Context3D {
 
   setConstants(stage: ProgramType, first: number, values: ArrayLike<number>, count: number): void {
     this.alive();
-    const dest = stage === "vertex" ? this.vertexConstants : this.fragmentConstants;
-    range(first, count, dest.data.length / 4);
-    range(0, count * 4, values.length);
-
-    dest.writing++;
-    if (count) {
-      dest.used = Math.max(dest.used, first + count);
-    }
-    try {
-      for (let i = 0; i < count * 4; i++) {
-        dest.data[first * 4 + i] = values[i];
-      }
-    } finally {
-      // Source getters can draw, nest setters or throw after partially writing the bank.
-      dest.writing--;
-      if (count) {
-        dest.versions.fill(++dest.version, first, first + count);
-      }
-    }
+    const bank = stage === "vertex" ? this.vertexConstants : this.fragmentConstants;
+    writeConstants(bank, first, values, count);
   }
 
   draw(indices: Buffer3D, first: number, triangles: number): void {
@@ -1952,7 +1865,7 @@ export class WebGLContext3D implements Context3D {
       if (!this.texturesApplied[slot]) {
         gl.activeTexture(gl.TEXTURE0 + slot);
         gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, resource.handle);
-        gl.bindSampler(slot, this.sampler(this.samplerStates[slot]));
+        gl.bindSampler(slot, samplerOf(this, this.samplerStates[slot]));
         this.texturesApplied[slot] = 1;
       }
       if (resource.base !== base) {
@@ -1974,7 +1887,13 @@ export class WebGLContext3D implements Context3D {
     if (this.vertexConstants.writing || state.vertexVersion !== this.vertexConstants.version) {
       const { data, used } = this.vertexConstants;
       if (!state.vertexBank) {
-        this.uniforms(state.vertex, this.vertexConstants, state.vertexVersions, state.vertexValues);
+        uploadConstants(
+          gl,
+          state.vertex,
+          this.vertexConstants,
+          state.vertexVersions,
+          state.vertexValues,
+        );
       } else if (used) {
         gl.uniform4fv(state.vertexBank, data, 0, used * 4);
       }
@@ -1984,7 +1903,8 @@ export class WebGLContext3D implements Context3D {
       this.fragmentConstants.writing ||
       state.fragmentVersion !== this.fragmentConstants.version
     ) {
-      this.uniforms(
+      uploadConstants(
+        gl,
         state.fragment,
         this.fragmentConstants,
         state.fragmentVersions,
@@ -2048,51 +1968,6 @@ export class WebGLContext3D implements Context3D {
     }
 
     return base;
-  }
-
-  private uniforms(
-    locations: (WebGLUniformLocation | null)[],
-    bank: Constants,
-    previous: Float64Array,
-    values: Uint32Array,
-  ): void {
-    let first = -1;
-    for (let i = 0; i < locations.length; i++) {
-      if (locations[i] && (bank.writing || previous[i] !== bank.versions[i])) {
-        const offset = i * 4;
-        const a = bank.bits[offset];
-        const b = bank.bits[offset + 1];
-        const c = bank.bits[offset + 2];
-        const d = bank.bits[offset + 3];
-        const fresh = previous[i] < 0;
-        previous[i] = bank.versions[i];
-        // Compare float32 bits so signed zero and NaN payloads keep reaching GL unchanged.
-        if (
-          fresh ||
-          values[offset] !== a ||
-          values[offset + 1] !== b ||
-          values[offset + 2] !== c ||
-          values[offset + 3] !== d
-        ) {
-          if (first < 0) {
-            first = i;
-          }
-          values[offset] = a;
-          values[offset + 1] = b;
-          values[offset + 2] = c;
-          values[offset + 3] = d;
-          continue;
-        }
-      }
-
-      if (first >= 0) {
-        this.gl.uniform4fv(locations[first], bank.data, first * 4, (i - first) * 4);
-        first = -1;
-      }
-    }
-    if (first >= 0) {
-      this.gl.uniform4fv(locations[first], bank.data, first * 4, (locations.length - first) * 4);
-    }
   }
 
   read(width = this.width, height = this.height): Uint8Array {
