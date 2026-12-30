@@ -490,7 +490,8 @@ export function movieClipClass(
 
     const instance = avm1.stringOf(args[0], version);
     const depth = avm1.toNumber(args[1], version) | 0;
-    return give(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
+    const child = movie.createEmptyMovieClip(clip, instance, depth);
+    return child === null ? undefined : (give(child) ?? undefined);
   });
   // Its place in whole pixels; a SWF 8 gets the field back, an earlier one nothing. The
   // depth is cast as Rust casts it, saturating (Ruffle).
@@ -501,7 +502,7 @@ export function movieClipClass(
     const [x, y, width, height] = args.slice(2, 6).map((a) => avm1.toNumber(a, version) | 0);
     const field = movie.createTextField(clip, instance, depth, [x, y, width, height]);
     // By the clip's SWF, whichever's code asks (Flash Player 32).
-    return movie.swfOf(clip).version < 8 ? undefined : (give(field) ?? undefined);
+    return movie.swfOf(clip).version < 8 || field === null ? undefined : (give(field) ?? undefined);
   });
   return { constr, proto };
 }

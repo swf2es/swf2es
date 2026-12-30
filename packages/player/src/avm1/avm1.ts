@@ -730,7 +730,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** createEmptyMovieClip (clips.ts). */
-  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject {
+  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject | null {
     return this.scriptClips.createEmptyMovieClip(parent, instance, depth);
   }
 
@@ -740,7 +740,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     instance: string,
     depth: number,
     rect: [number, number, number, number],
-  ): DisplayObject {
+  ): DisplayObject | null {
     return this.scriptClips.createTextField(parent, instance, depth, rect);
   }
 
@@ -776,11 +776,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return character.late || character.pixels ? symbolStore(character, true) : null;
   }
 
-  /** attachBitmap: `store` shown in `parent` at AVM1 depth `depth`, as a bitmap with no AVM1 object of its own. */
+  /** attachBitmap: `store` shown in `parent` at AVM1 depth `depth` (clips.ts). */
   attachBitmap(parent: MovieClip, store: BitmapStore, depth: number, smoothing: boolean): void {
     const bitmap = new BitmapObject(store);
     bitmap.smoothing = smoothing;
-    parent.placeAtDepth(bitmap, (depth + DEPTH_BIAS) | 0);
+    this.scriptClips.placeBitmap(parent, bitmap, (depth + DEPTH_BIAS) | 0);
   }
 
   /** The stage a clip is on, which flash.geom.Transform measures to. */

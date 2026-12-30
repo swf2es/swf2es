@@ -1592,7 +1592,12 @@ the corpus, where it is not what Ruffle does:
   the init object's come before the `construct` events, so that an
   `onConstruct` sees them only there. Its `initialize` events wait in the
   queue. Ruffle runs neither event for such a clip, and `onConstruct`
-  only for `createEmptyMovieClip`'s. `attachMovie`, like
+  only for `createEmptyMovieClip`'s. Until its constructor has returned
+  nothing a script does takes it, or a clip it is in, off the display
+  list: `this.removeMovieClip()` in an `onConstruct` does nothing, nor
+  does an `attachMovie`, a `duplicateMovieClip` or the like onto its
+  depth, which gives undefined (Flash Player 32 at SWF 6 to 10; a
+  timeline's clip goes as at any other time). `attachMovie`, like
   `duplicateMovieClip`, gives a SWF 5 nothing back.
 - `onConstruct` runs for the timeline's clips too, one MovieClip's
   prototype has also for those of no class and no clip actions, but not
@@ -3047,8 +3052,8 @@ AVM1, so nothing is expected from it.
 - **Events.** A constructor's throw ends the actions that called
   `attachMovie` in Flash, and here it goes on; a class registered by a
   SWF 5's code is taken by a SWF 6's clips here, and by none in Flash
-  Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
-  there and removes it here. The constructions that wait as a function
+  Player 32; a goto that takes away the clip a script is making, or one
+  it is in, leaves it there in Flash, and takes it here. The constructions that wait as a function
   of the SWF's returns also run as `unloadMovie`, `loadMovie`,
   `loadVariables` and `getURL` do, called as methods, in Flash Player 32,
   but not as `removeMovieClip`, `stop` or `gotoAndPlay` do: with

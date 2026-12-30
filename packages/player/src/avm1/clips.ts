@@ -9,6 +9,7 @@
 import { ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import {
+  type BitmapObject,
   Container,
   construct,
   type DisplayObject,
@@ -43,14 +44,33 @@ export function constructBlocks(native: ClipNative): number[] {
 export class ScriptClips {
   /** The display object a script is making, which it constructs itself; its children are the timeline's. */
   scripted: DisplayObject | null = null;
+  /** The objects scripts are making, from their placing until they are constructed, the last one made last. */
+  private readonly making: DisplayObject[] = [];
 
   constructor(private readonly movie: Avm1) {}
+
+  /**
+   * Whether `d` is, or holds, an object a script is still making, which
+   * nothing a script does takes off the display list: a removal of it does
+   * nothing, nor does what would take its depth (Flash Player 32).
+   */
+  private held(d: DisplayObject | undefined): boolean {
+    for (const made of this.making) {
+      for (let at: DisplayObject | null = made; at !== null; at = at.parent) {
+        if (at === d) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
 
   /**
    * attachMovie: the character `name` finds from `parent`'s SWF
    * (Avm1Swf.lookup) placed in `parent` at AVM1 depth `depth` as
    * `instance`, made as a script makes one; null where there is no such
-   * character or the depth is out of range.
+   * character, the depth is out of range or what is there stays (held).
    */
   attachMovie(
     parent: MovieClip,
@@ -81,19 +101,35 @@ export class ScriptClips {
     return this.scriptPlace(parent, child, character, instance, timelineDepth, init);
   }
 
-  /** createEmptyMovieClip: an empty clip in `parent` at AVM1 depth `depth` as `instance`. */
-  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject {
+  /**
+   * attachBitmap: `bitmap` in `parent` at timeline depth `depth`, with no
+   * AVM1 object of its own; null where what is there stays (held).
+   */
+  placeBitmap(parent: MovieClip, bitmap: BitmapObject, depth: number): DisplayObject | null {
+    if (this.held(parent.depths.get(depth))) {
+      return null;
+    }
+
+    parent.placeAtDepth(bitmap, depth);
+    return bitmap;
+  }
+
+  /**
+   * createEmptyMovieClip: an empty clip in `parent` at AVM1 depth `depth` as
+   * `instance`; null where what is there stays (held).
+   */
+  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject | null {
     const child = new MovieClip(EMPTY_TIMELINE, parent.library, "script");
     return this.scriptPlace(parent, child, null, instance, (depth + DEPTH_BIAS) | 0, null);
   }
 
-  /** createTextField: an empty field in `parent` at AVM1 depth `depth` as `instance`. */
+  /** createTextField: an empty field in `parent` at AVM1 depth `depth` as `instance`, null as createEmptyMovieClip's. */
   createTextField(
     parent: MovieClip,
     instance: string,
     depth: number,
     [x, y, width, height]: [number, number, number, number],
-  ): DisplayObject {
+  ): DisplayObject | null {
     const field = new TextObject(null, true, parent.library);
     field.width = width;
     field.height = height;
@@ -105,8 +141,8 @@ export class ScriptClips {
    * duplicateMovieClip and CloneSprite: a new one of `d`'s character, or an
    * empty clip or field for a script's, beside it at timeline depth `depth` as
    * `name`, with its matrix, colour and clip actions, and what a script drew
-   * in it (Flash Player 32); null where `d` has no clip for a parent or the
-   * depth is out of range.
+   * in it (Flash Player 32); null where `d` has no clip for a parent, the
+   * depth is out of range or what is there stays (held).
    */
   duplicate(
     d: DisplayObject,
@@ -164,7 +200,8 @@ export class ScriptClips {
 
   /**
    * removeMovieClip and RemoveSprite: `d` removed, where it is at a depth
-   * code of `version` removes from (a timeline's clip swapped there too).
+   * code of `version` removes from (a timeline's clip swapped there too)
+   * and is not being made (held).
    */
   remove(d: DisplayObject, version: number): void {
     const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
@@ -174,7 +211,8 @@ export class ScriptClips {
       depth === null ||
       depth < DEPTH_BIAS ||
       depth >= maxRemoveDepth(version) ||
-      this.movie.removed(d)
+      this.movie.removed(d) ||
+      this.held(d)
     ) {
       return;
     }
@@ -188,7 +226,8 @@ export class ScriptClips {
    * placed, the frame's actions queued; then constructed at once
    * (`constructed`), its initialize events queued as it was made (adl:
    * Ruffle runs neither event, and onConstruct only for
-   * createEmptyMovieClip's).
+   * createEmptyMovieClip's). Null, nothing placed, where what is at the
+   * depth stays (held).
    */
   private scriptPlace(
     parent: MovieClip,
@@ -197,9 +236,30 @@ export class ScriptClips {
     name: string,
     depth: number,
     init: avm1.Avm1Object | null,
-  ): DisplayObject {
+  ): DisplayObject | null {
+    if (this.held(parent.depths.get(depth))) {
+      return null;
+    }
+
     child.name = name;
     parent.placeAtDepth(child, depth);
+    this.making.push(child);
+    try {
+      this.make(parent, child, character, init);
+    } finally {
+      this.making.pop();
+    }
+
+    return child;
+  }
+
+  /** `child`, placed in `parent`, made and constructed (scriptPlace). */
+  private make(
+    parent: MovieClip,
+    child: DisplayObject,
+    character: DisplayCharacter | null,
+    init: avm1.Avm1Object | null,
+  ): void {
     const outer = this.scripted;
     this.scripted = child;
     try {
@@ -218,7 +278,7 @@ export class ScriptClips {
     const face = child.avm1;
     const native = face?.display;
     if (face === null || !(native instanceof ClipNative)) {
-      return child;
+      return;
     }
 
     // It is constructed as the queue's constructions are: a function returning in it
@@ -230,8 +290,6 @@ export class ScriptClips {
     } finally {
       this.movie.queue.priority = pass;
     }
-
-    return child;
   }
 
   /**
