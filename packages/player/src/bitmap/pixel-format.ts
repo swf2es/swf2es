@@ -82,17 +82,14 @@ export function readColor(pixel: number): number {
 
 /** A premultiplied pixel's channels scaled by an alpha, as Flash's alpha bitmap scales them. */
 export function scale(p: number, a: number): number {
-  if (a === 255) {
-    return p >>> 0;
-  }
+  return a === 255 ? p >>> 0 : scaleBy(p, a);
+}
 
-  return (
-    (((((p >>> 24) * a) >> 8) << 24) |
-      (((((p >>> 16) & 0xff) * a) >> 8) << 16) |
-      (((((p >>> 8) & 0xff) * a) >> 8) << 8) |
-      (((p & 0xff) * a) >> 8)) >>>
-    0
-  );
+/** A premultiplied pixel's channels times `n` / 256, rounded down: red and blue at once, then alpha and green. */
+export function scaleBy(p: number, n: number): number {
+  const rb = (p & 0xff00ff) * n;
+  const ag = ((p >>> 8) & 0xff00ff) * n;
+  return (((rb >>> 8) & 0xff00ff) | (ag & 0xff00ff00)) >>> 0;
 }
 
 /** Premultiplied ARGB as the RGBA bytes a texture holds, still premultiplied. */

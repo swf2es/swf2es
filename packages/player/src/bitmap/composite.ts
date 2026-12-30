@@ -21,6 +21,7 @@ import { type PreparedColorTransform, prepareColorTransform, transformed } from 
 import { DrawGrid } from "./draw-grid.js";
 import type { WriteOrder } from "./draw-row.js";
 import { drawKernel } from "./kernel.js";
+import { scaleBy } from "./pixel-format.js";
 import { intersect, type PixelRect } from "./pixel-rect.js";
 
 /** An affine matrix as Flash's flash.geom.Matrix has it: x' = a x + c y + tx, y' = b x + d y + ty. */
@@ -949,13 +950,6 @@ function linearChannel(
   const v = Math.min(1, weighted / result);
   const srgb = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
   return Math.round(srgb * result);
-}
-
-/** A premultiplied pixel with all four channels scaled by a coverage. */
-function scaleBy(p: number, hits: number): number {
-  const rb = (p & RB) * hits;
-  const ag = ((p >>> 8) & RB) * hits;
-  return (((rb >>> 8) & RB) | (ag & AG)) >>> 0;
 }
 
 /**
