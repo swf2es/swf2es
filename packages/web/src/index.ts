@@ -7,6 +7,8 @@
  */
 import { defineElement } from "./element.js";
 
+// A blank movie's bytes, for more than the element's load, which takes what it is made of.
+export { type BlankMovie, blankSwf } from "@swf2es/format";
 export type {
   Avm1Call,
   Avm1Clip,

@@ -1238,6 +1238,60 @@ hero.move(10, 0);
 const Hero = movie.getClass<{ created: number }>("game.Hero");
 ```
 
+### Start from an empty movie
+
+A page can do without a SWF file. Give `load` a size, and it plays an empty
+movie for your script to fill. Its scripting is ready without `preloadas3`
+or `preloadavm1`.
+
+```js
+import { scripting } from "@swf2es/web";
+
+const element = document.querySelector("swf2es-player");
+await element.load({ width: 760, height: 480, background: 0x203040 });
+const movie = scripting(element);
+
+const ball = movie.create("flash.display.Sprite");
+ball.graphics.beginFill(0xffcc00);
+ball.graphics.drawCircle(0, 0, 40);
+ball.graphics.endFill();
+ball.y = 240;
+movie.root.addChild(ball);
+movie.onFrame(() => {
+  ball.x = (ball.x + 4) % 760;
+});
+```
+
+Set `actionScript: 2` for [ActionScript 1 and 2](#actionscript-1-and-2)
+and their drawing methods.
+
+```js
+await element.load({ width: 760, height: 480, actionScript: 2 });
+const movie = scripting(element, "avm1");
+
+const box = movie.root.createEmptyMovieClip("box", 1);
+box.beginFill(0x3366ff);
+box.lineTo(100, 0);
+box.lineTo(100, 100);
+box.lineTo(0, 100);
+box.endFill();
+box.onRelease = movie.fn(() => {
+  box._x += 20;
+});
+```
+
+| Option | Default | What it is |
+|---|---|---|
+| `width`, `height` | required | The stage's size in pixels |
+| `frameRate` | 24 | Frames per second, below 256 |
+| `background` | `0xffffff` | The stage's colour. The element's `bgcolor` and `wmode` still apply. |
+| `actionScript` | 3 | 3, or 2 for ActionScript 1 and 2 |
+| `version` | 43, or 8 for ActionScript 2 | The SWF version, which decides some of what ActionScript does, as in Flash. ActionScript 3 needs 9 or later. |
+
+`blankSwf`, from `@swf2es/web` or `@swf2es/format`, takes the same options
+and returns the SWF's bytes. Use it to [play one in node](#play-in-node) or
+to save it as a file.
+
 ### Inspect a class or object
 
 `movie.getDefinitionNames()` lists the main movie's own definitions without
@@ -1809,6 +1863,20 @@ The handle has `player` and `scripting` once ready, `frames` played,
 - `fetch`, `socket`, `storage` (memory by default), `platform`,
   `quality`, `apiVersion`, `base` and `url` (the SWF's, where it is
   given as bytes) are as for `Scripting`.
+
+To run code of your own with no SWF file, give it an
+[empty movie](#start-from-an-empty-movie):
+
+```ts
+import { blankSwf } from "@swf2es/format";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const play = playInNode(blankSwf({ width: 760, height: 480, actionScript: 2 }), {
+  avm1(movie) {
+    movie.root.createEmptyMovieClip("hero", 1);
+  },
+});
+```
 
 `flash.system.System.totalMemory` and `totalMemoryNumber` report V8's
 heap in use and its array buffers, `freeMemory` the heap V8 holds and

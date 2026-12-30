@@ -12,9 +12,10 @@ import { createServer as createHttpServer, type Server as HttpServer } from "nod
 import { createServer, type Server } from "node:net";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { blankSwf } from "@swf2es/format";
 import { playInNode } from "@swf2es/player-hosts/node-play";
 import { cpuDrawer } from "../../../packages/player/dist/cpu/index.js";
-import type { DeviceFontProvider } from "../../../packages/player/dist/index.js";
+import type { Avm1Clip, DeviceFontProvider } from "../../../packages/player/dist/index.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import { decodePng } from "../../player/image.ts";
 import { compiler } from "../../player/scripts.ts";
@@ -975,4 +976,38 @@ test("stop() ends the policy files it waits on, and tells no refusal after", asy
   assert.equal(player.network?.closed, true);
   await new Promise((wait) => setTimeout(wait, 200));
   assert.deepEqual(refused, []);
+});
+
+test("a blank movie plays in node for its scripting to fill, in both VMs", async () => {
+  const places: unknown[] = [];
+  const avm1 = playInNode(blankSwf({ width: 760, height: 480, actionScript: 2 }), {
+    manual: true,
+    trace: null,
+    avm1(movie) {
+      const hero = movie.root.createEmptyMovieClip("hero", 1) as Avm1Clip;
+      movie.onFrame(() => {
+        hero._x += 5;
+        places.push(hero._x);
+      });
+    },
+  });
+  await avm1.ready;
+  await avm1.step(2);
+  assert.deepEqual([avm1.player?.width, avm1.player?.height], [760, 480]);
+  assert.deepEqual(places.slice(0, 2), [5, 10]);
+  avm1.stop();
+
+  const as3 = playInNode(blankSwf({ width: 100, height: 50, frameRate: 30 }), {
+    manual: true,
+    trace: null,
+  });
+  await as3.ready;
+  const rt = (as3.scripting as NonNullable<typeof as3.scripting>).rt;
+  const main = as3.player?.root.object as Parameters<typeof rt.callProperty>[0];
+  const sprite = rt.construct(rt.classNamed("flash.display::Sprite"));
+  rt.callProperty(main, rt.publicName("addChild"), sprite);
+  await as3.step();
+  assert.equal(as3.player?.root.children.length, 1);
+  assert.equal(as3.player?.frameRate, 30);
+  as3.stop();
 });

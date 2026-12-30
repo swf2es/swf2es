@@ -1,11 +1,15 @@
 // What an element is asked to play, read: a SWF's bytes, and the URLs it
 // goes by.
+import { type BlankMovie, blankSwf } from "@swf2es/format";
 import { AirApp } from "./air.js";
 import { fetchMovie } from "./fetching.js";
 import { log } from "./logging.js";
 
-/** What `load` takes: a URL, relative to the page, or the SWF's bytes. */
-export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
+/**
+ * What `load` takes: a URL, relative to the page, the SWF's bytes, or what
+ * a blank movie is made of, for the page to fill by scripting.
+ */
+export type SwfSource = string | URL | ArrayBuffer | Uint8Array | BlankMovie;
 
 export interface Movie {
   bytes: Uint8Array;
@@ -19,11 +23,13 @@ export interface Movie {
    * pageAccess treats it as opaque.
    */
   opaqueUrl: string | null;
+  /** Whether it is a blank movie, which has its VM though it has no code. */
+  blank: boolean;
 }
 
 /**
- * `source` read: at once where it holds the bytes, else fetched, `progress`
- * told of what has come. `explicitBase` is the element's `base`, resolved.
+ * `source` read: at once unless it is to be fetched, `progress` then told of
+ * what has come. `explicitBase` is the element's `base`, resolved.
  */
 export function readSource(
   source: SwfSource | AirApp,
@@ -40,6 +46,7 @@ export function readSource(
       url: `app:/${content.split("/").map(encodeURIComponent).join("/")}`,
       fetched: null,
       opaqueUrl: null,
+      blank: false,
     };
   }
 
@@ -51,14 +58,19 @@ export function readSource(
       url,
       fetched: url,
       opaqueUrl: null,
+      blank: false,
     }));
   }
 
+  const blank = "width" in source;
   return {
     // A copy: the page may reuse its buffer.
-    bytes: new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source)),
+    bytes: blank
+      ? blankSwf(source)
+      : new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source)),
     url: explicitBase ?? pageUrl,
     fetched: null,
     opaqueUrl: explicitBase === null ? pageUrl : null,
+    blank,
   };
 }
