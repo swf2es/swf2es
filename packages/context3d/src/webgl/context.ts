@@ -73,90 +73,108 @@ const WRAPS = [0, 3, 2, 1];
  * The draw stays whole: a call more is a few in a hundred of what it costs.
  */
 export class WebGLContext3D implements Context3D {
-  private highIndices: HighIndices | null = null;
   readonly gl: WebGL2RenderingContext;
-  /** @internal */
-  readonly gpu: Gpu;
-  /** @internal */
-  readonly drawState: GlState;
   width = 0;
   height = 0;
-  /**
-   * The back buffer's storage: its size, or less where the GPU allows less. The SWF still
-   * sees the size it asked for, drawn at this one and stretched to it when presented.
-   */
-  /** @internal */
-  drawnWidth = 0;
-  /** @internal */
-  drawnHeight = 0;
   disposed = false;
   samplerFormats = true;
   profile: Profile = "baseline";
   /** @internal */
+  readonly gpu: Gpu;
+  /** @internal */
+  readonly drawState: GlState;
+  /** @internal */
+  readonly vao: WebGLVertexArrayObject;
+  /** @internal */
+  dxtEncoder: DxtEncoder | null = null;
+  private readonly budgets: ReturnType<typeof resourceLimits>;
+  /** @internal */
+  ignoreResourceLimits = false;
+  /** @internal */
   readonly allocated = new Allocations();
+
+  // What it has made: buffers, programs and textures while they are not disposed.
   /** @internal */
   readonly buffers = new Map<Buffer3D, BufferState>();
   /** @internal */
   readonly programs = new Map<Program3D, ProgramState>();
   /** @internal */
   readonly textures = new Map<Texture3D, TextureState>();
-  /** @internal */
+  /** @internal Every texture it made, disposed or not. */
   readonly textureOwners = new WeakSet<Texture3D>();
+  /** @internal GL's samplers by packed state (samplerOf). */
+  readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
   /** @internal */
   copy2D: CopyProgram | null = null;
   /** @internal */
   copyCube: CopyProgram | null = null;
+  private highIndices: HighIndices | null = null;
+
+  // The back buffer.
+  /**
+   * @internal Its storage's size: its own, or less where the GPU allows less. The SWF still
+   * sees the size it asked for, drawn at this one and stretched to it when presented.
+   */
+  drawnWidth = 0;
+  /** @internal */
+  drawnHeight = 0;
+  /** @internal Its pixels to a CSS pixel and to a scissor rectangle's unit. */
+  scale = 1;
+  /** @internal */
+  antiAlias = 0;
+  /** @internal */
+  framebuffer: WebGLFramebuffer | null = null;
+  /** @internal */
+  texture: WebGLTexture | null = null;
+  /** @internal */
+  depthBuffer: WebGLRenderbuffer | null = null;
+  /** @internal Its multisampled colour, which resolveFramebuffer resolves into its texture. */
+  colorBuffer: WebGLRenderbuffer | null = null;
+  /** @internal */
+  resolveFramebuffer: WebGLFramebuffer | null = null;
+  /** @internal */
+  resolveDirty = false;
+  /** @internal */
+  pixels = new Uint8Array(0);
+  /** @internal */
+  topDown = new Uint8Array(0);
+
+  // The texture draws go to instead of it.
   /** @internal */
   renderTexture: Texture3D | null = null;
   /** @internal */
   renderDepth = false;
   /** @internal */
   renderFace = 0;
-  /** Colour outputs 1 to 3, drawn into with renderTexture, and their cube faces. */
-  /** @internal */
+  /** @internal Colour outputs 1 to 3, drawn into with renderTexture, and their cube faces. */
   readonly outputs: (Texture3D | null)[] = [null, null, null];
   /** @internal */
   readonly outputFaces = new Uint8Array(3);
   /** @internal */
   outputsChanged = false;
-  /** Whether any of outputs is bound, so that a draw alone into its target looks at none. */
-  /** @internal */
+  /** @internal Whether any of outputs is bound, so that a draw alone into its target looks at none. */
   outputsBound = false;
+
+  // What draws read, and what of it GL has already.
   /** @internal */
-  readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
-  /** @internal */
-  textureMask = 0;
-  /** @internal */
-  readonly samplers: (WebGLSampler | null)[] = new Array(96).fill(null);
-  // Two wrap bits, three filter bits and two mip bits fit each slot in one byte.
-  /** @internal */
-  readonly samplerStates = new Uint8Array(16);
+  selected: Program3D | null = null;
   /** @internal */
   readonly vertices: (VertexBinding | null)[] = new Array(VERTEX_SLOTS).fill(null);
   private enabledAttributes = 0;
   /** @internal */
   indexBuffer: WebGLBuffer | null = null;
   /** @internal */
+  readonly textureSlots: (Texture3D | null)[] = new Array(SAMPLER_SLOTS).fill(null);
+  /** @internal */
+  textureMask = 0;
+  /** @internal Each slot's wrap, filter and mip filter packed in a byte (samplerOf). */
+  readonly samplerStates = new Uint8Array(16);
+  /** @internal */
   readonly texturesApplied = new Uint8Array(SAMPLER_SLOTS);
-  /** @internal */
-  selected: Program3D | null = null;
-  /** @internal */
-  framebuffer: WebGLFramebuffer | null = null;
-  /** @internal */
-  texture: WebGLTexture | null = null;
-  /** @internal */
-  resolveFramebuffer: WebGLFramebuffer | null = null;
-  /** @internal */
-  colorBuffer: WebGLRenderbuffer | null = null;
-  /** @internal */
-  resolveDirty = false;
-  /** @internal */
-  depthBuffer: WebGLRenderbuffer | null = null;
-  /** @internal */
-  antiAlias = 0;
-  /** The back buffer's pixels to a CSS pixel and to a scissor rectangle's unit. */
-  /** @internal */
-  scale = 1;
+  private readonly vertexConstants = constants(VERTEX_CONSTANTS);
+  private readonly fragmentConstants = constants(FRAGMENT_CONSTANTS);
+
+  // How draws are written.
   /** @internal */
   depthWrite = true;
   private depthCompare: CompareMode = "less";
@@ -186,23 +204,14 @@ export class WebGLContext3D implements Context3D {
   scissorRight = 0;
   /** @internal */
   scissorBottom = 0;
-  /** @internal */
+  /** @internal Whether the rectangle has nothing of the target, which a draw is refused for. */
   scissorOutside = false;
-  private readonly vertexConstants = constants(VERTEX_CONSTANTS);
-  private readonly fragmentConstants = constants(FRAGMENT_CONSTANTS);
-  /** @internal */
-  pixels = new Uint8Array(0);
-  /** @internal */
-  topDown = new Uint8Array(0);
+
+  // Room that uploads of Numbers are copied through.
   /** @internal */
   uploadFloats = new Float32Array(0);
   /** @internal */
   uploadIndices = new Uint16Array(0);
-  /** @internal */
-  readonly vao: WebGLVertexArrayObject;
-  private readonly budgets: ReturnType<typeof resourceLimits>;
-  /** @internal */
-  ignoreResourceLimits = false;
 
   /** @internal */
   get limits(): Readonly<WebGLContext3DLimits> {
@@ -212,9 +221,6 @@ export class WebGLContext3D implements Context3D {
   setIgnoreResourceLimits(ignore: boolean): void {
     this.ignoreResourceLimits = ignore;
   }
-
-  /** @internal */
-  dxtEncoder: DxtEncoder | null = null;
 
   /** The host's whole-level encoder; a refusal retains the TypeScript path. */
   setDxtEncoder(encoder: DxtEncoder): void {
