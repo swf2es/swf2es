@@ -9,7 +9,7 @@
 import { ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import {
-  type BitmapObject,
+  BitmapObject,
   Container,
   construct,
   type DisplayObject,
@@ -70,7 +70,9 @@ export class ScriptClips {
    * attachMovie: the character `name` finds from `parent`'s SWF
    * (Avm1Swf.lookup) placed in `parent` at AVM1 depth `depth` as
    * `instance`, made as a script makes one; null where there is no such
-   * character, the depth is out of range or what is there stays (held).
+   * character, the depth is out of range or what is there stays (held). A
+   * font, a sound or data takes the depth too, showing nothing (Flash
+   * Player 32).
    */
   attachMovie(
     parent: MovieClip,
@@ -86,8 +88,14 @@ export class ScriptClips {
 
     const found = this.movie.swfOf(parent).lookup(name);
     const character = found?.character;
-    if (found === null || !isDisplayCharacter(character)) {
+    if (found === null || character === undefined) {
       return null;
+    }
+
+    if (!isDisplayCharacter(character)) {
+      const nothing = new BitmapObject(null);
+      nothing.name = instance;
+      return this.placeBitmap(parent, nothing, timelineDepth);
     }
 
     // Another SWF's that the parent's does not import by name: it, and a duplicate of it, is made

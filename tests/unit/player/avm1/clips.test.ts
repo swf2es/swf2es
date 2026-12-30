@@ -5,7 +5,7 @@ import { test } from "node:test";
 import * as w from "../../../swf-writer.ts";
 import { actions, frames, playSwf, take } from "./network.ts";
 
-/** A square of 20 pixels, and a clip of it. */
+/** A square of 20 pixels, a clip of it, and what a SWF may export besides. */
 const DEFINED = [
   w.shape({
     id: 1,
@@ -25,9 +25,13 @@ const DEFINED = [
     ],
   }),
   w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+  w.fontName(3, "Arial"),
+  w.binaryData(4, new Uint8Array(4)),
   w.exportAssets([
     [1, "shape"],
     [2, "clip"],
+    [3, "font"],
+    [4, "data"],
   ]),
 ];
 
@@ -48,6 +52,26 @@ async function traced(version: number, ...scripts: string[]): Promise<string[]> 
 
   return take(played);
 }
+
+test("attachMovie of what is no clip gives the clip it is called on, and takes the depth", async () => {
+  const attach = (name: string) =>
+    `r = c.attachMovie("${name}", "${name}", 1); trace(r + " " + typeof(c.${name}) + " " + c._width);`;
+  const source = `
+    createEmptyMovieClip("c", 1);
+    ${["shape", "clip", "font", "data", "none"].map(attach).join("\n")}
+    trace(_root.attachMovie("shape", "s", 2));`;
+  assert.deepEqual(await traced(8, source), [
+    "_level0.c movieclip 20",
+    "_level0.c.clip movieclip 20",
+    "_level0.c movieclip 0",
+    "_level0.c movieclip 0",
+    "undefined undefined 0",
+    "_level0",
+  ]);
+  assert.deepEqual(await traced(5, `trace(typeof(_root.attachMovie("shape", "s", 2)));`), [
+    "undefined",
+  ]);
+});
 
 for (const version of [6, 8, 10]) {
   test(`SWF ${version}: nothing takes away a clip a script is still making`, async () => {

@@ -1598,7 +1598,10 @@ the corpus, where it is not what Ruffle does:
   does an `attachMovie`, a `duplicateMovieClip` or the like onto its
   depth, which gives undefined (Flash Player 32 at SWF 6 to 10; a
   timeline's clip goes as at any other time). `attachMovie`, like
-  `duplicateMovieClip`, gives a SWF 5 nothing back.
+  `duplicateMovieClip`, gives a SWF 5 nothing back. Of a shape, a bitmap
+  or a static text, which have no object, it gives the clip it is called
+  on, as `getInstanceAtDepth` does; of a font, a sound or data too, which
+  take the depth and show nothing (Flash Player 32).
 - `onConstruct` runs for the timeline's clips too, one MovieClip's
   prototype has also for those of no class and no clip actions, but not
   for a level's root; a SWF 5's clips have none, and take no class,
@@ -3046,9 +3049,7 @@ AVM1, so nothing is expected from it.
   here; "LoadNeverCompleted", which a load that breaks off gives in Flash;
   `System.useCodepage`'s guess of a file's encoding; and a frame that
   imports, past the first: Flash halts there until the SWF has come (the
-  projector), which here comes before the first frame. attachMovie of a
-  name that is no sprite's (a shape's, a bitmap's) gives the clip it is
-  called on in Flash (the projector), and undefined here.
+  projector), which here comes before the first frame.
 - **Events.** A constructor's throw ends the actions that called
   `attachMovie` in Flash, and here it goes on; a class registered by a
   SWF 5's code is taken by a SWF 6's clips here, and by none in Flash

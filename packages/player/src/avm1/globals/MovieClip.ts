@@ -158,8 +158,9 @@ export function movieClipClass(
     const depth = avm1.toNumber(args[2], version) | 0;
     const init = args.length > 3 && args[3] instanceof avm1.Avm1Object ? args[3] : null;
     const child = movie.attachMovie(clip, name, instance, depth, init);
-    // A SWF 5 gets nothing back, as from duplicateMovieClip (adl).
-    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
+    // A SWF 5 gets nothing back, as from duplicateMovieClip (adl); a shape or a bitmap, which
+    // has no object of its own, is the clip's it is in (Flash Player 32).
+    return version < 6 || child === null ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   pathMethod("swapDepths", 0, undefined, (clip, args, version) => {
     swapDepths(movie, clip, args[0], version);
