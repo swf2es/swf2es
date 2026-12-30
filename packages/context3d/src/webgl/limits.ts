@@ -62,3 +62,19 @@ export function resourceLimits(overrides: Partial<WebGLContext3DLimits>) {
 
   return { profile: Object.freeze(profile), host: Object.freeze(host) };
 }
+
+/** What a context has allocated, as its limits count it. */
+export class Allocations {
+  /** Of its buffers, those of vertices: the rest are of indices. */
+  vertexBuffers = 0;
+  bufferBytes = 0;
+  vertexBufferBytes = 0;
+  /** Textures of each kind: 2D, rectangle and cube. */
+  readonly textures = new Float64Array(3);
+  /** The bytes AIR charges each kind's quota, and those the storage of all takes. */
+  readonly textureQuotaBytes = new Float64Array(3);
+  textureBytes = 0;
+  /** The depth and stencil of the textures drawn into, and their multisampled colour. */
+  targetDepthBytes = 0;
+  targetColorBytes = 0;
+}

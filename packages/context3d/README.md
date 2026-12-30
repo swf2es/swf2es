@@ -6,15 +6,26 @@ GLSL ES 3.00 translation, for every Stage3D profile. Its core has no dependencie
 WebGL2 context exclusively. It does not share GL state or resources with the
 display list's renderer.
 
-The WebGL entry re-exports the context owner from `webgl/context.ts`. That owner
-keeps resource maps, byte accounting, bindings, state and draws together.
-`buffers.ts` creates buffers and handles their uploads, and `textures.ts` texture
-uploads; `programs.ts` handles shader linking and uniform locations; `targets.ts`
-handles framebuffer allocation and resolves; `back-buffer.ts` configures the back
-buffer, resolves and presents it, and `readback.ts` reads it back. Limits and
-render-state constants live beside those modules. These are internal splits, the
-moved parts functions over the context: the package entries and ownership contracts
-stay the same.
+The WebGL entry re-exports the context owner from `webgl/context.ts`. That class
+keeps what is bound and set, the draw that reads it with all that every draw runs,
+for its speed, and what the context has made. The rest is functions over it, a file
+for each part:
+
+| File | What it holds |
+| --- | --- |
+| `buffers.ts`, `wide-buffers.ts` | buffers made and uploaded; strides and indices WebGL has no direct form for |
+| `textures.ts`, `texture-uploads.ts` | textures made, counted and disposed; their levels staged, converted and uploaded |
+| `programs.ts` | programs made and linked, and linked again as their samplers need it |
+| `samplers.ts` | GL's sampler for each wrap, filter and mip filter |
+| `targets.ts` | the texture draws go to: chosen, made whole again, its smaller levels |
+| `multisample.ts` | its multisampled storage: made, seeded, resolved |
+| `color-outputs.ts` | the colour outputs beside it |
+| `back-buffer.ts`, `readback.ts` | the back buffer configured, resolved and presented; read back |
+| `clearing.ts`, `scissor.ts` | clears, and the scissor rectangle |
+| `limits.ts`, `gpu.ts` | the budgets and what is allocated against them; what the GPU gives |
+| `validation.ts`, `state.ts` | ranges, indices and vertices checked; GL's names for render states |
+
+These are internal: the package entries and ownership contracts do not follow them.
 
 Stage3D is on by default in `@swf2es/web`'s element, which loads this
 package's WebGL 2 backend as a SWF first asks for a context;
