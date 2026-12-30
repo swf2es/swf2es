@@ -42,6 +42,7 @@ import { shaderFilter } from "../../../bitmap/pixel-bender.js";
 import { type PixelRect, pixelRect, spanRect } from "../../../bitmap/pixel-rect.js";
 import { encodePng } from "../../../bitmap/png.js";
 import type { BitmapObject } from "../../../display/bitmapobject.js";
+import { takeScrollsWith } from "../../../display/displayobject.js";
 import type { Filter } from "../../../display/filters.js";
 import { pictureTaken } from "../../../display/picture.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
@@ -197,6 +198,7 @@ function drawInto(
 
   if (o.$display !== undefined) {
     pictureTaken(o.$display);
+    takeScrollsWith(s.scrolled, o.$display);
   }
 
   const m =

@@ -325,8 +325,9 @@ function measureFrom(
         // what the mask left (cuts).
         cuts.top = c;
         const kept = scene.areas;
+        const box = scene.boxes.size > 0 ? scene.boxes.get(layer) : undefined;
         for (let k = 0; k < 4; k++) {
-          kept[layer * 4 + k] = a[n - 4 + k];
+          kept[layer * 4 + k] = box ? box[k] : a[n - 4 + k];
         }
 
         const cover = scene.covers.size > 0 ? scene.covers.get(layer) : undefined;

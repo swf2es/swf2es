@@ -30,6 +30,9 @@ import { placedRow, placedRowAt } from "./text-items.js";
 /** The masks within one another a backend's stencil counts: it leaves out one more, what it masks drawn whole. */
 const STENCIL_MOST = 255;
 
+/** The target itself, as a place. */
+const UNIT = Float64Array.of(1, 0, 0, 1, 0, 0);
+
 export class Masks {
   /** The masks pushed and not yet popped, as each one's first draw and count. */
   private readonly stack: number[] = [];
@@ -97,6 +100,13 @@ export class Masks {
     const row = placedRowAt(rows, places, at, m, null);
     this.geometries.use(quad.id);
     scene.draw(quad.id, row, NORMAL);
+  }
+
+  /** The rectangle left, top, right, bottom of the target, in the pixels objects are placed in, as a mask. */
+  boxMask(scene: SceneList, rows: Rows, box: Float64Array): void {
+    const first = this.maskBegin(scene);
+    this.rectMask(scene, rows, UNIT, 0, box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    this.maskUse(scene, first);
   }
 
   /**

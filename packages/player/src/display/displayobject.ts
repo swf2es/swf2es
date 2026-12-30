@@ -1452,6 +1452,30 @@ export function takeScrolls(set: Set<DisplayObject>): void {
   set.clear();
 }
 
+/**
+ * BitmapData.draw takes `drawn`: the scrollRects set since the last render
+ * take effect as in one, but only in the tree it is in, all of the stage
+ * where it is on it (Flash Player 32).
+ */
+export function takeScrollsWith(set: Set<DisplayObject>, drawn: DisplayObject): void {
+  if (set.size === 0) {
+    return;
+  }
+
+  let top = drawn;
+  while (top.parent) {
+    top = top.parent;
+  }
+
+  for (const d of set) {
+    if (top.encloses(d)) {
+      d.scroll = d.scrollRect;
+      d.invalidate(TRANSFORM);
+      set.delete(d);
+    }
+  }
+}
+
 /** The root `d` is under, or is: the nearest display object up from it that carries a LoaderInfo; null under none, as for one a script made and did not add. */
 export function rootOf(d: DisplayObject): DisplayObject | null {
   for (let o: DisplayObject | null = d; o; o = o.parent) {

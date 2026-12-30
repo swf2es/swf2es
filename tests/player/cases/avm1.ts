@@ -5847,6 +5847,19 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  // The bitmap of a cached or filtered clip in a draw, by the version of the code that draws
+  // (avm1/drawn-bitmap-edges.as).
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-drawn-bitmap-edges-swf${version}`,
+      swf: avm1Script("drawn-bitmap-edges", version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   {
     name: "avm1-draw-self",
     swf: avm1Script("draw-self", 8),
