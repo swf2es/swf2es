@@ -587,16 +587,32 @@ once Tab showed it, and Tab after a script set the focus to null, which
 goes on there from where Tab last was, not from the first.
 `stage.focus` set by a script moves focus too, and every move is a
 `focusOut` and a `focusIn`, each naming the other. An object taken off
-the list or hidden loses focus. A focused field draws its caret,
-unblinking, a pixel wide in the colour of the text before it, and its
-selection shaded, line by line, both clipped to the lines shown; a
-focused selectable dynamic field shows its selection too. A key the
-player used, an edit or a caret moved in a field or a Tab that moved
-focus, the host keeps from the browser; any other, a game's arrows say,
-still reaches the page too, which may scroll by it. A focused selectable
-field that takes no typing moves its caret and selection with the same
-keys, and selects all with Ctrl+A. adl cannot be typed into, so none of
-this is recorded against Flash; there is no IME.
+the list or hidden loses focus. A focused field shows its selection, and
+an input field without one its caret, as below. A key the player used, an
+edit or a caret moved in a field or a Tab that moved focus, the host keeps
+from the browser; any other, a game's arrows say, still reaches the page
+too, which may scroll by it. A focused selectable field that takes no
+typing moves its caret and selection with the same keys, and selects all
+with Ctrl+A. adl cannot be typed into, so none of this but what a field
+shows is recorded against Flash; there is no IME.
+
+Flash Player 32 draws what is selected white on black, whatever the
+text's colour, in fields of either VM and of either type, selectable or
+not; an underline keeps its own colour. With `alwaysShowSelection` a field
+without the focus shows its selection too, on dark grey, `0x555555`
+(`scene/text.ts`). The highlight fills its characters' width and its line's
+height, and the line's leading where the selection goes on to the next
+line. An AIR application's is AIR's: black on a light blue, `0xb5d5ff`, or
+without the focus on a light grey, `0xd4d4d4`, the one adl's hidden window
+draws. A selectable input field with nothing selected has a caret instead,
+a pixel wide, in the colour of the text before it. It comes or goes with
+the first frame 400 ms or more after the last time, by one clock whatever
+has the focus (`input/caret-blink.ts`), and shows at once as the field
+takes the focus or the caret moves: a caret moved while it was gone may so
+show for less than 400 ms. A script's `BitmapData.draw` has both. A still
+stage is drawn again for a blink alone. Not done: without the focus,
+`setSelection` scrolls a field to its caret from SWF 11 on, and the focus
+then does not.
 
 The AVM1 movies an AS3 SWF's Loaders hold share the player's one focus
 (`input/avm1.ts`), as Flash Player 32's Windows projector, typed into
