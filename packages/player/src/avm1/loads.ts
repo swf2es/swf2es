@@ -527,10 +527,12 @@ export class MovieLoads {
    * a level showed until now, with an unload event again; it is the load's,
    * by its URL, still of no frames and of -1 bytes until some come; and
    * onLoadStart, but for one that `failed` (Flash Player 32 and adl, over
-   * HTTP). False where the load went no further: its clip was removed, or a
-   * listener ended it.
+   * HTTP). `file` is the SWF where it is here already: onLoadStart finds the
+   * stage its size, where it is the main one's (Flash Player 32). False
+   * where the load went no further: its clip was removed, or a listener
+   * ended it.
    */
-  private begin(load: MovieLoad, failed = false): boolean {
+  private begin(load: MovieLoad, failed = false, file: Swf | null = null): boolean {
     const target = load.target;
     // A load gives its clip to scripts, listeners or none: references keep the path it has now.
     const face = give(target) ?? undefined;
@@ -555,6 +557,10 @@ export class MovieLoads {
     loading.late = late;
     loading.loading = { loaded: 0, total: -1 };
     this.movie.contents.fill(target, loading, NO_FRAMES);
+    if (file !== null) {
+      this.movie.swfCame?.(file, target === this.movie.root);
+    }
+
     if (!failed) {
       const native = nativeOf(target);
       const tell = () => this.tell(load, "onLoadStart", [face]);
@@ -604,7 +610,12 @@ export class MovieLoads {
       return;
     }
 
-    if (!load.started && !this.begin(load, arrived.type === "failed")) {
+    const file = arrived.type === "swf" ? arrived.swf : null;
+    if (load.started) {
+      if (file !== null) {
+        this.movie.swfCame?.(file, target === this.movie.root);
+      }
+    } else if (!this.begin(load, arrived.type === "failed", file)) {
       load.status = "done";
       return;
     }

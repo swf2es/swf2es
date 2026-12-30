@@ -610,9 +610,12 @@ handler refused without `allowfullscreen`, entering with it, the source
 rect's canvas on the screen, the stage told as the browser leaves, a
 request with no click refused, and the screen given back on destroy.
 
-An AS3 SWF's scripts see the element's `scale` and `salign` as Stage's
-scaleMode and align, and what they set there places the stage again; in
-noScale the stage is the box's size, and Event.RESIZE follows it.
+A SWF's scripts, AS3's and AVM1's, see the element's `scale` and `salign`
+as Stage's scaleMode and align, and what they set there places the stage
+again; in noScale the stage is the box's size, and Event.RESIZE, or AVM1's
+`Stage.onResize`, follows it (`StageLayout`, `tests/web/avm1-stage.ts`).
+A SWF loaded into an AVM1 movie's level 0 has the stage placed again by its
+size.
 
 Not done: a `javascript:` URL from navigateToURL never runs, allowed or not; and
 `document[name]`, which found an `<embed>` by its name, does not find

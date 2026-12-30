@@ -4,26 +4,17 @@
 // enumerable, deletable getters and setters; assigning to the dimensions
 // never changes the stage's size.
 import { avm1 } from "@swf2es/runtime";
-import { picturesFlushed } from "../../display/picture.js";
 import { stageAlignment } from "../../stage.js";
 
-export interface StageSize {
+/** What Stage reads and sets of the stage. */
+export interface StageHost {
   readonly stageWidth: number;
   readonly stageHeight: number;
-}
-
-/** What Stage reads and sets of the stage. */
-export interface StageHost extends StageSize {
   /** As AS3 names them: showAll, noScale, noBorder or exactFit. */
   scaleMode: string;
   /** As AS3 has it: some of T, B, L and R, in that order. */
   align: string;
   showMenu: boolean;
-}
-
-/** A main movie's own stage, of `size`, which keeps what its script sets. */
-export function ownStage(size: StageSize): StageHost {
-  return { ...size, scaleMode: "showAll", align: "", showMenu: true };
 }
 
 const SCALE_MODES = ["showAll", "noScale", "noBorder", "exactFit"];
@@ -54,11 +45,7 @@ export function stageObject(realm: avm1.Realm, host: StageHost): avm1.Avm1Object
     () => host.scaleMode,
     (value, version) => {
       const name = avm1.stringOf(value, version).toLowerCase();
-      const was = host.scaleMode;
       host.scaleMode = SCALE_MODES.find((mode) => mode.toLowerCase() === name) ?? "showAll";
-      if (host.scaleMode !== was) {
-        picturesFlushed();
-      }
     },
   );
   // Read as L, T, R and B in that order, AS3's T, B, L and R.
@@ -66,11 +53,7 @@ export function stageObject(realm: avm1.Realm, host: StageHost): avm1.Avm1Object
     "align",
     () => ["L", "T", "R", "B"].filter((side) => host.align.includes(side)).join(""),
     (value, version) => {
-      const was = host.align;
       host.align = stageAlignment(avm1.stringOf(value, version));
-      if (host.align !== was) {
-        picturesFlushed();
-      }
     },
   );
   property(

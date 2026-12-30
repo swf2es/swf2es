@@ -485,8 +485,9 @@ await movie.load("another.swf");
 
 Events include `load`, `error`, `progress` and `fscommand`. `progress`
 is a `ProgressEvent` for the SWF's own download, with `loaded` and
-`total` bytes. `total` is 0 when the server sends no length. With Stage3D enabled,
-`stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
+`total` bytes. `total` is 0 when the server sends no length. `stagelayout`
+gives the stage's `scaleMode` and `align` in `event.detail` as a SWF with
+scripts starts and whenever they change.
 Call `movie.destroy()` when the player is no longer needed.
 
 ### Loading screen

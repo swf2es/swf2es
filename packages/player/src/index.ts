@@ -130,6 +130,7 @@ export {
   playerglobalLibrary,
   Scripting,
 } from "./scripting.js";
+export type { StageLayout, StageScaleMode } from "./stage.js";
 export {
   canvasFonts,
   type DeviceFontBox,

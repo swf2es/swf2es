@@ -88,6 +88,11 @@ export function stageMade(stage: DisplayObject, frame: Rect, avm1: boolean): voi
   }
 }
 
+/** `stage` shows another `frame` now, its SWF another's in place of the first. */
+export function stageFramed(stage: DisplayObject, frame: Rect): void {
+  stageFrames.set(stage, frame);
+}
+
 /** The frame of the stage `d` is on; undefined off the list, and on a stage no player made. */
 export function frameAround(d: DisplayObject): Rect | undefined {
   return stageFrames.get(topOf(d));
