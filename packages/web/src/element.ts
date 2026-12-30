@@ -74,9 +74,8 @@ import {
 } from "./meter.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
-import type { Session } from "./session.js";
+import { Session } from "./session.js";
 import { cssLength, TAG } from "./tags.js";
-import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
 
@@ -627,19 +626,7 @@ export class Swf2esPlayerElement extends ElementBase {
     }
 
     const ready = this.#readiness;
-    const session: Session = {
-      codegen: null,
-      scripting: null,
-      player: null,
-      playback: null,
-      stage3D: null,
-      callbacks: new Set(),
-      uncaught: new UncaughtReports(),
-      workers: null,
-      abort: new AbortController(),
-      air: null,
-      audioBlocked: false,
-    };
+    const session = new Session();
     if (source instanceof AirApp) {
       this.#playAsAir(session, source, args, {
         keepFiles: keep,
@@ -671,7 +658,7 @@ export class Swf2esPlayerElement extends ElementBase {
     const exit = (code: number) => {
       // After the script that called it, which a destroy would pull from under it.
       queueMicrotask(() => {
-        if (this.#session === session) {
+        if (session.current()) {
           this.#destroy();
           dispatch(this, new CustomEvent("airexit", { detail: { code } }));
         }
@@ -694,7 +681,6 @@ export class Swf2esPlayerElement extends ElementBase {
   }
 
   async #start(source: SwfSource | null, session: Session, ready: Deferred): Promise<void> {
-    const current = () => this.#session === session;
     try {
       const pageUrl = document.baseURI;
       const base = attribute(this, "base");
@@ -717,7 +703,7 @@ export class Swf2esPlayerElement extends ElementBase {
         const href = new URL(source, pageUrl).href;
         log("debug", `swf2es: loading ${href}`);
         ({ bytes, url } = await fetchMovie(href, session.abort.signal, (loaded, total) => {
-          if (current()) {
+          if (session.current()) {
             this.#progress(loaded, total);
           }
         }));
@@ -731,7 +717,7 @@ export class Swf2esPlayerElement extends ElementBase {
         }
       }
 
-      if (!current()) {
+      if (!session.current()) {
         return;
       }
 
@@ -788,7 +774,7 @@ export class Swf2esPlayerElement extends ElementBase {
       // What the application wrote and kept when it last played, before it plays.
       if (session.air) {
         await Promise.all([session.air.files.ready, session.air.items.ready]);
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
       }
@@ -807,12 +793,12 @@ export class Swf2esPlayerElement extends ElementBase {
           playerLibraries(session.air !== null || !!configuration().air),
           stage3D ? import("./stage3d.js") : null,
         ]);
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
 
         const host = this.#workers() ? await workersOrNone(namesWorkers(swf)) : null;
-        if (!current()) {
+        if (!session.current()) {
           host?.release?.();
           return;
         }
@@ -838,7 +824,7 @@ export class Swf2esPlayerElement extends ElementBase {
           );
         }
         await session.scripting.loadLibraries(abcs);
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
       }
@@ -855,7 +841,7 @@ export class Swf2esPlayerElement extends ElementBase {
           definesImports(swf))
       ) {
         const codegen = await codegenForPlayer();
-        if (!current()) {
+        if (!session.current()) {
           return;
         }
 
@@ -879,7 +865,7 @@ export class Swf2esPlayerElement extends ElementBase {
           fetch: fetchFor(session, offline),
           socket: offline ? undefined : socketHost(logWarningOnce),
           allowNetworking: networking,
-          onUncaught: (error) => this.#report(session, error),
+          onUncaught: (error) => session.report(error),
           print: (line) => log("info", line),
           debugger: configuration().debugger,
           warnings: avm1Warnings(),
@@ -937,10 +923,10 @@ export class Swf2esPlayerElement extends ElementBase {
         session.player,
         session.scripting,
         () => this.#look(),
-        (error) => this.#report(session, error),
+        (error) => session.report(error),
         session.stage3D,
       );
-      if (!current()) {
+      if (!session.current()) {
         playback.destroy();
         return;
       }
@@ -961,12 +947,12 @@ export class Swf2esPlayerElement extends ElementBase {
           new Promise((done) => setTimeout(done, READY_WAIT)),
         ]);
       }
-      if (!current()) {
+      if (!session.current()) {
         return;
       }
 
       await session.player.start();
-      if (!current()) {
+      if (!session.current()) {
         return;
       }
 
@@ -977,7 +963,7 @@ export class Swf2esPlayerElement extends ElementBase {
       ready.resolve();
       dispatch(this, new Event("load"));
     } catch (error) {
-      if (!current()) {
+      if (!session.current()) {
         return;
       }
 
@@ -1045,7 +1031,7 @@ export class Swf2esPlayerElement extends ElementBase {
    * says not to.
    */
   #audioBlocked(session: Session, blocked: boolean): void {
-    if (this.#session !== session || session.audioBlocked === blocked) {
+    if (!session.current() || session.audioBlocked === blocked) {
       return;
     }
 
@@ -1130,7 +1116,7 @@ export class Swf2esPlayerElement extends ElementBase {
           this.#fsCommand(objectID, command, args);
         }
       },
-      onUncaught: (error) => this.#report(session, error),
+      onUncaught: (error) => session.report(error),
       print: (line) => log("info", line),
       warn: (message) => log("warn", message),
       fullScreen: this.#fullScreen(session),
@@ -1180,7 +1166,7 @@ export class Swf2esPlayerElement extends ElementBase {
    */
   #fullScreen(session: Session): FullScreenHost {
     const told = (fullScreen: boolean) => {
-      if (this.#session === session) {
+      if (session.current()) {
         session.scripting?.fullScreen.hostChanged(fullScreen);
       }
     };
@@ -1360,9 +1346,9 @@ export class Swf2esPlayerElement extends ElementBase {
     const bridge: PageBridge = {
       objectID,
       callback: (name, call) => this.#callback(session, name, call),
-      alive: () => this.#session === session,
+      alive: () => session.current(),
     };
-    return externalInterfaceHost(bridge, (error) => this.#report(session, error), allows);
+    return externalInterfaceHost(bridge, (error) => session.report(error), allows);
   }
 
   /** The SWF's callback `name` on the element, or taken off it, while its load is the one playing. */
@@ -1371,7 +1357,7 @@ export class Swf2esPlayerElement extends ElementBase {
     name: string,
     call: ((...args: PageValue[]) => PageValue) | null,
   ): void {
-    if (this.#session !== session) {
+    if (!session.current()) {
       return;
     }
 
@@ -1405,31 +1391,6 @@ export class Swf2esPlayerElement extends ElementBase {
       : undefined;
     if (typeof handler === "function") {
       handler(command, args);
-    }
-  }
-
-  /** An error the SWF's code threw and nothing caught: told, as Flash's debugger told it, and played on. */
-  #report(session: Session, error: unknown): void {
-    let text: string;
-    try {
-      text = session.scripting ? session.scripting.rt.toString(error as never) : String(error);
-    } catch {
-      text = String(error);
-    }
-
-    // The debugger player's stack trace; a minified module's methods have no names for one.
-    const rt = session.scripting?.rt;
-    const trace = rt?.debugger ? rt.traceOf(error as never) : [];
-    const line =
-      trace.length > 0
-        ? session.uncaught.line(text, null, trace.join("\n"), trace.length)
-        : session.uncaught.line(
-            text,
-            rt?.detailOf(error as never) ?? null,
-            rt?.stackOf(error as never) ?? null,
-          );
-    if (line !== null) {
-      log("error", line);
     }
   }
 
@@ -1509,13 +1470,7 @@ export class Swf2esPlayerElement extends ElementBase {
       this.#meter?.attach(null, false);
     }
 
-    session.playback?.destroy();
-    session.stage3D?.destroy();
-    session.player?.destroy();
-    session.scripting?.destroy();
-    // Its scripting let it go already, if it had any: a release counts once.
-    session.workers?.release?.();
-    session.air?.release();
+    session.release();
     this.#prompt?.hide();
     this.#loading?.hide();
     this.#busy(false);
