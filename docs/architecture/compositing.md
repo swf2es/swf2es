@@ -401,7 +401,8 @@ alone. A bevel is the object's alpha so blurred, read at its offset on
 and back, as applyFilter has it, each pixel evaluated once at its centre;
 a gradient glow and a gradient bevel pick from their table, a texture
 256 wide, and draw only within the filter's rect of adl's bitmap of the
-object, its pixels and one more right and down. A displacement map
+object, its pixels and one more right and down (in a draw into a
+BitmapData, that bitmap as it is). A displacement map
 reads the object's pixels as applyFilter reads the source, with the map
 as it was when the object's filters were set, as Flash copies it then
 (reading them back gives the live map, and setting them again takes it
@@ -516,6 +517,38 @@ by what is drawn in it, cut to the target, out to whole pixels, then
 padded (`@swf2es/render`'s `measure.ts`), the rules the filters'
 exactness was found with; where nothing is drawn in it, it draws
 nothing.
+
+In a draw into a BitmapData the bitmap Flash keeps of a cached or
+filtered object is known to the pixel (`scene/bitmap-box.ts`, the
+`drawn-bitmap-edges` and `avm1-drawn-bitmap-edges-swf8` cases, Flash
+Player 32 and adl alike): it cuts what the object draws, before its
+filters run, and they run on all of it. So a square of 9 at 0.6 loses
+its last column once it is cached, as in Flash. Flash places on a grid of
+parts of a pixel, 4 a side at high quality, 2 at medium and 1 at low,
+each object's place rounded within its parent's, a tie to the even part:
+0.9 in 3.9 lands on 5. The bitmap starts at the pixel the object's own
+place lies on, and what it holds is measured from there without the
+place, out to whole pixels on the grid, with these additions:
+
+- A shape on a timeline, a `Shape`, or a drawing whose lines reach past
+  its fills has a pixel more right and down, where it reaches past 5/8 of
+  the last one at high quality. A line's width is whole pixels, half to
+  even, half of it on every side; a hairline counts for nothing.
+- A text field has a pixel more on every side.
+- Where the code that calls `draw` is a SWF 8's, the bitmap is a pixel
+  wider and taller, but at low quality. Neither the main SWF's version
+  nor the drawn clip's matters.
+- A scroll rectangle's edges are whole pixels, half to even. Hidden
+  objects and paths with no paint count. A mask cuts what it masks to
+  its own box, a timeline's clip layer nothing. A filtered child counts
+  as far as its filters grow its bitmap, a cached one as if it were not.
+
+Until the stage has rendered a cached child once, Flash rounds its own
+box to whole pixels first, up to two pixels more; swf2es does not follow
+that. Nor does it know the bitmap of a `TextLine` or static text, of what
+a ShaderFilter or a displacement map filters (which Flash grows by how
+far the map moves anything), nor of a filtered object under a mask or in
+3D: those are measured as on the stage.
 
 A shadow, bevel or gradient filter cast further than 512 stage pixels has
 its layer cover something else (`scene/cast-cover.ts`): padded alike on

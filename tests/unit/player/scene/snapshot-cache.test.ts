@@ -15,6 +15,7 @@ import { ShapeMask } from "../../../../packages/player/dist/display/mask-shapes.
 import { StaleCache } from "../../../../packages/player/dist/display/shapeobject.js";
 import type { Paint } from "../../../../packages/player/dist/display/shapes.js";
 import { TextLineObject } from "../../../../packages/player/dist/display/textline.js";
+import { drawnBy } from "../../../../packages/player/dist/scene/bitmap-box.js";
 import { SnapshotCache } from "../../../../packages/player/dist/scene/snapshot-cache.js";
 
 const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
@@ -73,6 +74,15 @@ test("the snapshot owns its matrix and pixels and each caller owns its copy", ()
   assert.equal(cache.get(root, m, 4, 2, 4, "HIGH"), null);
   assert.equal(cache.get(root, m, 4, 3, 2, "HIGH"), null);
   assert.equal(cache.get(root, m, 4, 3, 4, "LOW"), null);
+  // Drawn by the code of a SWF up to version 8, cached clips have other bitmaps.
+  drawnBy.old = true;
+  try {
+    assert.equal(get(), null);
+  } finally {
+    drawnBy.old = false;
+  }
+
+  assert.ok(get());
   assert.equal(cache.get(icon().root, m, 4, 3, 4, "HIGH"), null);
   assert.ok(get());
 });

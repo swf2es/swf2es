@@ -375,7 +375,9 @@ export function bitmapDataClass(realm: avm1.Realm, host: BitmapHost): Obj {
     takeScrollsWith(host.scrollsSet, d);
     // Without a renderer nothing is drawn: there is no other way to draw a display object.
     if (host.drawer !== null) {
-      drawDisplayObject(host.drawer, store, d, m, c, blend, clip, stageSamples(host.quality));
+      // The version of the code that draws has the say, not that of what is drawn (Flash Player 32).
+      const samples = stageSamples(host.quality);
+      drawDisplayObject(host.drawer, store, d, m, c, blend, clip, samples, v <= 8);
     }
 
     return 0;

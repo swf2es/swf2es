@@ -833,6 +833,18 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // The bitmap of a cached or filtered object in BitmapData.draw: the pixels it covers, traced,
+    // and what they cut off, drawn (scripts/DrawnBitmapEdges.as).
+    name: "drawn-bitmap-edges",
+    swf: (abc) => bare(abc, 1, "DrawnBitmapEdges", 320, 280),
+    script: "DrawnBitmapEdges",
+    traced: true,
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     // The clear pixels of the bitmap adl draws a display object's filters into, cleared by a child
     // in alpha mode and read through over an inverted shape, and a blur on an object of no whole
     // width drawn as it is (scripts/FilterBitmapClear.as).

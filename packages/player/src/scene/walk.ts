@@ -36,6 +36,7 @@ import { TextLineObject } from "../display/textline.js";
 import { StaticTextObject, TextObject } from "../display/textobjects.js";
 import { VideoObject } from "../display/videoobject.js";
 import { Clips } from "../display/walk.js";
+import { type PlacedBox, placedBox } from "./bitmap-box.js";
 import { cachedChain, severalFills, soleChild } from "./blend-chains.js";
 import { type DisplayBitmaps, type Shown, texelsOf } from "./display-bitmaps.js";
 import type { KeptOutput } from "./filter-layers.js";
@@ -108,7 +109,8 @@ export function walkObject(
     o.drawing === null &&
     !root &&
     view.sliceOwner === null &&
-    view.checking === 0;
+    view.checking === 0 &&
+    (view.bitmapRule === null || !cached(o));
   // An alpha mask drawn for what it masks is placed by its parent's slot alone (drawAlphaMask).
   const placing = o === view.placedAlphaMask;
   let m = root ? view.drawMatrix : placing ? IDENTITY : o.scroll ? o.flatPlaced : o[LOCAL_MATRIX];
@@ -288,6 +290,11 @@ function walkDrawn(
   // perspective (drawPlane); its filters run in the bitmap, its blend on the quad.
   // Its transform to the target in stage pixels, a draw's at the zoom it is drawn at.
   const toPixels = view.drawRoot !== null ? 1 / (view.screenScale ?? 1) : 1;
+  // In a draw, the bitmap Flash keeps of it: what its filters run on, and all it shows.
+  const bitmap: PlacedBox | null =
+    view.bitmapRule !== null && view.drawRoot !== null && !hidden && !plane && cached(o)
+      ? placedBox(o, view.drawRoot, view.drawMatrix, a, b, c, d, view.bitmapRule)
+      : null;
   let filtering =
     hidden || plane || o.filters.length === 0
       ? null
@@ -301,6 +308,7 @@ function walkDrawn(
           c * toPixels,
           d * toPixels,
           view.target.scale / (view.target.filterPixel ?? 1),
+          bitmap !== null,
         );
   if (filtering && !view.webgl && !view.drawRoot) {
     filtering = view.filterLayers.forCpuStage(o, filtering, view.target, view.backend.textureLimit);
@@ -332,6 +340,12 @@ function walkDrawn(
   // padded, and a glow follows the masked outline, past the mask. Unfiltered, a mask clipping by
   // its shape clips all the object draws, from outside its layer.
   const stencilPlace = stencil ? placedMask(view, stencil) : null;
+  // Its bitmap cuts what it draws, before its filters run on it.
+  const cut = bitmap?.cuts ? bitmap.pixels : null;
+  if (cut && !filtering) {
+    view.masks.boxMask(view.scene, view.rows, cut);
+  }
+
   if (stencil && !filtering) {
     pushMask(view, stencil, stencilPlace as Matrix);
     clipped = true;
@@ -405,6 +419,10 @@ function walkDrawn(
       // them is, but not a filter's, an alpha mask's or a cached bitmap's (SceneList.fresh).
       const fresh = !filtering && !alphaMask && !grouped && !cached(o) && mode < KERNEL;
       layer = view.scene.layerBegin(filtering ? 0 : -1, keep, whole, grouped, fresh);
+      if (cut && filtering) {
+        view.masks.boxMask(view.scene, view.rows, cut);
+      }
+
       if (stencil && filtering) {
         pushMask(view, stencil, stencilPlace as Matrix);
         clipped = true;
@@ -493,7 +511,7 @@ function walkDrawn(
     // only then, as it tessellates them again.
     const alone =
       ((layer >= 0 && blendsDirect(mode) && !grouped) ||
-        (mode === NORMAL && o === view.soleBlended && !clipped)) &&
+        (mode === NORMAL && o === view.soleBlended && !clipped && !cut)) &&
       !filtering &&
       !alphaMask &&
       !r &&
@@ -940,9 +958,14 @@ function walkDrawn(
     view.scene.layerEnd(NORMAL, -1);
   }
 
+  if (cut && filtering) {
+    view.masks.popMask(view.scene);
+  }
+
   if (output?.reused) {
     // Composited again already.
   } else if (filtering) {
+    const box = bitmap ? bitmap.pixels.map((n) => n * view.target.scale) : null;
     const fitted = view.filterLayers.fitFilters(
       o,
       filtering,
@@ -955,8 +978,9 @@ function walkDrawn(
       view.filterUnits,
       view.drawRoot !== null,
       view.backend.textureLimit,
+      box,
     );
-    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover);
+    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover, box);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -984,6 +1008,10 @@ function walkDrawn(
   }
 
   if (clipped) {
+    view.masks.popMask(view.scene);
+  }
+
+  if (cut && !filtering) {
     view.masks.popMask(view.scene);
   }
 }
