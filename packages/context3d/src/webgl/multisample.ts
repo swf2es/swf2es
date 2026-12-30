@@ -13,18 +13,23 @@ export interface MultisampleTarget {
   color: WebGLRenderbuffer;
   depth: WebGLRenderbuffer | null;
   samples: number;
+  /** A cube's are resolved into a texture of one face, by this framebuffer, and copied from it. */
   resolve: WebGLFramebuffer | null;
   texture: WebGLTexture | null;
+  /** Whether the samples have what the texture does, or later draws (seedTarget). */
   valid: boolean;
+  /** Whether they have draws the texture does not yet (resolveTarget). */
   dirty: boolean;
   face: number;
   depthAttached: boolean;
 }
 
+/** What a texture is drawn into through: its samples, or itself. */
 export function targetFramebuffer(state: TextureState): WebGLFramebuffer | null {
   return state.samples ? (state.multisample?.framebuffer ?? null) : state.framebuffer;
 }
 
+/** `samples` a pixel for the texture, with `depth` or without, as it has them already or made. */
 export function prepareMultisample(
   ctx: WebGLContext3D,
   texture: Texture3D,
@@ -51,16 +56,7 @@ export function prepareMultisample(
   samplerOf(ctx, 0);
   ctx.drawState.forget();
   ctx.texturesApplied[0] = 0;
-  const target = allocateMultisample(
-    ctx.gl,
-    texture,
-    old,
-    samples,
-    depth,
-    ctx.depthWrite,
-    ctx.stencilWrite,
-    state.storage,
-  );
+  const target = allocateMultisample(ctx, texture, state, samples, depth);
   if (same) {
     if (newDepth) {
       ctx.allocated.targetDepthBytes += bytes;
@@ -77,17 +73,18 @@ export function prepareMultisample(
   }
 }
 
-export function allocateMultisample(
-  gl: WebGL2RenderingContext,
+/** The storage itself: what the texture has at as many samples, given depth if it lacks it, or new. */
+function allocateMultisample(
+  ctx: WebGLContext3D,
   texture: Texture3D,
-  old: MultisampleTarget | null,
+  state: TextureState,
   samples: number,
   depth: boolean,
-  depthWrite: boolean,
-  stencilWrite: number,
-  /** The texture's internal format, which its samples resolve into. */
-  storage: number = gl.RGBA8,
 ): MultisampleTarget {
+  const gl = ctx.gl;
+  const old = state.multisample;
+  // The texture's internal format, which its samples resolve into.
+  const storage = state.storage;
   const same = old?.samples === samples;
   const newDepth = depth && (!same || !old.depth);
   const framebuffer = same ? old.framebuffer : gl.createFramebuffer();
@@ -184,8 +181,8 @@ export function allocateMultisample(
     gl.clearDepth(1);
     gl.clearStencil(0);
     gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-    gl.depthMask(depthWrite);
-    gl.stencilMask(stencilWrite);
+    gl.depthMask(ctx.depthWrite);
+    gl.stencilMask(ctx.stencilWrite);
   }
 
   if (same) {
@@ -208,6 +205,7 @@ export function allocateMultisample(
   };
 }
 
+/** The texture as it is drawn into its samples, for draws to go on from. */
 export function seedTarget(ctx: WebGLContext3D, texture: Texture3D, state: TextureState): void {
   const target = state.multisample;
   if (!target) {
@@ -253,7 +251,8 @@ export function seedTarget(ctx: WebGLContext3D, texture: Texture3D, state: Textu
   target.valid = true;
 }
 
-export function copyProgram(ctx: WebGLContext3D, cube: boolean): CopyProgram {
+/** The program that copies a texture into multisampled storage, made at its first need. */
+function copyProgram(ctx: WebGLContext3D, cube: boolean): CopyProgram {
   const cached = cube ? ctx.copyCube : ctx.copy2D;
   if (cached) {
     return cached;
@@ -269,6 +268,7 @@ export function copyProgram(ctx: WebGLContext3D, cube: boolean): CopyProgram {
   return program;
 }
 
+/** What was drawn into the samples resolved into the texture, its `face` of a cube. */
 export function resolveTarget(
   gl: WebGL2RenderingContext,
   texture: Texture3D,
@@ -322,8 +322,13 @@ export function releaseMultisample(
   texture: Texture3D,
   target: MultisampleTarget,
 ): void {
+  const gl = ctx.gl;
   ctx.drawState.forget();
-  deleteMultisample(ctx.gl, target);
+  gl.deleteFramebuffer(target.framebuffer);
+  gl.deleteRenderbuffer(target.color);
+  gl.deleteRenderbuffer(target.depth);
+  gl.deleteFramebuffer(target.resolve);
+  gl.deleteTexture(target.texture);
 
   const bytes = texture.width * texture.height * 4 * target.samples;
   ctx.allocated.targetColorBytes -=
@@ -331,12 +336,4 @@ export function releaseMultisample(
   if (target.depth) {
     ctx.allocated.targetDepthBytes -= bytes;
   }
-}
-
-export function deleteMultisample(gl: WebGL2RenderingContext, target: MultisampleTarget): void {
-  gl.deleteFramebuffer(target.framebuffer);
-  gl.deleteRenderbuffer(target.color);
-  gl.deleteRenderbuffer(target.depth);
-  gl.deleteFramebuffer(target.resolve);
-  gl.deleteTexture(target.texture);
 }
