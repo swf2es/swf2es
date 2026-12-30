@@ -334,6 +334,8 @@ function measureFrom(
           // Nothing drawn in it, it draws nothing, as below.
           const drew = a[n - 2] > a[n - 4] && a[n - 1] > a[n - 3];
           scene.layerRect(layer, cover[0], cover[1], drew ? cover[2] : 0, drew ? cover[3] : 0);
+          // Its filters were planned for what it cuts.
+          noteCut(scene.objects, layer * 4, 0, 0);
         } else {
           filteredRect(
             scene.areas,
@@ -398,7 +400,8 @@ function measureFrom(
  * padded; nothing where it has no size then; its edges snapped to the
  * pixels they lie on. Into `out` from `to`: x, y, width, height, of no
  * size for nothing. A whole layer's object, uncut, goes into `objects` at
- * `to` too (SceneList.objects). The bitmap of a display object's filters
+ * `to` too, and how much of another one's the target cut off
+ * (SceneList.objects). The bitmap of a display object's filters
  * (`solid`, SceneList.solids) starts on the stage pixel its object's left
  * edge lies on and is as many pixels wide as the object, rounded up, as
  * adl's is: a square of 10 at x + 0.3 covers x to x + 10, one of 10.9 at x
@@ -432,12 +435,9 @@ export function filteredRect(
     coarse.scale = target.scale / f;
     coarse.resolution = target.resolution;
     filteredRect(coarseArea, 0, pad, coarse, out, to, whole, objects, solid);
-    // Its object's rectangle too, written where the area has a size.
+    // Its object's rectangle too, written where the area has a size, or what is cut off it.
     const placed =
-      objects !== null &&
-      whole !== NO_WHOLE &&
-      coarseArea[2] > coarseArea[0] &&
-      coarseArea[3] > coarseArea[1];
+      objects !== null && coarseArea[2] > coarseArea[0] && coarseArea[3] > coarseArea[1];
 
     for (let k = 0; k < 4; k++) {
       out[to + k] *= f;
@@ -499,7 +499,9 @@ export function filteredRect(
     y0 = Math.max(sy * k, 0) / res - pad;
     x1 = Math.min((sx + sw) * k, target.width) / res + pad;
     y1 = Math.min((sy + sh) * k, target.height) / res + pad;
+    noteCut(objects, to, sx * k, (sx + sw) * k - target.width);
   } else {
+    noteCut(objects, to, Math.floor(x0 * res), Math.ceil(x1 * res) - target.width);
     // Each edge moved in alone, as Bounds.fitBounds does: an area off the target turns inside out,
     // and its padding may yet give it a size.
     x0 = Math.floor(Math.max(x0, 0) * res) / res - pad;
@@ -518,6 +520,14 @@ export function filteredRect(
   out[to + 1] = top;
   out[to + 2] = Math.ceil(x1 * res - TEXEL_SNAP) - left;
   out[to + 3] = Math.ceil(y1 * res - TEXEL_SNAP) - top;
+}
+
+/** What the target cut off the left and the right of a layer that is no whole one (SceneList.objects). */
+function noteCut(objects: Float64Array | null, to: number, left: number, right: number): void {
+  if (objects) {
+    objects[to] = Math.max(0, -left);
+    objects[to + 1] = Math.max(0, right);
+  }
 }
 
 /** A filtered layer's area and target in the pixels its filters run at (MeasureTarget.filterPixel). */

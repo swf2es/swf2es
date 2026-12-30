@@ -150,6 +150,7 @@ const CPU_CASES = [
   "filter-masks",
   "filtered-colors",
   "filter-chain-edges",
+  "shown-color-matrix",
   "filter-edges-turned",
   // TextLine's device glyphs, rasterized on a canvas in the browser.
   "text-direction",
@@ -206,6 +207,7 @@ const CHECK_CASES = [
   "embedded-video-gaps",
   "enlarged-gradient-draws",
   "filter-chain-edges",
+  "shown-color-matrix",
   "filter-edges-turned",
   "filter-distances",
   "filter-masks",

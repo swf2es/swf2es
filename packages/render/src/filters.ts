@@ -29,7 +29,7 @@ export const BEVEL = 3;
  */
 export const GRADIENT = 4;
 /**
- * A colour matrix: its 4 by 4 part by columns, then its offsets over 255;
+ * A colour matrix: its twenty values, a row for each channel out;
  * its box, how far in from the layer's left, top, right and bottom its
  * input lies, the object's bitmap grown by the filters before it (a
  * Shape's a pixel past the object right and down), which it maps,
@@ -79,6 +79,11 @@ export const BLEND = 9;
  * filter pass runs: its values as SHADER's, every image a texture.
  */
 export const FILL_SHADER = 10;
+
+/** The first pixel whose centre is at or past `edge`, where a filter's box starts or ends. */
+export function pixelEdge(edge: number): number {
+  return Math.ceil(Math.fround(edge) - 0.5);
+}
 
 /**
  * A frame's filters in chains, one a filtered layer: each filter its kind,

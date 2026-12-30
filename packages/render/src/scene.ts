@@ -248,6 +248,8 @@ export class SceneList {
   /**
    * Each whole layer's object, Flash's bitmap of it, uncut by the target:
    * x, y, width and height in target pixels, as measureLayers finds it.
+   * Of another filtered layer's, how many the target cut off its left and
+   * its right, as a colour matrix counts its pixels from there.
    */
   objects = new Float64Array(64);
   /** Each layer's kept output, which its output becomes (Keeps), or -1. */

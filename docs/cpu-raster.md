@@ -984,12 +984,12 @@ colours in 255ths, values with the target's units) into the kernels'
 parameters (`LayerFilter`, `ConvolutionFilter`, a matrix), taking the
 player's clamps on the blur, strength and number of passes. Display layers
 run their passes across, then those down, as `BitmapData.applyFilter` does.
-They keep floating-point matrix coefficients and interpolate the offset
-samples before truncation. `BitmapData.applyFilter` usually uses fixed-point
-matrices and quantizes the interpolation weights. The translation test
-checks both sets of pixels on the same random inputs. It uses JS references
-for those differences and compares the shared convolution and displacement
-paths directly inside the object's box.
+They interpolate the offset samples before truncation, where
+`BitmapData.applyFilter` quantizes the interpolation weights. A colour
+matrix is the same on both, in fixed point within adl's range. The
+translation test checks both sets of pixels on the same random inputs. It
+uses JS references for those differences and compares the shared
+convolution and displacement paths directly inside the object's box.
 
 In `render/src/cpu/`, `backend.ts` walks the commands, `filters.ts`
 runs the chain and `layer-outputs.ts` owns the buffers. The kernel

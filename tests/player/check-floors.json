@@ -44,6 +44,7 @@
   "scroll-bounds": 4,
   "shape-masks": 1,
   "short-text-field": 28,
+  "shown-color-matrix": 29,
   "text-advanced-draw": 1,
   "text-autosize-text-later": 2,
   "text-direction": 2,

@@ -821,6 +821,18 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 25,
   },
   {
+    // Colour matrices on display objects of every alpha, drawn and held to applyFilter's pixels:
+    // of every width and place, and cut by what they are drawn into, then on the stage
+    // (scripts/ShownColorMatrix.as).
+    name: "shown-color-matrix",
+    swf: (abc) => bare(abc, 1, "ShownColorMatrix", 280, 240),
+    script: "ShownColorMatrix",
+    frames: 1,
+    capture: [1],
+    tolerance: 1,
+    maxOutliers: 0,
+  },
+  {
     // The clear pixels of the bitmap adl draws a display object's filters into, cleared by a child
     // in alpha mode and read through over an inverted shape, and a blur on an object of no whole
     // width drawn as it is (scripts/FilterBitmapClear.as).

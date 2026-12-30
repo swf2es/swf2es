@@ -3,6 +3,7 @@
 // slot, their frames, and its uniforms' values, as the backend's runner
 // (webgl/filters.ts) draws them. Pure, so that a frame's chains can be
 // planned all at once and their passes run in any order their slots allow.
+import { MATRIX_INTS, matrixInts } from "./color-matrix.js";
 import {
   BEVEL,
   BLUR,
@@ -13,6 +14,7 @@ import {
   type Filters,
   GLOW,
   GRADIENT,
+  pixelEdge,
   SHADER,
 } from "./filters.js";
 import {
@@ -41,18 +43,16 @@ export const HALVE_PASS = 11;
 export const BACK_PASS = 12;
 
 /**
- * How a uniform's values are set: one to four floats, an array of vec4s, a
- * 4 by 4 matrix, an array of ivec4s, a sampler, its value the texture of
- * the frame's it reads, or a sampler of a line of floats, its values, for a
- * shader that reads them at a varying index (as a uniform array read so
- * hangs some GPUs).
+ * How a uniform's values are set: one to four floats, an array of vec4s,
+ * an array of ivec4s, a sampler, its value the texture of the frame's it
+ * reads, or a sampler of a line of floats, its values, for a shader that
+ * reads them at a varying index (as a uniform array read so hangs some GPUs).
  */
 export const FLOATS = 1;
 export const VEC4S = 2;
-export const MATRIX4 = 3;
-export const IVEC4S = 4;
-export const SAMPLER = 5;
-export const FLOAT_LINE = 6;
+export const IVEC4S = 3;
+export const SAMPLER = 4;
+export const FLOAT_LINE = 5;
 
 /** A pass's blurred input (FilterPass.blurred): none read, or the pass's input itself. */
 export const NO_BLUR = -2;
@@ -265,6 +265,8 @@ export interface KernelObject {
  * and its output is drawn back over the layer's frame, each texel its
  * pixel's, which the averaging then gives back as it is. Flash filters a
  * bitmap's or the screen's pixels, a pixel covered in part once.
+ * `cutLeft` and `cutRight` are the texels the target cut off the layer's
+ * object, whose rows a colour matrix maps from their own start.
  */
 export function planChain(
   plan: FilterPlan,
@@ -277,6 +279,8 @@ export function planChain(
   links: (fragment: string) => boolean = () => true,
   object: KernelObject | null = null,
   pixel = 1,
+  cutLeft = 0,
+  cutRight = 0,
 ): void {
   plan.reset(width, height, resolution);
   let w = width;
@@ -315,6 +319,8 @@ export function planChain(
             w,
             h,
             hasTexture,
+            cutLeft / pixel / resolution,
+            cutRight / pixel / resolution,
           );
   }
 
@@ -340,6 +346,8 @@ function planFilter(
   width: number,
   height: number,
   hasTexture: (id: number) => boolean,
+  cutLeft: number,
+  cutRight: number,
 ): number {
   switch (kind) {
     case BLUR:
@@ -351,7 +359,7 @@ function planFilter(
     case GRADIENT:
       return hasTexture(texture) ? gradient(plan, v, at, texture, input, width, height) : input;
     case COLOR_MATRIX:
-      return colorMatrix(plan, v, at, end, input, width, height);
+      return colorMatrix(plan, v, at, end, input, width, height, cutLeft, cutRight);
     case CONVOLUTION:
       return convolution(plan, v, at, input, width, height);
     case DISPLACEMENT:
@@ -526,7 +534,14 @@ function gradient(
   return out;
 }
 
-/** A colour matrix over its box (filters.ts), the whole layer where its record has none. */
+/** A colour matrix's ints on their way to a plan (matrixInts). */
+const matrix = new Int32Array(MATRIX_INTS);
+
+/**
+ * A colour matrix over its box (filters.ts), the whole layer where its
+ * record has none, its rows starting and ending as far past it as the
+ * layer was cut.
+ */
 function colorMatrix(
   plan: FilterPlan,
   v: Float32Array,
@@ -535,20 +550,26 @@ function colorMatrix(
   input: number,
   width: number,
   height: number,
+  cutLeft: number,
+  cutRight: number,
 ): number {
   const boxed = end - at >= 24;
   const out = plan.slot(width, height);
   plan.pass(MATRIX_PASS, input, width, height, out, width, height);
-  plan.uniformFrom("uMatrix", MATRIX4, v, at, 16);
-  plan.uniformFrom("uOffset", FLOATS, v, at + 16, 4);
+  const left = boxed ? v[at + 20] : 0;
+  const right = width / plan.resolution - (boxed ? v[at + 22] : 0);
   plan.uniform(
     "uBox",
     4,
-    boxed ? v[at + 20] : 0,
+    left,
     boxed ? v[at + 21] : 0,
-    width / plan.resolution - (boxed ? v[at + 22] : 0),
+    right,
     height / plan.resolution - (boxed ? v[at + 23] : 0),
   );
+  const column = pixelEdge(left - cutLeft);
+  matrixInts(v, at, column, pixelEdge(right + cutRight) - column, matrix);
+  plan.uniformInts("uMatrix", matrix, 0, MATRIX_INTS);
+  plan.uniformFrom("uFloats", VEC4S, v, at, 20);
   return out;
 }
 

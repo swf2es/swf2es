@@ -55,7 +55,7 @@ import { ProgramQueue } from "./precompile.js";
 import { LAYER_UNIT, TEXTURE_UNIT } from "./programs.js";
 import { RampBuilder } from "./ramps.js";
 import { Stage } from "./stage.js";
-import { type Layer, type Open, objectOf, TargetPool } from "./targets.js";
+import { cutOf, type Layer, type Open, objectOf, TargetPool } from "./targets.js";
 
 export type { Target } from "../backend.js";
 
@@ -729,6 +729,8 @@ export class WebGLBackend implements Backend {
             width,
             height,
             object: objectOf(p, from + 4),
+            cutLeft: cutOf(p, from + 4, 0),
+            cutRight: cutOf(p, from + 4, 1),
             fresh: (ops[at + 3] & 1) === 1,
             below: ops[at + 3] >> 1,
             solid: (ops[at + 2] & LAYER_SOLID) !== 0,
@@ -763,6 +765,8 @@ export class WebGLBackend implements Backend {
               target.resolution,
               open.object,
               target.filterPixel,
+              open.cutLeft,
+              open.cutRight,
             );
           }
 
