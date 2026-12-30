@@ -1,9 +1,9 @@
-// What a SWF asks to load, and when it comes: a Loader's SWF or image, from a URL
-// the host fetches or from bytes, compiled and linked off the frame, in
-// the order asked, and given its LoaderInfo's events in the frame after;
-// a URLStream's or a Sound's bytes, and the host's other callbacks, held
-// for the next frame; navigateToURL's and sendToURL's requests; and the
-// LoaderInfo of each, the main SWF's too.
+// What AS3's Loaders load, and which frame each load comes in: a SWF or an
+// image, of a URL the host fetches or from bytes, compiled and linked or
+// decoded off the frame, in the order asked, and given to the frame after.
+// What a load is, what its LoaderInfo hears as its bytes come, and how its
+// content is put in its Loader are load.ts's, load-progress.ts's and
+// load-content.ts's; the loads of anything but a Loader are requests.ts's.
 import { definesImports, isAs3, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { Gathered } from "../avm1/imports.js";
@@ -26,6 +26,9 @@ import { errorText, fetchRequest } from "./requests.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
+
+/** What loadBytes content of no one SWF is: an opaque origin, which no same-domain check passes. */
+const UNKNOWN_OWNER = "about:blank";
 
 /**
  * An AVM1 movie a loadBytes made, for the end of a frame: Flash makes its
@@ -55,6 +58,7 @@ export class Loads {
   private ownPixels = 0;
   /** AVM1 movies from bytes, in the order asked, for the end of a frame. */
   private readonly avm1Loads: Avm1Load[] = [];
+  /** The chain in which loads are prepared, one after another. */
   private preparing: Promise<void> = Promise.resolve();
   /** A load from bytes was asked, and heldTime has not yet told of it ready. */
   private holding = false;
@@ -73,28 +77,6 @@ export class Loads {
   loadDomain(applicationDomain: Value): avm2.Domain {
     const chosen: avm2.Domain | undefined = applicationDomain?.$domain;
     return chosen ?? this.s.rt.childDomain(this.s.code.codeDomain());
-  }
-
-  /**
-   * Whose a loadBytes' content is: the SWF whose code called it. Where the
-   * caller cannot be told, as from a timer, only while every SWF ever
-   * loaded had one origin is it that origin's, its Loader's SWF's on the
-   * display list, else the main SWF's, which then shares it; with several,
-   * no one's, an opaque URL that no check allows: never the main SWF's
-   * for a Loader nothing places, which an unloaded child may have made.
-   */
-  private bytesOwner(loader: AsObject): string {
-    // This, requestLoad and Loader's _loadBytes are the player's frames.
-    const caller = this.s.code.callerUrl(3);
-    if (caller !== null) {
-      return caller;
-    }
-
-    if (new Set(this.s.code.everUrls().map(originOf)).size !== 1) {
-      return UNKNOWN_OWNER;
-    }
-
-    return this.s.loaderInfos.ownerUrl(loader);
   }
 
   /**
@@ -156,6 +138,225 @@ export class Loads {
     this.ownPixels += pixels;
     this.holding = true;
     this.enqueue(load, Promise.resolve({ bytes, status: 0, headers: [] }));
+  }
+
+  /** A Loader's load of a URL: the host fetches it, resolved, and the load completes in a frame after the bytes arrive. */
+  requestLoadUrl(
+    loader: AsObject,
+    request: AsObject | string,
+    domain = this.loadDomain(null),
+    parameters: ReadonlyMap<string, string> | null = null,
+  ): void {
+    const begun = this.begin(loader, parameters);
+    if (!begun) {
+      return;
+    }
+
+    const { info, generation, name } = begun;
+    const outgoing = {
+      ...fetchRequest(this.s, request, info.$loaderURL),
+      purpose: "content" as const,
+    };
+    const abort = new AbortController();
+    loader.$abort = abort;
+    const fetch = this.s.fetch;
+    const load = newLoad({
+      loader,
+      generation,
+      url: outgoing.url,
+      domain,
+      parameters,
+      swf: null,
+      name,
+    });
+    const told = piecesOf(piecesFor(this.s, load));
+    load.end = told.end;
+    this.enqueue(load, fetch ? fetch(outgoing, abort.signal, told.progress) : Promise.reject());
+  }
+
+  /** A Loader's close, and what a new load does first: a pending load does nothing when its turn comes, and its fetch is aborted. */
+  closeLoad(loader: AsObject): void {
+    loader.$generation = (loader.$generation ?? 0) + 1;
+    loader.$abort?.abort();
+    loader.$abort = null;
+  }
+
+  /** A Loader's unload: a pending load dropped, its content out of the display list, its LoaderInfo empty, the Loader kept; stopped for good if `stop`, as unloadAndStop has it, else playing on as an orphan. */
+  unload(loader: AsObject, stop = false): void {
+    this.closeLoad(loader);
+    const content: AsObject | null = loader.$content ?? null;
+    if (stop && content) {
+      this.s.avm1Movies.stop(content.$display);
+    }
+
+    dropContent(this.s, loader);
+    this.s.rt.forgetCaches();
+    if (stop && content) {
+      this.s.lifecycle.stopAll(content.$display);
+    }
+  }
+
+  /**
+   * A load begins: the one before it is dropped, pending or complete, and
+   * its LoaderInfo knows nothing again, as Flash's load() does at the call
+   * (Ruffle's `loader_reuse` trace), but the parameters its context gave,
+   * which Flash tells from the call on. The old content's REMOVED listeners
+   * may load anew themselves, and that load is then the one that counts:
+   * null tells the caller so. The call takes the next instance name, which
+   * a SWF's root, AS3's or AVM1's, gets when the content comes, and which
+   * an image, whose Bitmap is named as it is made, or a failed load leaves
+   * unused, as Flash Player 32 counts them.
+   */
+  private begin(
+    loader: AsObject,
+    parameters: ReadonlyMap<string, string> | null,
+  ): { info: AsObject; generation: number; name: string } | null {
+    this.closeLoad(loader);
+    const generation: number = loader.$generation;
+    dropContent(this.s, loader);
+    if (loader.$generation !== generation) {
+      return null;
+    }
+
+    const info = this.s.loaderInfos.of(loader);
+    info.$loaderURL = this.s.loaderInfos.ownerUrl(loader);
+    info.$params = parameters ?? NO_PARAMETERS;
+    // Its bytes are an empty ByteArray from the load on, null only before any, as Flash's.
+    info.$bytes = NO_BYTES;
+    return { info, generation, name: `instance${++this.s.instances}` };
+  }
+
+  /**
+   * Whose a loadBytes' content is: the SWF whose code called it. Where the
+   * caller cannot be told, as from a timer, only while every SWF ever
+   * loaded had one origin is it that origin's, its Loader's SWF's on the
+   * display list, else the main SWF's, which then shares it; with several,
+   * no one's, an opaque URL that no check allows: never the main SWF's
+   * for a Loader nothing places, which an unloaded child may have made.
+   */
+  private bytesOwner(loader: AsObject): string {
+    // This, requestLoad and Loader's _loadBytes are the player's frames.
+    const caller = this.s.code.callerUrl(3);
+    if (caller !== null) {
+      return caller;
+    }
+
+    if (new Set(this.s.code.everUrls().map(originOf)).size !== 1) {
+      return UNKNOWN_OWNER;
+    }
+
+    return this.s.loaderInfos.ownerUrl(loader);
+  }
+
+  private enqueue(load: Load, bytes: Promise<FetchResult>): void {
+    const url = load.url;
+    this.loads.push(load);
+    // Settled at once, not when its turn in the chain comes: a rejection must find its handler.
+    // What came is told as it comes, whatever the loads before it; a host that told nothing of
+    // it as it came has it told as come at once.
+    const fetched = bytes
+      .then(
+        (result) => result,
+        (): FetchResult => ({ bytes: null, status: 0, headers: [] }),
+      )
+      .then((result) => {
+        load.status = result.status;
+        load.redirected = result.url !== undefined;
+        if (result.bytes) {
+          lookAt(this.s, load, result.bytes, true);
+        }
+
+        if (!result.bytes || url === null) {
+          // What came of one that failed midway is told, as not all of it.
+          load.end?.(false);
+          return result;
+        }
+
+        load.bytes = result.bytes;
+        // Where a redirect took it: the SWF is that URL's, for its LoaderInfo and its checks.
+        if (result.url) {
+          load.url = result.url;
+        }
+
+        allCame(this.s, load);
+        return result;
+      });
+    this.preparing = this.preparing.then(async () => {
+      const result = await fetched;
+      if (!result.bytes) {
+        load.failed = `${errorText(2035)} URL: ${url}`;
+        return;
+      }
+
+      load.bytes = result.bytes;
+      try {
+        load.ready = await this.prepare(load);
+      } catch {
+        this.noContent(load);
+      }
+    });
+  }
+
+  /** Decode an image or link a SWF off the frame; return what the frame does with it. */
+  private async prepare(load: Load): Promise<() => () => void> {
+    const format = imageFormat(load.bytes);
+    if (format) {
+      const pixels = await decodeImageFile(load.bytes, format, this.s.decodeImage, this.s.jpegXr);
+      if (!pixels) {
+        throw new Error("Image decode failed");
+      }
+
+      return () => placeImage(this.s, load, pixels, `image/${format}`);
+    }
+
+    load.swf ??= readSwf(load.bytes);
+    const swf = load.swf;
+    if (!isAs3(swf)) {
+      // An AVM1 SWF from a URL: its content comes as an AS3 SWF's does.
+      const library = this.s.avm1Movies.library(swf, load.domain);
+      const [, imports] = await Promise.all([
+        decodeImages(library, this.s.decodeImage),
+        this.s.avm1Movies.imports(swf, load.url ?? this.s.loaderInfos.ownerUrl(load.loader)),
+        this.s.captureSession.prepareActions(swf, library.actions),
+        // Its module, if the swf2es command compiled it, for its VM as its scripts start.
+        findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
+      ]);
+      return () => placeAvm1(this.s, load, swf, library, imports);
+    }
+
+    const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
+    library.domain = load.domain;
+    // Its sounds' device opens as it arrives, before the frame that shows it.
+    warmAudioFor(this.s.audio, library);
+    // Its images first: once its code is linked, a script in the domain can
+    // make its symbols, whose bitmaps take the pixels there are then.
+    await decodeImages(library, this.s.decodeImage);
+    // One from bytes is the SWF's that loaded it (bytesOwner), as far as its own URL goes.
+    const url =
+      load.url ??
+      this.s.loaderInfos.of(load.loader).$loaderURL ??
+      this.s.loaderInfos.ownerUrl(load.loader);
+    await this.s.imports.resolve(swf, library, load.domain, url);
+    const run = await this.s.code.link(swf, load.domain, url, library);
+    // Bound as soon as linked, as its classes are found in the domain from
+    // here: one made before the load completes, as another SWF loaded into
+    // the domain completes, is its symbol's. Not a load closed or replaced
+    // meanwhile, which never completes.
+    if (live(load)) {
+      this.s.bind(swf, library);
+    }
+
+    return () => placeSwf(this.s, load, swf, library, run);
+  }
+
+  /**
+   * Unknown or undecodable content, or code that does not link: its bytes
+   * came, as its progress tells first (completeLoad).
+   */
+  private noContent(load: Load): void {
+    const text = errorText(2124);
+    load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
+    load.arrived = true;
   }
 
   /**
@@ -226,304 +427,6 @@ export class Loads {
     );
   }
 
-  /** The AVM1 movies from bytes ready by the end of this frame, the last asked first. */
-  deliverAvm1Loads(): void {
-    for (let i = this.avm1Loads.length - 1; i >= 0; i--) {
-      const pending = this.avm1Loads[i];
-      if (!pending.ready) {
-        continue;
-      }
-
-      this.avm1Loads.splice(i, 1);
-      try {
-        this.deliverAvm1(pending);
-      } catch (error) {
-        this.s.reportUncaught(error);
-      }
-    }
-  }
-
-  /**
-   * An AVM1 movie from bytes as the Loader's content, then its INIT and
-   * COMPLETE. It keeps its first frame through the next frame's advance,
-   * as adl shows it, then plays at the stage's frame rate.
-   */
-  private deliverAvm1(pending: Avm1Load): void {
-    const { load, swf, library, movie } = pending;
-    if (!live(load)) {
-      return;
-    }
-
-    if (pending.failed) {
-      dispatchEvent(
-        this.s,
-        this.s.loaderInfos.of(load.loader),
-        this.s.ioErrorEvent(errorText(2124)),
-      );
-      return;
-    }
-
-    const end = placeAvm1(this.s, load, swf, library, pending.imports, movie);
-    (movie.$display as MovieClip).fresh = true;
-    end();
-  }
-
-  /**
-   * A load begins: the one before it is dropped, pending or complete, and
-   * its LoaderInfo knows nothing again, as Flash's load() does at the call
-   * (Ruffle's `loader_reuse` trace), but the parameters its context gave,
-   * which Flash tells from the call on. The old content's REMOVED listeners
-   * may load anew themselves, and that load is then the one that counts:
-   * null tells the caller so. The call takes the next instance name, which
-   * a SWF's root, AS3's or AVM1's, gets when the content comes, and which
-   * an image, whose Bitmap is named as it is made, or a failed load leaves
-   * unused, as Flash Player 32 counts them.
-   */
-  private begin(
-    loader: AsObject,
-    parameters: ReadonlyMap<string, string> | null,
-  ): { info: AsObject; generation: number; name: string } | null {
-    this.closeLoad(loader);
-    const generation: number = loader.$generation;
-    dropContent(this.s, loader);
-    if (loader.$generation !== generation) {
-      return null;
-    }
-
-    const info = this.s.loaderInfos.of(loader);
-    info.$loaderURL = this.s.loaderInfos.ownerUrl(loader);
-    info.$params = parameters ?? NO_PARAMETERS;
-    // Its bytes are an empty ByteArray from the load on, null only before any, as Flash's.
-    info.$bytes = NO_BYTES;
-    return { info, generation, name: `instance${++this.s.instances}` };
-  }
-
-  /** A Loader's close, and what a new load does first: a pending load does nothing when its turn comes, and its fetch is aborted. */
-  closeLoad(loader: AsObject): void {
-    loader.$generation = (loader.$generation ?? 0) + 1;
-    loader.$abort?.abort();
-    loader.$abort = null;
-  }
-
-  /** A Loader's load of a URL: the host fetches it, resolved, and the load completes in a frame after the bytes arrive. */
-  requestLoadUrl(
-    loader: AsObject,
-    request: AsObject | string,
-    domain = this.loadDomain(null),
-    parameters: ReadonlyMap<string, string> | null = null,
-  ): void {
-    const begun = this.begin(loader, parameters);
-    if (!begun) {
-      return;
-    }
-
-    const { info, generation, name } = begun;
-    const outgoing = {
-      ...fetchRequest(this.s, request, info.$loaderURL),
-      purpose: "content" as const,
-    };
-    const abort = new AbortController();
-    loader.$abort = abort;
-    const fetch = this.s.fetch;
-    const load = newLoad({
-      loader,
-      generation,
-      url: outgoing.url,
-      domain,
-      parameters,
-      swf: null,
-      name,
-    });
-    const told = piecesOf(piecesFor(this.s, load));
-    load.end = told.end;
-    this.enqueue(load, fetch ? fetch(outgoing, abort.signal, told.progress) : Promise.reject());
-  }
-
-  /**
-   * Resolves once every load asked for so far has its code linked or has
-   * failed, so that a host stepping frames by hand sees each complete in
-   * the frame after its request, as Flash's loadBytes does.
-   */
-  settled(): Promise<void> {
-    // A loaded AVM1 movie's own loads, as loadMovie and MovieClipLoader ask them, count too.
-    const movies = this.s.avm1Movies.settled();
-    return Promise.all([this.preparing, ...this.s.hostEvents.asked, ...movies]).then(() => {});
-  }
-
-  /**
-   * Whether the time since the host's last call was a load from bytes':
-   * one was asked since, or was still compiling at that call. Flash has a
-   * loadBytes' content in the frame after the call, ENTER_FRAME's,
-   * whatever the SWF's size, its code verified as it runs (the
-   * `loader-bytes-frames` case; in adl 0.5 MB of ABC and 8 MB of sounds
-   * still came in that frame), and content may count on it, as with a
-   * timer of a second, set at the call, that reads the Loader's child. True
-   * once more after the load is ready, for the call in which it came.
-   */
-  heldTime(): boolean {
-    if (!this.holding) {
-      return false;
-    }
-
-    this.holding = this.holdsFrame();
-    return true;
-  }
-
-  /**
-   * Whether the next frame waits for the load due next, one from bytes
-   * whose code still compiles. Not one behind a load of a URL whose bytes
-   * have not come: that is not Flash's to time. A closed one still
-   * compiling ahead of it is passed over, as it will never come.
-   */
-  holdsFrame(): boolean {
-    const next = this.loads.find((load) => !load.ready && !load.failed && live(load));
-    return next !== undefined && next.url === null;
-  }
-
-  private enqueue(load: Load, bytes: Promise<FetchResult>): void {
-    const url = load.url;
-    this.loads.push(load);
-    // Settled at once, not when its turn in the chain comes: a rejection must find its handler.
-    // What came is told as it comes, whatever the loads before it; a host that told nothing of
-    // it as it came has it told as come at once.
-    const fetched = bytes
-      .then(
-        (result) => result,
-        (): FetchResult => ({ bytes: null, status: 0, headers: [] }),
-      )
-      .then((result) => {
-        load.status = result.status;
-        load.redirected = result.url !== undefined;
-        if (result.bytes) {
-          lookAt(this.s, load, result.bytes, true);
-        }
-
-        if (!result.bytes || url === null) {
-          // What came of one that failed midway is told, as not all of it.
-          load.end?.(false);
-          return result;
-        }
-
-        load.bytes = result.bytes;
-        // Where a redirect took it: the SWF is that URL's, for its LoaderInfo and its checks.
-        if (result.url) {
-          load.url = result.url;
-        }
-
-        allCame(this.s, load);
-        return result;
-      });
-    this.preparing = this.preparing.then(async () => {
-      const result = await fetched;
-      if (!result.bytes) {
-        load.failed = `${errorText(2035)} URL: ${url}`;
-        return;
-      }
-
-      load.bytes = result.bytes;
-      try {
-        load.ready = await this.prepare(load);
-      } catch {
-        this.noContent(load);
-      }
-    });
-  }
-
-  /**
-   * Unknown or undecodable content, or code that does not link: its bytes
-   * came, as its progress tells first (completeLoad).
-   */
-  private noContent(load: Load): void {
-    const text = errorText(2124);
-    load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
-    load.arrived = true;
-  }
-
-  /** Decode an image or link a SWF off the frame; return what the frame does with it. */
-  private async prepare(load: Load): Promise<() => () => void> {
-    const format = imageFormat(load.bytes);
-    if (format) {
-      const pixels = await decodeImageFile(load.bytes, format, this.s.decodeImage, this.s.jpegXr);
-      if (!pixels) {
-        throw new Error("Image decode failed");
-      }
-
-      return () => placeImage(this.s, load, pixels, `image/${format}`);
-    }
-
-    load.swf ??= readSwf(load.bytes);
-    const swf = load.swf;
-    if (!isAs3(swf)) {
-      // An AVM1 SWF from a URL: its content comes as an AS3 SWF's does.
-      const library = this.s.avm1Movies.library(swf, load.domain);
-      const [, imports] = await Promise.all([
-        decodeImages(library, this.s.decodeImage),
-        this.s.avm1Movies.imports(swf, load.url ?? this.s.loaderInfos.ownerUrl(load.loader)),
-        this.s.captureSession.prepareActions(swf, library.actions),
-        // Its module, if the swf2es command compiled it, for its VM as its scripts start.
-        findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
-      ]);
-      return () => placeAvm1(this.s, load, swf, library, imports);
-    }
-
-    const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
-    library.domain = load.domain;
-    // Its sounds' device opens as it arrives, before the frame that shows it.
-    warmAudioFor(this.s.audio, library);
-    // Its images first: once its code is linked, a script in the domain can
-    // make its symbols, whose bitmaps take the pixels there are then.
-    await decodeImages(library, this.s.decodeImage);
-    // One from bytes is the SWF's that loaded it (bytesOwner), as far as its own URL goes.
-    const url =
-      load.url ??
-      this.s.loaderInfos.of(load.loader).$loaderURL ??
-      this.s.loaderInfos.ownerUrl(load.loader);
-    await this.s.imports.resolve(swf, library, load.domain, url);
-    const run = await this.s.code.link(swf, load.domain, url, library);
-    // Bound as soon as linked, as its classes are found in the domain from
-    // here: one made before the load completes, as another SWF loaded into
-    // the domain completes, is its symbol's. Not a load closed or replaced
-    // meanwhile, which never completes.
-    if (live(load)) {
-      this.s.bind(swf, library);
-    }
-
-    return () => placeSwf(this.s, load, swf, library, run);
-  }
-
-  /** A Loader's unload: a pending load dropped, its content out of the display list, its LoaderInfo empty, the Loader kept; stopped for good if `stop`, as unloadAndStop has it, else playing on as an orphan. */
-  unload(loader: AsObject, stop = false): void {
-    this.closeLoad(loader);
-    const content: AsObject | null = loader.$content ?? null;
-    if (stop && content) {
-      this.s.avm1Movies.stop(content.$display);
-    }
-
-    dropContent(this.s, loader);
-    this.s.rt.forgetCaches();
-    if (stop && content) {
-      this.s.lifecycle.stopAll(content.$display);
-    }
-  }
-
-  /**
-   * The main SWF, all of it loaded: INIT, final PROGRESS, then COMPLETE, after its first
-   * frame's scripts and EXIT_FRAME. Preloaders may subscribe in that frame's script and
-   * advance only from final progress, as AIR does for a streamed URL. Where its
-   * document class's constructor threw (`constructed` false), Flash sends
-   * COMPLETE alone (measured in adl).
-   */
-  mainLoaded(info: AsObject, constructed = true): void {
-    this.frameEnds.push(() => {
-      if (constructed) {
-        dispatchEvent(this.s, info, this.s.event("init"));
-        tellProgress(this.s, info, info.$total);
-      }
-
-      dispatchEvent(this.s, info, this.s.event("complete"));
-    });
-  }
-
   /**
    * What came since the last frame: the host's events, then the loads
    * whose code is linked given their content, oldest first, up to one
@@ -590,7 +493,105 @@ export class Loads {
 
     dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
   }
-}
 
-/** What loadBytes content of no one SWF is: an opaque origin, which no same-domain check passes. */
-const UNKNOWN_OWNER = "about:blank";
+  /** The AVM1 movies from bytes ready by the end of this frame, the last asked first. */
+  deliverAvm1Loads(): void {
+    for (let i = this.avm1Loads.length - 1; i >= 0; i--) {
+      const pending = this.avm1Loads[i];
+      if (!pending.ready) {
+        continue;
+      }
+
+      this.avm1Loads.splice(i, 1);
+      try {
+        this.deliverAvm1(pending);
+      } catch (error) {
+        this.s.reportUncaught(error);
+      }
+    }
+  }
+
+  /**
+   * An AVM1 movie from bytes as the Loader's content, then its INIT and
+   * COMPLETE. It keeps its first frame through the next frame's advance,
+   * as adl shows it, then plays at the stage's frame rate.
+   */
+  private deliverAvm1(pending: Avm1Load): void {
+    const { load, swf, library, movie } = pending;
+    if (!live(load)) {
+      return;
+    }
+
+    if (pending.failed) {
+      dispatchEvent(
+        this.s,
+        this.s.loaderInfos.of(load.loader),
+        this.s.ioErrorEvent(errorText(2124)),
+      );
+      return;
+    }
+
+    const end = placeAvm1(this.s, load, swf, library, pending.imports, movie);
+    (movie.$display as MovieClip).fresh = true;
+    end();
+  }
+
+  /**
+   * Resolves once every load asked for so far has its code linked or has
+   * failed, so that a host stepping frames by hand sees each complete in
+   * the frame after its request, as Flash's loadBytes does.
+   */
+  settled(): Promise<void> {
+    // A loaded AVM1 movie's own loads, as loadMovie and MovieClipLoader ask them, count too.
+    const movies = this.s.avm1Movies.settled();
+    return Promise.all([this.preparing, ...this.s.hostEvents.asked, ...movies]).then(() => {});
+  }
+
+  /**
+   * Whether the time since the host's last call was a load from bytes':
+   * one was asked since, or was still compiling at that call. Flash has a
+   * loadBytes' content in the frame after the call, ENTER_FRAME's,
+   * whatever the SWF's size, its code verified as it runs (the
+   * `loader-bytes-frames` case; in adl 0.5 MB of ABC and 8 MB of sounds
+   * still came in that frame), and content may count on it, as with a
+   * timer of a second, set at the call, that reads the Loader's child. True
+   * once more after the load is ready, for the call in which it came.
+   */
+  heldTime(): boolean {
+    if (!this.holding) {
+      return false;
+    }
+
+    this.holding = this.holdsFrame();
+    return true;
+  }
+
+  /**
+   * Whether the next frame waits for the load due next, one from bytes
+   * whose code still compiles. Not one behind a load of a URL whose bytes
+   * have not come: that is not Flash's to time. A closed one still
+   * compiling ahead of it is passed over, as it will never come.
+   */
+  holdsFrame(): boolean {
+    const next = this.loads.find((load) => !load.ready && !load.failed && live(load));
+    return next !== undefined && next.url === null;
+  }
+
+  /**
+   * The main SWF, all of it loaded: INIT, final PROGRESS, then COMPLETE, after its first
+   * frame's scripts and EXIT_FRAME. Preloaders may subscribe in that frame's script and
+   * advance only from final progress, as AIR does for a streamed URL. Where its
+   * document class's constructor threw (`constructed` false), Flash sends
+   * COMPLETE alone (measured in adl).
+   */
+  mainLoaded(info: AsObject, constructed = true): void {
+    this.frameEnds.push(() => {
+      if (constructed) {
+        dispatchEvent(this.s, info, this.s.event("init"));
+        tellProgress(this.s, info, info.$total);
+      }
+
+      dispatchEvent(this.s, info, this.s.event("complete"));
+    });
+  }
+}
