@@ -238,12 +238,7 @@ export class Player {
     // The first frame has its time too: the clock is a frame's duration on as it runs, as in Flash.
     s.timers.beginFrame(1000 / this.frameRate);
     // The main SWF's LoaderInfo: on the root, which every display object under it reports.
-    const info = s.loads.loaderInfo(null);
-    s.loads.describe(info, this.bytes, this.swf);
-    info.$typed = true;
-    info.$loaded = this.bytes.length;
-    info.$url = s.url;
-    info.$params = s.loads.mainParameters();
+    const info = s.loaderInfos.main(this.bytes, this.swf);
     this.root.loaderInfo = info;
     s.uncaughtErrors.owns(this.library, info);
     // The stage's too: what a script puts on the stage itself has the stage

@@ -112,6 +112,7 @@ import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/
 import { HostEvents } from "./scripting/host-events.js";
 import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
+import { LoaderInfos } from "./scripting/loader-infos.js";
 import { Loads } from "./scripting/loads.js";
 import { Symbols } from "./scripting/symbols.js";
 import { Timers } from "./scripting/timers.js";
@@ -162,7 +163,9 @@ export class Scripting {
   /** What the host tells between frames, till the frame it comes in. */
   readonly hostEvents = new HostEvents(this);
   /** What Loaders asked for, till the frame it comes in. */
-  readonly loads: Loads;
+  readonly loads = new Loads(this);
+  /** The LoaderInfo of each SWF and image. */
+  readonly loaderInfos: LoaderInfos;
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
   /** The system's clipboard as scripts see it, and when they may read or write it. */
@@ -752,7 +755,7 @@ export class Scripting {
     this.loadPolicyFile = options.loadPolicyFile ?? null;
     this.avm1Warnings = options.avm1Warnings ?? false;
     this.base = options.base ?? null;
-    this.loads = new Loads(this, options);
+    this.loaderInfos = new LoaderInfos(this, options.parameters ?? {});
     this.storage = options.storage ?? defaultStorage();
     this.platform = { ...platformCapabilities(), ...options.platform };
     this.maxTouchPoints = Math.max(0, Math.floor(options.maxTouchPoints ?? hostTouchPoints()) || 0);

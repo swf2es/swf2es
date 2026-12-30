@@ -26,7 +26,7 @@ export interface BytesProgress {
 /**
  * A URLStream's or a Sound's host request, delivered in a frame after the bytes arrive: a Sound's
  * is "content", a URLStream's "data". `progress`, where given, hears of the response as it
- * comes, each in a frame after, as Loader's LoaderInfo does (progressOf), where the host tells
+ * comes, each in a frame after, as Loader's LoaderInfo does (piecesOf), where the host tells
  * it; then `deliver` has the whole, as from a host that does not.
  */
 export function requestBytes(

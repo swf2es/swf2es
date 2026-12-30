@@ -30,6 +30,7 @@ import type { Scripting } from "../scripting.js";
 import type { StageScaleMode } from "../stage.js";
 import { loadedSandbox, originOf, queryParameters } from "../urls.js";
 import { dispatchEvent } from "./events.js";
+import { NO_BYTES, NO_PARAMETERS } from "./loader-infos.js";
 import { errorText, fetchRequest } from "./requests.js";
 
 type AsObject = avm2.AsObject;
@@ -146,23 +147,14 @@ export class Loads {
   /** AVM1 movies from bytes, in the order asked, for the end of a frame. */
   private readonly avm1Loads: Avm1Load[] = [];
   private preparing: Promise<void> = Promise.resolve();
-  /** The Stage's LoaderInfo, made for the main SWF's when first asked for. */
-  private stageInfo: { main: AsObject; info: AsObject } | null = null;
   /** A load from bytes was asked, and heldTime has not yet told of it ready. */
   private holding = false;
   /** How many loads from bytes there have been: each gets a URL of its own under the main SWF's. */
   private dynamic = 0;
-  /** The main SWF's flashvars, as the host gave them. */
-  private readonly flashvars: Readonly<Record<string, string>>;
   /** What the next frame does after EXIT_FRAME, before the loads' ends: the main SWF's load events. */
   readonly frameEnds: (() => void)[] = [];
 
-  constructor(
-    private readonly s: Scripting,
-    options: { parameters?: Readonly<Record<string, string>> },
-  ) {
-    this.flashvars = options.parameters ?? {};
-  }
+  constructor(private readonly s: Scripting) {}
 
   /** A frame starts: the movies unloaded since the last one ended go. */
   beginAvm1Frame(): void {
@@ -369,84 +361,6 @@ export class Loads {
   }
 
   /**
-   * A LoaderInfo for `loader` (null for the main SWF's), empty until its
-   * content is known: what its natives read is kept on it as $ fields.
-   */
-  loaderInfo(loader: AsObject | null): AsObject {
-    const info = this.s.rt.constructNative(this.s.rt.classNamed("flash.display::LoaderInfo"));
-    info.$loader = loader;
-    info.$content = null;
-    info.$bytes = null;
-    info.$swf = null;
-    info.$typed = false;
-    info.$image = null;
-    info.$url = null;
-    info.$params = NO_PARAMETERS;
-    info.$loaderURL = loader ? this.ownerUrl(loader) : this.s.url;
-    info.$loaded = 0;
-    info.$total = 0;
-    return info;
-  }
-
-  /**
-   * The Stage's LoaderInfo. Flash's is another object than the main SWF's
-   * (Flash Player 32's projector: `stage.loaderInfo == loaderInfo` is
-   * false), which tells the main SWF's URL, parameters, bytes and root, but
-   * hears none of its events, nor its uncaught errors. It is never loaded
-   * itself, so what comes of a SWF's header (its size, its version) is
-   * Error #2099 for good, also from an object put on the stage itself. A
-   * game reads the stage's size only once that has thrown.
-   */
-  stageLoaderInfo(main: AsObject): AsObject {
-    const made = this.stageInfo;
-    if (made !== null && made.main === main) {
-      return made.info;
-    }
-
-    const info = this.s.rt.constructNative(this.s.rt.classNamed("flash.display::LoaderInfo"));
-    for (const name of MIRRORED) {
-      Object.defineProperty(info, name, { get: () => main[name], configurable: true });
-    }
-
-    info.$swf = null;
-    info.$image = null;
-    info.$typed = false;
-    info.$domain = this.s.mainDomain;
-    this.stageInfo = { main, info };
-    return info;
-  }
-
-  /** The main SWF's loaderInfo.parameters: its URL's query, then the flashvars. */
-  mainParameters(): ReadonlyMap<string, string> {
-    const parameters = queryParameters(this.s.url);
-    // A host in plain JavaScript may give other values: Flash's are strings.
-    for (const [name, value] of Object.entries(this.flashvars)) {
-      parameters.set(name, String(value));
-    }
-
-    return parameters;
-  }
-
-  /**
-   * What a LoaderInfo knows once its SWF is: the bytes, the header's
-   * version, frame rate and size. Its bytes are the SWF decompressed, as
-   * Flash's, their total what came. The size is the frame's far corner, as
-   * Flash has it for a frame that does not start at (0, 0): xMax by yMax,
-   * not the stage's xMax - xMin by yMax - yMin.
-   */
-  describe(info: AsObject, bytes: Uint8Array, swf: Swf): void {
-    info.$bytes = swf.bytes;
-    info.$total = bytes.length;
-    info.$swf = {
-      version: swf.header.version,
-      frameRate: swf.frameRate,
-      width: Math.round(swf.frameSize.xMax / 20),
-      height: Math.round(swf.frameSize.yMax / 20),
-      as3: isAs3(swf),
-    };
-  }
-
-  /**
    * The domain a load goes into: the LoaderContext's applicationDomain, or
    * by default a new child of the domain of the code that asked, as
    * Flash's `new ApplicationDomain(ApplicationDomain.currentDomain)`.
@@ -454,16 +368,6 @@ export class Loads {
   loadDomain(applicationDomain: Value): avm2.Domain {
     const chosen: avm2.Domain | undefined = applicationDomain?.$domain;
     return chosen ?? this.s.rt.childDomain(this.s.code.codeDomain());
-  }
-
-  /**
-   * The URL of the SWF a Loader belongs to, which its content's loaderURL
-   * reports and its relative URLs resolve against: Flash's is the SWF whose
-   * code made the Loader, which the runtime does not track, so it is the
-   * SWF the Loader is on the display list of when it loads, else the main.
-   */
-  private ownerUrl(loader: AsObject): string {
-    return rootOf(loader.$display)?.loaderInfo?.$url ?? this.s.url;
   }
 
   /**
@@ -485,7 +389,7 @@ export class Loads {
       return UNKNOWN_OWNER;
     }
 
-    return this.ownerUrl(loader);
+    return this.s.loaderInfos.ownerUrl(loader);
   }
 
   /**
@@ -599,7 +503,7 @@ export class Loads {
     }
 
     const gathered = imports
-      ? this.avm1Imports(swf, this.loaderInfoOf(load.loader).$loaderURL ?? this.s.url).then(
+      ? this.avm1Imports(swf, this.s.loaderInfos.of(load.loader).$loaderURL ?? this.s.url).then(
           (found) => {
             pending.imports = found;
           },
@@ -688,7 +592,11 @@ export class Loads {
     }
 
     if (pending.failed) {
-      dispatchEvent(this.s, this.loaderInfoOf(load.loader), this.s.ioErrorEvent(errorText(2124)));
+      dispatchEvent(
+        this.s,
+        this.s.loaderInfos.of(load.loader),
+        this.s.ioErrorEvent(errorText(2124)),
+      );
       return;
     }
 
@@ -719,8 +627,8 @@ export class Loads {
       return null;
     }
 
-    const info = this.loaderInfoOf(loader);
-    info.$loaderURL = this.ownerUrl(loader);
+    const info = this.s.loaderInfos.of(loader);
+    info.$loaderURL = this.s.loaderInfos.ownerUrl(loader);
     info.$params = parameters ?? NO_PARAMETERS;
     // Its bytes are an empty ByteArray from the load on, null only before any, as Flash's.
     info.$bytes = NO_BYTES;
@@ -793,7 +701,7 @@ export class Loads {
       return;
     }
 
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     load.told = 0;
     dispatchEvent(this.s, info, this.s.event("open"));
     if (load.generation !== load.loader.$generation) {
@@ -810,7 +718,7 @@ export class Loads {
       return;
     }
 
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     // Its URL's query comes with the bytes, as Flash tells it from the
     // second PROGRESS on, unless the context gave parameters.
     if (load.told === 0 && !load.parameters && load.url !== null) {
@@ -845,7 +753,7 @@ export class Loads {
     }
 
     load.known = true;
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     if (!load.parameters && load.url !== null) {
       info.$params = queryParameters(load.url);
     }
@@ -864,7 +772,7 @@ export class Loads {
     }
 
     info.$domain = load.domain;
-    this.describe(info, load.bytes, load.swf);
+    this.s.loaderInfos.describe(info, load.bytes, load.swf);
   }
 
   /**
@@ -1070,7 +978,7 @@ export class Loads {
       const library = this.avm1Library(swf, load.domain);
       const [, imports] = await Promise.all([
         decodeImages(library, this.s.decodeImage),
-        this.avm1Imports(swf, load.url ?? this.ownerUrl(load.loader)),
+        this.avm1Imports(swf, load.url ?? this.s.loaderInfos.ownerUrl(load.loader)),
         this.s.captureSession.prepareActions(swf, library.actions),
         // Its module, if the swf2es command compiled it, for its VM as its scripts start.
         findActions(this.s.codegen, this.s.moduleCache, swf.bytes, library.actions ?? null),
@@ -1086,7 +994,10 @@ export class Loads {
     // make its symbols, whose bitmaps take the pixels there are then.
     await decodeImages(library, this.s.decodeImage);
     // One from bytes is the SWF's that loaded it (bytesOwner), as far as its own URL goes.
-    const url = load.url ?? this.loaderInfoOf(load.loader).$loaderURL ?? this.ownerUrl(load.loader);
+    const url =
+      load.url ??
+      this.s.loaderInfos.of(load.loader).$loaderURL ??
+      this.s.loaderInfos.ownerUrl(load.loader);
     await this.s.imports.resolve(swf, library, load.domain, url);
     const run = await this.s.code.link(swf, load.domain, url, library);
     // Bound as soon as linked, as its classes are found in the domain from
@@ -1136,16 +1047,7 @@ export class Loads {
     loader.$content = null;
     const info: AsObject | undefined = loader.$loaderInfo;
     if (info) {
-      info.$content = null;
-      info.$bytes = null;
-      info.$swf = null;
-      info.$typed = false;
-      info.$image = null;
-      info.$domain = undefined;
-      info.$url = null;
-      info.$params = NO_PARAMETERS;
-      info.$loaded = 0;
-      info.$total = 0;
+      this.s.loaderInfos.forget(info);
     }
 
     if (content) {
@@ -1254,7 +1156,7 @@ export class Loads {
 
     // Bytes that came and are no content were told as any are, OPEN and
     // PROGRESS, as they came; its bytes stay empty.
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     if (load.arrived) {
       info.$bytes = NO_BYTES;
       info.$swf = null;
@@ -1269,12 +1171,6 @@ export class Loads {
     }
 
     dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
-  }
-
-  private loaderInfoOf(loader: AsObject): AsObject {
-    loader.$generation ??= 0;
-    loader.$loaderInfo ??= this.loaderInfo(loader);
-    return loader.$loaderInfo;
   }
 
   /**
@@ -1387,14 +1283,14 @@ export class Loads {
 
   /**
    * The LoaderInfo as its content comes. A load from bytes told its
-   * progress in the call, one of a URL as the bytes came (progressOf), and
+   * progress in the call, one of a URL as the bytes came (piecesOf), and
    * what they are once all had come (arrived).
    */
   private startContent(load: Load, swf: Swf | null): AsObject {
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     load.loader.$abort = null;
     if (load.url === null && swf) {
-      this.describe(info, load.bytes, swf);
+      this.s.loaderInfos.describe(info, load.bytes, swf);
     }
 
     return info;
@@ -1413,7 +1309,7 @@ export class Loads {
   }
 
   private attachContent(load: Load, object: AsObject): () => void {
-    const info = this.loaderInfoOf(load.loader);
+    const info = this.s.loaderInfos.of(load.loader);
     const root = object.$display;
     const live = () => load.generation === load.loader.$generation;
     info.$url = load.url ?? info.$dynamic ?? info.$loaderURL;
@@ -1445,21 +1341,6 @@ export class Loads {
     };
   }
 }
-
-const NO_PARAMETERS: ReadonlyMap<string, string> = new Map();
-
-/** What the Stage's LoaderInfo reads from the main SWF's (stageLoaderInfo). */
-const MIRRORED = [
-  "$loader",
-  "$content",
-  "$bytes",
-  "$url",
-  "$params",
-  "$loaderURL",
-  "$loaded",
-  "$total",
-];
-const NO_BYTES = new Uint8Array(0);
 
 /** What loadBytes content of no one SWF is: an opaque origin, which no same-domain check passes. */
 const UNKNOWN_OWNER = "about:blank";
