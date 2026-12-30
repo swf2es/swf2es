@@ -442,8 +442,9 @@ export class CpuBackend implements Backend {
 
       // Only now may a source trigger a GPU readback. A later feature
       // sending the draw to WebGL must leave earlier sources there.
-      for (const id of this.support.needed) {
-        const texture = textures.read(id);
+      const needed = this.support.needed;
+      for (let i = 0; i < needed.length; i++) {
+        const texture = textures.read(needed[i]);
         if (!texture || !readable(texture)) {
           return undefined;
         }

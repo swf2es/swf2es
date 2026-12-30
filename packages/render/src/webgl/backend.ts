@@ -434,11 +434,12 @@ export class WebGLBackend implements Backend {
     this.frameFilters = filters;
     this.atlas.place(geometries);
     this.uploadTextures(textures);
-    for (const id of keeps.removed) {
-      this.pool.release(id);
+    const removed = keeps.removed;
+    for (let i = 0; i < removed.length; i++) {
+      this.pool.release(removed[i]);
     }
 
-    keeps.removed.length = 0;
+    removed.length = 0;
     this.gpu.uploadRows(rows);
     this.draws.prepare(commands, scene);
     const state = this.state;

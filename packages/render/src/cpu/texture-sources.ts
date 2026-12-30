@@ -77,13 +77,15 @@ export class TextureSources {
   /** Also run after a refusal or exception, and for a draw that never began. */
   endDraw(textures: Textures): void {
     this.reading = null;
-    for (const id of this.borrowed) {
-      const texture = this.told[id];
+    const borrowed = this.borrowed;
+    for (let i = 0; i < borrowed.length; i++) {
+      const texture = this.told[borrowed[i]];
       if (texture) {
         texture.pixels = null;
       }
     }
-    this.borrowed.length = 0;
+
+    borrowed.length = 0;
     textures.endReads();
   }
 
