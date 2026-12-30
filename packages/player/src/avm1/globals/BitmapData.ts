@@ -37,7 +37,7 @@ import {
 } from "../../bitmap/ops.js";
 import { NAN_EDGE, type PixelRect } from "../../bitmap/pixel-rect.js";
 import type { DisplayObject } from "../../display/display.js";
-import { BLEND_MODES } from "../../display/displayobject.js";
+import { BLEND_MODES, takeScrollsWith } from "../../display/displayobject.js";
 import { pictureTaken } from "../../display/picture.js";
 import type { Drawer } from "../../hosts.js";
 import { filterRecordOf } from "./filters.js";
@@ -53,6 +53,8 @@ export interface BitmapHost extends GeomHost {
   readonly drawer: Drawer | null;
   /** The stage's quality, which a display object is drawn at. */
   readonly quality: string;
+  /** The clips whose scrollRect was set since the stage last rendered, which a draw takes too. */
+  readonly scrollsSet: Set<DisplayObject>;
   /** The library's bitmap exported as `name`, as a new store; null where there is none. */
   libraryBitmap(name: string): BitmapStore | null;
   /** What a path from the code's target names; null for nothing. */
@@ -370,6 +372,7 @@ export function bitmapDataClass(realm: avm1.Realm, host: BitmapHost): Obj {
     }
 
     pictureTaken(d);
+    takeScrollsWith(host.scrollsSet, d);
     // Without a renderer nothing is drawn: there is no other way to draw a display object.
     if (host.drawer !== null) {
       drawDisplayObject(host.drawer, store, d, m, c, blend, clip, stageSamples(host.quality));

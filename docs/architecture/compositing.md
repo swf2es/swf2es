@@ -677,7 +677,9 @@ two from the GPU's.
 `scrollRect` is kept as set, its edges rounded to whole pixels half to
 even, so its width and height are the rounded right and bottom less the
 rounded left and top. It takes effect at the next render, as Flash's
-does. From then on the object is drawn shifted by the rectangle's left
+does, or as a `BitmapData.draw` draws an object of the same tree, which
+takes all set in that tree since for good, not those of others
+(`drawn-bitmap-edges`). From then on the object is drawn shifted by the rectangle's left
 and top and clipped to it, and its bounds in its own space are the
 rectangle's size at (0, 0). Its points go through the shift, in its own
 `localToGlobal` and below, but its `concatenatedMatrix` leaves its own
