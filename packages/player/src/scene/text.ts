@@ -234,7 +234,7 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
         from >= 0 &&
         (!device ||
           chars[from].format !== c.format ||
-          within(chars[from], selected) !== within(c, selected))
+          (selected !== null && within(chars[from], selected) !== within(c, selected)))
       ) {
         items.push(deviceRun(o, layout, l, chars, from, i, dx, baseline, selected));
         from = -1;
@@ -419,8 +419,8 @@ function shownSelection(o: TextObject): ShownSelection | null {
 }
 
 /** Whether a character is selected. */
-function within(c: LaidChar, selected: ShownSelection | null): boolean {
-  return selected !== null && c.index >= selected.begin && c.index < selected.end;
+function within(c: LaidChar, selected: ShownSelection): boolean {
+  return c.index >= selected.begin && c.index < selected.end;
 }
 
 /** The colour a character is drawn in, ARGB straight. */
