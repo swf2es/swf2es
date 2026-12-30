@@ -1,7 +1,6 @@
 // <swf2es-player>: a SWF on a page as an <embed> showed one, with the
 // embedding's attributes, a load() and destroy() of its own, and the
 // SWF's ExternalInterface callbacks as methods on the element.
-import type { Codegen } from "@swf2es/codegen";
 import {
   backgroundColor,
   definesImports,
@@ -13,13 +12,11 @@ import {
   tags,
 } from "@swf2es/format";
 import {
-  type AirApplication,
   type AllowNetworking,
   Avm1,
   type Avm1Movie,
   avm1Controls,
   type ExternalInterfaceHost,
-  type FileSystemHost,
   type FullScreenHost,
   type MenuItem,
   nativeMemory,
@@ -28,10 +25,9 @@ import {
   type WebSocketHost,
   type WorkerHost,
 } from "@swf2es/player";
-import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import { AIR_DIRECTORIES, AirApp, airAppForSwf, elementWindow, namesAir } from "./air.js";
-import { type AirFiles, airFiles } from "./air-files.js";
-import { type AirItems, airItems } from "./air-items.js";
+import { airFiles } from "./air-files.js";
+import { airItems } from "./air-items.js";
 import {
   apiVersion,
   parseColor,
@@ -78,7 +74,7 @@ import {
 } from "./meter.js";
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
-import type { Stage3DSession } from "./stage3d.js";
+import type { Session } from "./session.js";
 import { cssLength, TAG } from "./tags.js";
 import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
@@ -89,41 +85,6 @@ export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
 
 /** In node, which has no DOM, the module still loads, for its other exports. */
 const ElementBase = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
-
-/** What one load holds, let go of all at once when the next load or destroy comes. */
-export interface Session {
-  /** The compiler its code is compiled by, an AS3 SWF's or an AVM1 SWF's; null for a SWF without code. */
-  codegen: Codegen | null;
-  scripting: Scripting | null;
-  player: Player | null;
-  controls?: ScriptedMovie;
-  avm1Controls?: Avm1Movie;
-  playback: Playback | null;
-  stage3D: Stage3DSession | null;
-  /** The ExternalInterface callbacks the SWF put on the element. */
-  callbacks: Set<string>;
-  /** The uncaught errors told so far, so that one thrown every frame is not told every frame. */
-  uncaught: UncaughtReports;
-  /** Aborts the fetch of the SWF itself, as a destroy comes before it arrives. */
-  abort: AbortController;
-  /** The Web Workers its SWF starts, let go of with it. */
-  workers: WebWorkerHost | null;
-  /** Whether the browser holds its sound until the user's click or key (AudioHost's blocked). */
-  audioBlocked: boolean;
-  /** The AIR application it plays (`loadAir`), its hosts made for this element; null for a SWF. */
-  air: {
-    app: AirApp;
-    /** Whether AIR mode came from auto-promoting a standalone SWF rather than loadAir(). */
-    auto: boolean;
-    application: AirApplication;
-    fileSystem: FileSystemHost;
-    /** What it writes, and its EncryptedLocalStore, each read back from IndexedDB once `ready`. */
-    files: AirFiles;
-    items: AirItems;
-    /** Lets go of both once the session is done with them. */
-    release(): void;
-  } | null;
-}
 
 interface Deferred {
   promise: Promise<void>;
