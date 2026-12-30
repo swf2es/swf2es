@@ -225,6 +225,46 @@ trace($version != child.$version);
   played.player.destroy();
 });
 
+test("a set in a with goes past an object that only inherits a value of the name", async () => {
+  // As Flash Player 32's projector traced it, at SWF 5 to 9.
+  for (const version of [6, 8, 9]) {
+    const played = await playNet(
+      `createEmptyMovieClip("c", 1);
+c.createEmptyMovieClip("kid", 1);
+with (c) { enabled = false; kid = 5; gotoAndStop = 4; _x = 7; }
+trace(c.enabled + " " + _root.enabled + " " + typeof(c.kid) + " " + _root.kid);
+trace(typeof(c.gotoAndStop) + " " + typeof(_root.gotoAndStop) + " " + c._x + " " + _x);
+P = function () {};
+P.prototype.kept = 1;
+P.prototype.addProperty("made", function () { return "got " + this.m; }, function (v) { this.m = v; });
+o = new P();
+o.own = 1;
+with (o) { kept = 5; made = 5; own = 5; }
+trace(o.kept + " " + _root.kept + " " + o.made + " " + o.own);
+with (o) { kept += 2; }
+trace(o.kept + " " + _root.kept);
+with (o) { with (c) { own = 9; } }
+trace(o.own);
+function f() {
+  var enabled = 1;
+  with (c) { enabled = 2; }
+  trace(c.enabled + " " + enabled + " " + _root.enabled);
+}
+f();`,
+      {},
+      version,
+    );
+    assert.deepEqual(take(played), [
+      "true false movieclip 5",
+      "function number 7 0",
+      "1 5 got 5 5",
+      "1 3",
+      "9",
+      "true 2 false",
+    ]);
+  }
+});
+
 test("a tellTarget in or right after a with is the target from there on", async () => {
   // As Flash Player 32's projector traced it, at SWF 6 and at SWF 8.
   for (const version of [6, 8]) {

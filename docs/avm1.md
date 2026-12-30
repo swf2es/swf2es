@@ -720,7 +720,11 @@ though a SetVariable path in a timeline's code takes no `this`: adl sets
 nothing for `this.x` there, where a function's sets it. adl keeps a
 frame's `this` as a variable that `Delete2` can remove, which is not
 reproduced. A variable set without a path goes where the chain has it,
-else on the target's clip; `DefineLocal` makes a function's local
+else on the target's clip. A `with`'s object takes it where it has the
+name of its own, as a display property or by a setter it may inherit; one
+that only inherits a value is passed by, so that
+`with (clip) { enabled = false; }` sets the timeline's `enabled` (adl and
+Flash Player 32 at SWF 5 to 9). `DefineLocal` makes a function's local
 variable, and sets a timeline's so. `Delete2` takes the first object on
 the chain that has the name itself, a DontDelete one stopping it, and
 passes over one that inherits it or has a child of the name.
@@ -3089,11 +3093,6 @@ AVM1, so nothing is expected from it.
   and after it here. `initialize` clip events and DoInitAction blocks of
   one frame of a SWF without imports run in the order of their tags in
   Flash (adl), and here all the `initialize` events first.
-- **Scopes.** `SetVariable` in a With's body whose object only inherits a
-  plain value of the name sets it on that object, where Flash (adl and
-  Flash Player 32) goes on to the next scope, as `DefineLocal` on a
-  timeline does here: `with (clip) { enabled = false; }` sets the
-  timeline's `enabled` there.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. `NetStream` playback and publishing
