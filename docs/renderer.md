@@ -534,11 +534,12 @@ parts of a file each, which it owns and makes again with the context:
   chain at once, each wave's targets on pages of their own (`filters.ts`
   runs a pass). A pass reads a target within its rectangle as a texture
   of its own size.
-- **Composites** of layers in their blend modes (`composite.ts`), and
+- **Composites** of layers in their blend modes (`composite.ts`) and of
+  BitmapData's draws onto their texture (`store-composite.ts`), and
   the stage's way onto the canvas (`stage.ts`). A blend layer of one
   flat fill alone (a bitmap's quad or one fill of a shape, no part of it
   over another: `GeometryData.flat`) has no layer: the fill is drawn
-  straight onto what is below in its mode (`DirectBlends.blendDirect`),
+  straight onto what is below in its mode (`direct-blends.ts`),
   as its layer composited would be, the modes that read what is below
   from the same copy of it, and multiply onto the opaque stage by GL's
   blending, as its composite. Blends drawn straight one after another
@@ -581,6 +582,8 @@ parts of a file each, which it owns and makes again with the context:
   second or third frame is looked into once or twice. Fills over each
   other, as a drawing's may be, keep the layer, which blends them as one
   picture, as adl does.
+- **A bitmap's texels** (`texture-pixels.ts`): a texture read back, or a
+  rectangle of it filled or copied on the GPU.
 - **One state cache.** The backend sets GL state through context3d's
   device layer (`@swf2es/context3d/device`'s `GlState`), so no bind,
   blend or stencil state is set twice.
@@ -612,8 +615,12 @@ compose with the display list without copies.
 
 `CpuBackend` (`@swf2es/render/cpu`) executes the
 same commands on the CPU for stage frames in node and for BitmapData's
-draws where there is no GPU or the script reads the result back. The [rasterizer design](cpu-raster.md)
-gives the arithmetic, memory limits and measurements.
+draws where there is no GPU or the script reads the result back. The
+[rasterizer design](cpu-raster.md) gives the arithmetic, memory limits
+and measurements. `cpu/backend.ts` sets a draw up and runs it through
+parts of a file each: what it can draw (`support.ts`), the textures the
+kernel reads (`texture-sources.ts`), the walk of the commands
+(`command-runner.ts`) and the filtered layers (`filtered-layers.ts`).
 Each draw is set up once in native's raster kernel (`RasterKernel`,
 `@swf2es/native/render`) and drawn a band of the target at a time, which
 works SwiftShader's arithmetic: the view

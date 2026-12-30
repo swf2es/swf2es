@@ -53,7 +53,7 @@ export class GpuTextures {
   /**
    * The records of the lines built from them (Textures.addRamp), a line's at
    * its line's place; which lines are built so; and those to build in the
-   * backend's next pass (WebGLBackend's ramps), each once.
+   * backend's next pass (RampBuilder), each once.
    */
   rampRecords = new Uint8Array(0);
   private built = new Uint8Array(0);
