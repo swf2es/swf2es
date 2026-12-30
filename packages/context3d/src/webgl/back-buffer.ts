@@ -9,6 +9,7 @@ import type { WebGLContext3D } from "./context.js";
 import { selectSamples } from "./multisample.js";
 import { applyScissor } from "./scissor.js";
 import { range } from "./state.js";
+import { restoreTargetFramebuffer } from "./targets.js";
 
 export function configureBackBuffer(
   ctx: WebGLContext3D,
@@ -131,7 +132,7 @@ export function configureBackBuffer(
     gl.deleteRenderbuffer(depthBuffer);
     gl.deleteRenderbuffer(colorBuffer);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-    ctx.restoreTargetFramebuffer();
+    restoreTargetFramebuffer(ctx);
     throw error;
   }
 
