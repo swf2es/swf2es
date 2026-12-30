@@ -8,8 +8,8 @@ import { clearBuffers } from "./clearing.js";
 import type { WebGLContext3D } from "./context.js";
 import { selectSamples } from "./gpu.js";
 import { applyScissor } from "./scissor.js";
-import { range } from "./state.js";
 import { restoreTargetFramebuffer } from "./targets.js";
+import { range } from "./validation.js";
 
 export function configureBackBuffer(
   ctx: WebGLContext3D,
@@ -136,11 +136,7 @@ export function configureBackBuffer(
     throw error;
   }
 
-  gl.deleteTexture(ctx.texture);
-  gl.deleteFramebuffer(ctx.framebuffer);
-  gl.deleteFramebuffer(ctx.resolveFramebuffer);
-  gl.deleteRenderbuffer(ctx.depthBuffer);
-  gl.deleteRenderbuffer(ctx.colorBuffer);
+  deleteStorage(ctx);
   ctx.texture = texture;
   ctx.framebuffer = framebuffer;
   ctx.resolveFramebuffer = resolveFramebuffer;
@@ -187,12 +183,7 @@ function showAt(ctx: WebGLContext3D): void {
 export function unconfigureBackBuffer(ctx: WebGLContext3D): void {
   ctx.alive();
 
-  const gl = ctx.gl;
-  gl.deleteTexture(ctx.texture);
-  gl.deleteFramebuffer(ctx.framebuffer);
-  gl.deleteFramebuffer(ctx.resolveFramebuffer);
-  gl.deleteRenderbuffer(ctx.depthBuffer);
-  gl.deleteRenderbuffer(ctx.colorBuffer);
+  deleteStorage(ctx);
   ctx.drawState.forget();
   ctx.texture = null;
   ctx.framebuffer = null;
@@ -208,6 +199,15 @@ export function unconfigureBackBuffer(ctx: WebGLContext3D): void {
   ctx.drawnHeight = 0;
   ctx.pixels = new Uint8Array(0);
   ctx.topDown = new Uint8Array(0);
+}
+
+function deleteStorage(ctx: WebGLContext3D): void {
+  const gl = ctx.gl;
+  gl.deleteTexture(ctx.texture);
+  gl.deleteFramebuffer(ctx.framebuffer);
+  gl.deleteFramebuffer(ctx.resolveFramebuffer);
+  gl.deleteRenderbuffer(ctx.depthBuffer);
+  gl.deleteRenderbuffer(ctx.colorBuffer);
 }
 
 export function resolveBackBuffer(ctx: WebGLContext3D): void {

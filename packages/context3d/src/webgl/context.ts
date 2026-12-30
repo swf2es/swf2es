@@ -47,16 +47,10 @@ import {
 import { readBackBuffer } from "./readback.js";
 import { samplerOf } from "./samplers.js";
 import { placeScissor } from "./scissor.js";
-import {
-  BLEND_FUNCTIONS,
-  DEPTH_FUNCTIONS,
-  range,
-  STENCIL_FUNCTIONS,
-  StencilState,
-} from "./state.js";
+import { BLEND_FUNCTIONS, DEPTH_FUNCTIONS, STENCIL_FUNCTIONS, StencilState } from "./state.js";
 import { changedTarget, halveDrawn, selectRenderTarget } from "./targets.js";
 import { allocateTexture, streamingBase, type TextureState } from "./textures.js";
-import { validateIndices, validateVertices } from "./validation.js";
+import { range, validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
 
 /** What AGAL's sampler must name to read each texture format: RGBA, DXT1 or DXT5. */

@@ -1,7 +1,7 @@
 // A shader stage's constant registers: what a script sets, and what each program was last given of
 // them.
 
-import { range } from "./state.js";
+import { range } from "./validation.js";
 
 export interface Constants {
   data: Float32Array;

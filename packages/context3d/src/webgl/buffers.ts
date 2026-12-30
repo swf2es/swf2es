@@ -2,7 +2,7 @@ import type { Buffer3D } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
-import { range } from "./state.js";
+import { range } from "./validation.js";
 import { WideVertices } from "./wide-buffers.js";
 
 export interface BufferState {

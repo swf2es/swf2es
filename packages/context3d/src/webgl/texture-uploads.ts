@@ -4,8 +4,8 @@
 import { compressedFormat, TEXEL_BYTES, type Texture3D, type TextureFormat } from "../backend.js";
 import { blockBytes, type DxtEncoder, decodeDxt, encodeDxt } from "../dxt.js";
 import { Context3DError } from "../errors.js";
-import { range } from "./state.js";
 import type { TextureState } from "./textures.js";
+import { range } from "./validation.js";
 
 /** 8-bit channel values as half floats, for bitmaps uploaded to rgbaHalfFloat. */
 let halves: Uint16Array | null = null;

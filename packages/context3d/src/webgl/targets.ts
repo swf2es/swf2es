@@ -12,8 +12,8 @@ import {
   targetFramebuffer,
 } from "./multisample.js";
 import { applyScissor } from "./scissor.js";
-import { range } from "./state.js";
 import type { TextureState } from "./textures.js";
+import { range } from "./validation.js";
 
 export function selectRenderTarget(
   ctx: WebGLContext3D,

@@ -5,9 +5,9 @@ import type { Texture3D } from "../backend.js";
 import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
-import { range } from "./state.js";
 import { checkDrawable, finishTexture, restoreTargetFramebuffer } from "./targets.js";
 import type { TextureState } from "./textures.js";
+import { range } from "./validation.js";
 
 export function selectColorOutput(
   ctx: WebGLContext3D,

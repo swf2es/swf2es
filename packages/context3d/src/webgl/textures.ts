@@ -16,9 +16,9 @@ import { Context3DError } from "../errors.js";
 import { releaseOutput } from "./color-outputs.js";
 import type { WebGLContext3D } from "./context.js";
 import type { MultisampleTarget } from "./multisample.js";
-import { range } from "./state.js";
 import { halveDrawn, releaseTarget } from "./targets.js";
 import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
+import { range } from "./validation.js";
 
 export interface TextureState {
   handle: WebGLTexture;
