@@ -354,13 +354,15 @@ void main(void) {
 }`;
 
 /**
- * A colour matrix of a pixel's straight colour, its offsets in 255ths, in
- * whole 255ths as pixels.zig's matrixOf maps a bitmap's (but at exact halves
- * that float32 cannot tell from the values beside them), transparent pixels
- * too, over uBox, the object grown by the filters
- * before it, as adl maps its bitmap; clear past it, which an alpha offset
- * would otherwise fill to the layer's edge. Each texel read at its centre:
- * a read a float's error off it takes a trace of its neighbours, which over
+ * A colour matrix over uBox, the object grown by the filters before it, as
+ * pixels.zig's colorMatrix maps a bitmap of it, in the same whole numbers
+ * (uMatrix, color-matrix.ts): the pixels of a row in fours from uBox's
+ * left edge, the ones past the last four with their colour divided out to
+ * whole bytes, the others keeping seven bits more where one of a pair is
+ * not solid. Outside the range those numbers hold it maps by the floats,
+ * and the identity copies. Clear past uBox, which an alpha offset would
+ * otherwise fill to the layer's edge. Each texel is read at its centre: a
+ * read a float's error off it takes a trace of its neighbours, which over
  * a transparent texel is their straight colour at an alpha of next to
  * nothing, and the matrix makes much of it.
  */
@@ -370,24 +372,71 @@ uniform sampler2D uTexture;
 uniform highp vec4 uInputPixel;
 uniform highp vec4 uInputSize;
 uniform vec4 uBox;
-uniform mat4 uMatrix;
-uniform vec4 uOffset;
+uniform ivec4 uMatrix[7];
+uniform vec4 uFloats[5];
+ivec4 bytesAt(vec2 at) {
+  return ivec4(floor(texture(uTexture, at) * 255.0 + 0.5));
+}
+int row(ivec4 c, ivec4 by, int offset) {
+  ivec4 part = (c * by) >> 16;
+  return clamp((part.r + part.g + part.b + part.a + offset) >> 2, 0, 255);
+}
+float byFloats(vec4 c, vec4 by, float offset) {
+  float v = roundEven(dot(c, by) + offset);
+  return v > 0.0 && v < 2147483648.0 ? min(v, 255.0) : 0.0;
+}
 void main(void) {
   vec2 p = floor(vTextureCoord * uInputSize.xy) + 0.5;
   if (any(lessThan(p, uBox.xy)) || any(greaterThanEqual(p, uBox.zw))) {
     finalColor = vec4(0.0);
     return;
   }
-  vec4 src = texture(uTexture, (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw);
-  ivec4 b = ivec4(floor(src * 255.0 + 0.5));
-  vec4 straight = b.a > 0 ? vec4(vec3(b.rgb) / float(b.a), float(b.a) / 255.0) : vec4(0.0);
-  // Mapped, rounded a half up to whole 255ths and clamped, then premultiplied by the new alpha
-  // truncating, as pixels.zig's matrixOf and adl do, but where f64 gives 127.4999… and f32 127.5,
-  // a level apart: truncated straight from the float, a thin pixel's colour under an alpha offset
-  // may lose a level that the new alpha magnifies. Clamped as floats, as ivec4 of one out of an
-  // int's range or of NaN (a huge coefficient, or Infinity times 0) is undefined.
-  ivec4 v = ivec4(clamp(floor((uMatrix * straight + uOffset) * 255.0 + 0.5), 0.0, 255.0));
-  finalColor = vec4(ivec4(v.rgb * v.a / 255, v.a)) / 255.0;
+  vec2 at = (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw;
+  ivec4 b = bytesAt(at);
+  int mode = uMatrix[6].x;
+  if (mode == 2) {
+    finalColor = vec4(b) / 255.0;
+    return;
+  }
+  int column = int(p.x) - uMatrix[6].y;
+  bool single = mode == 1 || column >= (uMatrix[6].z & ~3);
+  int other = b.a;
+  if (!single) {
+    other = bytesAt(at + vec2((column & 1) == 0 ? uInputSize.z : -uInputSize.z, 0.0)).a;
+  }
+  if ((b.a | other) == 0) {
+    finalColor = vec4(uMatrix[5]) / 255.0;
+    return;
+  }
+  int scale = b.a > 0 ? 65280 / b.a : 0;
+  ivec4 c;
+  if (single) {
+    c = ivec4(min((b.rgb * scale + 127) >> 8, 255), b.a);
+    if (mode == 1) {
+      vec4 whole = vec4(c);
+      vec4 v = vec4(
+        byFloats(whole, uFloats[0], uFloats[1].x),
+        byFloats(whole, vec4(uFloats[1].yzw, uFloats[2].x), uFloats[2].y),
+        byFloats(whole, vec4(uFloats[2].zw, uFloats[3].xy), uFloats[3].z),
+        byFloats(whole, vec4(uFloats[3].w, uFloats[4].xyz), uFloats[4].w)
+      );
+      ivec4 to = ivec4(v);
+      finalColor = vec4((to.rgb * to.a + 127) / 255, to.a) / 255.0;
+      return;
+    }
+    c <<= 7;
+  } else {
+    int bias = (b.a & other) == 255 ? 0 : 127;
+    c = ivec4((b.rgb * scale + bias) >> 1, (b.a << 7) + (bias >> 1));
+  }
+  ivec4 offsets = uMatrix[4];
+  int a = row(c, uMatrix[3], offsets.a);
+  ivec3 to = ivec3(
+    row(c, uMatrix[0], offsets.r),
+    row(c, uMatrix[1], offsets.g),
+    row(c, uMatrix[2], offsets.b)
+  ) * a + 1;
+  finalColor = vec4((to + (to >> 8)) >> 8, a) / 255.0;
 }`;
 
 /**

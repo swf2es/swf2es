@@ -15,7 +15,6 @@ import {
   KERNEL_PASS,
   type KernelObject,
   MATRIX_PASS,
-  MATRIX4,
   NO_BLUR,
   planChain,
   READ_BACK_PASS,
@@ -252,8 +251,9 @@ export class FilterRunner<T extends FilterTarget> {
    * Chain `chain` of `filters` run over `input`'s first `width` by `height`
    * texels: the target its last pass drew into, `input` itself where none
    * changed it. Every other target, `input` too where it was replaced, goes
-   * back to the host. `object` is where the layer's object lies in it, and
-   * `pixel` its texels a side to a pixel its filters run at (planChain).
+   * back to the host. `object` is where the layer's object lies in it,
+   * `pixel` its texels a side to a pixel its filters run at, `cutLeft` and
+   * `cutRight` what the target cut off that object (planChain).
    */
   run(
     filters: Filters,
@@ -264,6 +264,8 @@ export class FilterRunner<T extends FilterTarget> {
     resolution: number,
     object: KernelObject | null = null,
     pixel = 1,
+    cutLeft = 0,
+    cutRight = 0,
   ): T {
     const plan = this.plan;
     planChain(
@@ -277,6 +279,8 @@ export class FilterRunner<T extends FilterTarget> {
       this.links,
       object,
       pixel,
+      cutLeft,
+      cutRight,
     );
     return this.execute(plan, input);
   }
@@ -445,9 +449,6 @@ export class FilterRunner<T extends FilterTarget> {
     const at = plan.uniformAt[u];
     const count = plan.uniformCount[u];
     switch (plan.uniformKind[u]) {
-      case MATRIX4:
-        gl.uniformMatrix4fv(location, false, values, at, 16);
-        break;
       case VEC4S:
         gl.uniform4fv(location, values, at, count);
         break;

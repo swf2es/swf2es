@@ -1107,7 +1107,17 @@ export class CpuBackend implements Backend {
     this.openLevel(x, y, width, height, false, fresh, 0, false);
     this.walk(commands, scene, rows, geometries, textures, from, end);
 
-    const output = this.outputs.finish(filters, chain, textures, w, h);
+    // How much of a layer that is no whole one the target cut off (plan.ts, layerParams).
+    const cut = params[p + 6] < 0;
+    const output = this.outputs.finish(
+      filters,
+      chain,
+      textures,
+      w,
+      h,
+      cut ? params[p + 4] / n : 0,
+      cut ? params[p + 5] / n : 0,
+    );
     // Inside a plane these are local supersampled texels. They give
     // no rectangle in the pixels the checking drawer compares.
     if (output && target.planeUnits === undefined) {

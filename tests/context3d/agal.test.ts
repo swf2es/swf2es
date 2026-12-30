@@ -69,7 +69,7 @@ test("indirect vertex reads share a bank with direct reads and register their in
       assert.equal(result.indirect, true);
       assert.deepEqual(result.constants, []);
       assert.deepEqual(result.attributes, type === 0 ? [0, 7] : [0]);
-      assert.match(result.source, /uniform vec4 vc\[128\];/);
+      assert.match(result.source, /uniform vec4 vc\[250\];/);
       assert.doesNotMatch(result.source, /uniform vec4 vc\d/);
       assert.match(result.source, /result\.xyzw = vc\[0\]\.xyzw/);
       const index = type === 0 ? "va7" : type === 1 ? "vc[7]" : "t7";
@@ -78,6 +78,20 @@ test("indirect vertex reads share a bank with direct reads and register their in
       );
       assert.match(result.source, /roundEven\(address\) \+ offset/);
     }
+  }
+});
+
+test("an indirect offset past 127 reads nothing, whatever its address", () => {
+  const bytes = mov();
+  new DataView(bytes.buffer).setUint32(19, 0x80000001, true);
+  bytes[17] = 127;
+  assert.match(translate(bytes, "vertex").source, /readConstant\(va0\.x, 127\.0\)/);
+  for (const offset of [128, 200, 255]) {
+    bytes[17] = offset;
+    const { source, attributes } = translate(bytes, "vertex");
+    assert.match(source, /= vec4\(0\.0\)\.xyzw/);
+    assert.doesNotMatch(source, /readConstant\(va0/);
+    assert.deepEqual(attributes, [0]);
   }
 });
 

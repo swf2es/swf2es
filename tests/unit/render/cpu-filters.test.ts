@@ -1,8 +1,9 @@
 // Frame records at one unit per pixel, translated and run over a display
 // layer. The JS references take the filters directly, before planFilters.
-// A layer and BitmapData.applyFilter use different rounding, offsets
-// and colour matrices. Check each against its reference, and the shared
-// convolution and displacement kernels against applyFilter in their box.
+// A layer and BitmapData.applyFilter use different rounding and offsets.
+// Check each against its reference, a colour matrix against the one both
+// share, and the shared convolution and displacement kernels against
+// applyFilter in their box.
 // A gradient layer draws nothing beyond its region, where applyFilter
 // draws the gradient's colour at 0.
 import assert from "node:assert/strict";
@@ -134,51 +135,6 @@ function randomFilter(
   return { f, map };
 }
 
-/** Straight colours are mapped before the layer premultiplies and truncates.
- * Beyond the one-pixel ring around its content, the clear colour rounds. */
-function layerMatrix(dest: BitmapStore, source: BitmapStore, m: number[]): void {
-  const { pixels, width, height } = source;
-  let left = width;
-  let top = height;
-  let right = -1;
-  let bottom = -1;
-  for (let i = 0; i < pixels.length; i++) {
-    if (pixels[i] >>> 24) {
-      left = Math.min(left, i % width);
-      right = Math.max(right, i % width);
-      top = Math.min(top, Math.floor(i / width));
-      bottom = Math.max(bottom, Math.floor(i / width));
-    }
-  }
-
-  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  const empty = dest.premultiplied(
-    (byte(m[19]) << 24) | (byte(m[4]) << 16) | (byte(m[9]) << 8) | byte(m[14]),
-  );
-  const into = dest.pixels;
-  into.fill(empty);
-  if (right < 0) {
-    return;
-  }
-
-  for (let y = Math.max(0, top - 1); y <= Math.min(height - 1, bottom + 1); y++) {
-    for (let x = Math.max(0, left - 1); x <= Math.min(width - 1, right + 1); x++) {
-      const i = y * width + x;
-      const p = pixels[i];
-      const a = p >>> 24;
-      const s = a ? 255 / a : 0;
-      const r = ((p >>> 16) & 255) * s;
-      const g = ((p >>> 8) & 255) * s;
-      const b = (p & 255) * s;
-      const map = (i: number) =>
-        byte(m[i] * r + m[i + 1] * g + m[i + 2] * b + m[i + 3] * a + m[i + 4]);
-      const alpha = map(15);
-      const channel = (row: number) => Math.floor((map(row) * alpha) / 255);
-      into[i] = (alpha << 24) | (channel(0) << 16) | (channel(5) << 8) | channel(10);
-    }
-  }
-}
-
 test("each filter's records give the layer's pixels and applyFilter gives the bitmap's", () => {
   const r = random(SEED);
   const kernel = new BitmapKernel();
@@ -225,7 +181,8 @@ test("each filter's records give the layer's pixels and applyFilter gives the bi
       const whole = { x: 0, y: 0, width, height };
       const kept = { ...f, strength: Math.min(f.strength, 255) };
       if (kind === "colorMatrix") {
-        layerMatrix(dest, source, f.matrix);
+        // Alike on both, the layer's from the object's left edge, which its padding of 0 is.
+        colorMatrixReference(dest, source, whole, 0, 0, f.matrix);
         colorMatrixReference(original, source, whole, 0, 0, f.matrix);
       } else {
         layerReference(dest, source, kept);
@@ -311,6 +268,56 @@ test("each filter's records give the layer's pixels and applyFilter gives the bi
   }
 
   assert.equal(counts.size, KINDS.length);
+});
+
+test("a colour matrix maps an object cut by its target as it maps the whole of it", () => {
+  const r = random(SEED + 2);
+  const kernel = new BitmapKernel();
+  const textures = new Textures();
+  for (let step = 0; step < 300; step++) {
+    const plan = planFilters([randomFilter(r, "colorMatrix").f], 1);
+    assert.ok(plan);
+    const width = 5 + Math.floor(r() * 20);
+    const height = 3;
+    const object = objectPixels(r, width, height);
+    const filters = new Filters();
+    filters.add(plan.passes[0].kind, plan.passes[0].values, -1);
+    const chain = filters.close();
+    const whole = runChain(kernel, filters, chain, textures, object, width, height);
+    assert.ok(whole);
+
+    const cutLeft = Math.floor(r() * (width - 1));
+    const cutRight = Math.floor(r() * (width - cutLeft - 1));
+    const w = width - cutLeft - cutRight;
+    const rowsOf = (pixels: Uint32Array) =>
+      Uint32Array.from({ length: w * height }, (_, i) => {
+        return pixels[Math.floor(i / w) * width + cutLeft + (i % w)];
+      });
+    const cut = runChain(
+      kernel,
+      filters,
+      chain,
+      textures,
+      rowsOf(object),
+      w,
+      height,
+      cutLeft,
+      cutRight,
+    );
+    assert.ok(cut);
+
+    // But for a pixel whose pair is cut apart, which is mapped as if it were its own.
+    const expected = rowsOf(whole);
+    const last = (width & ~3) - cutLeft;
+    for (let i = 0; i < cut.length; i++) {
+      const x = i % w;
+      const parted =
+        x < last && ((x === 0 && cutLeft % 2 === 1) || (x === w - 1 && (cutLeft + x) % 2 === 0));
+      if (!parted) {
+        assert.equal(cut[i], expected[i], `step ${step}: (${x}, ${Math.floor(i / w)}) of ${w}`);
+      }
+    }
+  }
 });
 
 test("a chain runs each filter over the one before's output, as large", () => {

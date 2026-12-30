@@ -47,6 +47,7 @@ const fixture =
     "CubeTextures",
     "TemporaryMatrices",
     "IndirectConstants",
+    "IndirectRange",
     "Multisampling",
     "TargetMultisampling",
     "Mipmaps",
@@ -110,6 +111,7 @@ writeFileSync(
             ? 20000
             : [
                   "AGALStandard",
+                  "IndirectRange",
                   "BranchTextures",
                   "TextureFormats",
                   "MultipleTargets",

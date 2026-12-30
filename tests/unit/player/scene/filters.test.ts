@@ -113,20 +113,23 @@ test("a colour matrix maps the object grown by the filters before it, as far in 
   // A convolution grows it by its taps' reach, not its padding's pixel more.
   const convolution = { ...filterDefaults("convolution"), matrixX: 3, matrixY: 3 };
   assert.deepEqual(box([convolution, matrix]), [2, 1, 1, 1, 1]);
-  // A Shape's bitmap has a pixel more right and down, which a matrix alone pads for: what
-  // bitmapEdges gives one at whole pixels, past the solid layer's rectangle and the other one's.
+  // A Shape's bitmap has a pixel more right and down, past the solid layer's rectangle and the
+  // other one's, by what bitmapEdges gives one at whole pixels. The box is as wide, by which a
+  // matrix counts its columns, and a matrix that colours clear pixels alone pads for it.
   const shape = { solid: [1, 1], edge: [1, 1], whole: [0, 0] };
-  assert.deepEqual(box([matrix], 1, { edges: shape }), [1, 1, 1, 0, 0]);
-  assert.deepEqual(box([blur, matrix], 1, { edges: shape }), [10, 1, 1, 0, 0]);
-  assert.deepEqual(box([matrix], 2, { edges: shape }), [2, 2, 2, 0, 0]);
+  const filling = { ...matrix, matrix: matrix.matrix.map((v, i) => (i === 19 ? 64 : v)) };
+  assert.deepEqual(box([matrix], 1, { edges: shape }), [0, 0, 0, -1, -1]);
+  assert.deepEqual(box([filling], 1, { edges: shape }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([blur, filling], 1, { edges: shape }), [10, 1, 1, 0, 0]);
+  assert.deepEqual(box([filling], 2, { edges: shape }), [2, 2, 2, 0, 0]);
   // One at (0.5, 0.5) in a container: past the solid layer's width rounded up, as far as the pixel
   // its right edge lies on, which the other layer's rectangle reaches already.
   const half = { solid: [1, 1], edge: [0, 0], whole: [0, 0] };
-  assert.deepEqual(box([matrix], 1, { edges: half }), [1, 1, 1, 0, 0]);
-  assert.deepEqual(box([shadow, matrix], 1, { edges: half }), [7, 6, 6, 2, 2]);
+  assert.deepEqual(box([filling], 1, { edges: half }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([shadow, filling], 1, { edges: half }), [7, 6, 6, 2, 2]);
   // On a target of several pixels a stage pixel, where the other rectangle ends within one.
   const quarter = { solid: [0, 0], edge: [0.5, 0.25], whole: [0, 0] };
-  assert.deepEqual(box([shadow, matrix], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
+  assert.deepEqual(box([shadow, filling], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
 });
 
 test("only filters that fill or read a clear pixel past the object need adl's bitmap's edges", () => {

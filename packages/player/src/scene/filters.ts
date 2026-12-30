@@ -131,6 +131,14 @@ export function needsBitmapEdges(records: readonly FilterRecord[]): boolean {
 }
 
 /**
+ * Whether one of `records` is a colour matrix, which maps the last pixels
+ * of a row by how wide adl's bitmap is, though none of it shows there.
+ */
+export function mapsRows(records: readonly FilterRecord[]): boolean {
+  return records.some((f) => f.kind === "colorMatrix");
+}
+
+/**
  * A filter on its way to a pass: its kind, the padding its reach asks
  * for, then what it is cut to, and whether it reads the object's own
  * pixels, which then start `inset` in from its input's corner.
@@ -170,7 +178,7 @@ export function planFilters(
   // past it where a Shape in it reaches its edge: past the layer's rectangle, which it pads for.
   const edges = planFor.edges ?? NO_EDGES;
   const pixel = Math.ceil(units) || 0;
-  const extra = edgesPadding(edges, units);
+  const extra = needsBitmapEdges(records) ? edgesPadding(edges, units) : 0;
   const planned: Planned[] = [];
   for (const record of records) {
     const kind = drawnKind(record);
@@ -562,14 +570,9 @@ function passOf(
     }
 
     case COLOR_MATRIX: {
-      // Column-major for GLSL: column j is input channel j's part of each output.
       const values = new Float32Array(24);
-      for (let row = 0; row < 4; row++) {
-        for (let col = 0; col < 4; col++) {
-          values[col * 4 + row] = f.matrix[row * 5 + col] || 0;
-        }
-
-        values[16 + row] = (f.matrix[row * 5 + 4] || 0) / 255;
+      for (let k = 0; k < 20; k++) {
+        values[k] = f.matrix[k] || 0;
       }
 
       values.set(p.box, 20);

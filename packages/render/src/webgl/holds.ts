@@ -21,6 +21,7 @@ import type { Draws, Masks } from "./draws.js";
 import type { FilterRunner, FilterTarget } from "./filters.js";
 import type { GpuTextures } from "./gpu-textures.js";
 import {
+  cutOf,
   framebufferOf,
   LAYER_STEP,
   type Layer,
@@ -59,6 +60,9 @@ interface Hold {
   chain: number;
   /** Where its object lies in it, which its ShaderFilters read (filter-plan.ts). */
   object: KernelObject | null;
+  /** How much the target cut off its object's left and right (SceneList.objects). */
+  cutLeft: number;
+  cutRight: number;
   plan: FilterPlan;
   targets: (Slot | null)[];
   /** Its slots' records, kept from frame to frame, and the last pass that uses each. */
@@ -258,6 +262,8 @@ export class HeldLayers {
         this.filters.links,
         hold.object,
         target.filterPixel,
+        hold.cutLeft,
+        hold.cutRight,
       );
       hold.targets.length = plan.slots;
       hold.targets.fill(null, 1);
@@ -433,6 +439,8 @@ export class HeldLayers {
           end: 0,
           chain: 0,
           object: null,
+          cutLeft: 0,
+          cutRight: 0,
           plan: new FilterPlan(),
           targets: [],
           slots: [],
@@ -453,6 +461,8 @@ export class HeldLayers {
       hold.width = params[from + 2];
       hold.height = params[from + 3];
       hold.object = objectOf(params, from + 4);
+      hold.cutLeft = cutOf(params, from + 4, 0);
+      hold.cutRight = cutOf(params, from + 4, 1);
       hold.first = k + 1;
 
       while (ops[k * 4] !== HOLD_POP) {
@@ -614,6 +624,8 @@ export class HeldLayers {
       target.resolution,
       hold.object,
       target.filterPixel,
+      hold.cutLeft,
+      hold.cutRight,
     );
     const index = this.addPage(output, true);
     hold.result = this.slotOf(hold, 0, index, 0, 0, output.width, output.height);

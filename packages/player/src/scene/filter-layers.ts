@@ -22,6 +22,7 @@ import type { ShaderImage, ShaderUse } from "../bitmap/pixel-bender.js";
 import { rgbaInto } from "../bitmap/pixel-format.js";
 import { type BitmapEdges, bitmapEdges, NO_EDGES, sameEdges } from "../display/bitmap-edges.js";
 import { Container } from "../display/container.js";
+import { ShapeObject } from "../display/display.js";
 import { type DisplayObject, pickWork, TRANSFORM } from "../display/displayobject.js";
 import {
   type Filter as FilterRecord,
@@ -30,7 +31,13 @@ import {
   sameFilterRecords,
 } from "../display/filters.js";
 import { type Box, castCover, readsPlace } from "./cast-cover.js";
-import { type FilterPlan, filtersPadding, needsBitmapEdges, planFilters } from "./filters.js";
+import {
+  type FilterPlan,
+  filtersPadding,
+  mapsRows,
+  needsBitmapEdges,
+  planFilters,
+} from "./filters.js";
 import { GRADIENT_IDLE_FRAMES, type Paints } from "./paints.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
 
@@ -369,7 +376,12 @@ export class FilterLayers {
   ): FilterPlan | null {
     const records = o.filters;
     const units = unitsOf(filterUnits, scale);
-    const edges = needsBitmapEdges(records) ? bitmapEdges(o, a, b, c, d, resolution) : NO_EDGES;
+    // A row's width alone is not worth walking a container for each frame: that is a level at most,
+    // in three pixels.
+    const edges =
+      needsBitmapEdges(records) || (o instanceof ShapeObject && mapsRows(records))
+        ? bitmapEdges(o, a, b, c, d, resolution)
+        : NO_EDGES;
     const kept = this.filterPlans.get(o);
     // A draw for BitmapData plans at its own units, leaving the stage's plans be: the stage's
     // only where it is of these filters at these units and boxes them as a draw does, as a draw

@@ -1,4 +1,4 @@
-import { INDIRECT_BANK, type ProgramType } from "../agal.js";
+import type { ProgramType } from "../agal.js";
 import {
   type BlendFactor,
   type Buffer3D,
@@ -102,6 +102,8 @@ interface Constants {
   versions: Float64Array;
   version: number;
   writing: number;
+  /** How many, from the first, reach the last one ever set: those past it are still 0. */
+  used: number;
 }
 
 function constants(registers: number): Constants {
@@ -113,6 +115,7 @@ function constants(registers: number): Constants {
     versions: new Float64Array(registers),
     version: 0,
     writing: 0,
+    used: 0,
   };
 }
 
@@ -1853,6 +1856,9 @@ export class WebGLContext3D implements Context3D {
     range(0, count * 4, values.length);
 
     dest.writing++;
+    if (count) {
+      dest.used = Math.max(dest.used, first + count);
+    }
     try {
       for (let i = 0; i < count * 4; i++) {
         dest.data[first * 4 + i] = values[i];
@@ -2069,11 +2075,12 @@ export class WebGLContext3D implements Context3D {
     // Skip even the register scan until a setter touches this stage. A source
     // getter can draw partway through a setter, before it advances the version.
     if (this.vertexConstants.writing || state.vertexVersion !== this.vertexConstants.version) {
-      if (state.vertexBank) {
-        gl.uniform4fv(state.vertexBank, this.vertexConstants.data, 0, INDIRECT_BANK * 4);
+      const { data, used } = this.vertexConstants;
+      if (!state.vertexBank) {
+        this.uniforms(state.vertex, this.vertexConstants, state.vertexVersions, state.vertexValues);
+      } else if (used) {
+        gl.uniform4fv(state.vertexBank, data, 0, used * 4);
       }
-      // An indirect program's own uniforms are only the registers past its bank.
-      this.uniforms(state.vertex, this.vertexConstants, state.vertexVersions, state.vertexValues);
       state.vertexVersion = this.vertexConstants.version;
     }
     if (
