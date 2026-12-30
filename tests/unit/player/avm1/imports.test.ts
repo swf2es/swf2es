@@ -672,11 +672,7 @@ test("the user's events run an imported clip's clip actions, its importer's, and
       }
     }
 
-    // A key goes to the clips the lowest first here, as in Ruffle, and the newest first in Flash.
-    const keys = (told: string[]) => told.filter((line) => line.includes(" key")).sort();
-    const pointer = (told: string[]) => told.filter((line) => !line.includes(" key"));
-    assert.deepEqual(pointer(lines), pointer(INPUT_TOLD));
-    assert.deepEqual(keys(lines), keys(INPUT_TOLD));
+    assert.deepEqual(lines, INPUT_TOLD);
     player.destroy();
   }
 });

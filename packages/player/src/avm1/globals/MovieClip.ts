@@ -35,6 +35,7 @@ import {
   blendModeProperty,
   cacheAsBitmapProperty,
   opaqueBackgroundProperty,
+  scale9GridProperty,
   scrollRectProperty,
   tabIndexProperty,
 } from "./prototype-properties.js";
@@ -158,8 +159,9 @@ export function movieClipClass(
     const depth = avm1.toNumber(args[2], version) | 0;
     const init = args.length > 3 && args[3] instanceof avm1.Avm1Object ? args[3] : null;
     const child = movie.attachMovie(clip, name, instance, depth, init);
-    // A SWF 5 gets nothing back, as from duplicateMovieClip (adl).
-    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
+    // A SWF 5 gets nothing back, as from duplicateMovieClip (adl); a shape or a bitmap, which
+    // has no object of its own, is the clip's it is in (Flash Player 32).
+    return version < 6 || child === null ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   pathMethod("swapDepths", 0, undefined, (clip, args, version) => {
     swapDepths(movie, clip, args[0], version);
@@ -366,6 +368,7 @@ export function movieClipClass(
   blendModeProperty(realm, proto, since8, clipOf, movie);
   cacheAsBitmapProperty(realm, proto, since8, clipOf, movie);
   opaqueBackgroundProperty(realm, proto, since8, movie);
+  scale9GridProperty(realm, proto, since8, clipOf, movie);
   scrollRectProperty(realm, movie, proto);
   tabIndexProperty(
     realm,
@@ -490,7 +493,8 @@ export function movieClipClass(
 
     const instance = avm1.stringOf(args[0], version);
     const depth = avm1.toNumber(args[1], version) | 0;
-    return give(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
+    const child = movie.createEmptyMovieClip(clip, instance, depth);
+    return child === null ? undefined : (give(child) ?? undefined);
   });
   // Its place in whole pixels; a SWF 8 gets the field back, an earlier one nothing. The
   // depth is cast as Rust casts it, saturating (Ruffle).
@@ -501,7 +505,7 @@ export function movieClipClass(
     const [x, y, width, height] = args.slice(2, 6).map((a) => avm1.toNumber(a, version) | 0);
     const field = movie.createTextField(clip, instance, depth, [x, y, width, height]);
     // By the clip's SWF, whichever's code asks (Flash Player 32).
-    return movie.swfOf(clip).version < 8 ? undefined : (give(field) ?? undefined);
+    return movie.swfOf(clip).version < 8 || field === null ? undefined : (give(field) ?? undefined);
   });
   return { constr, proto };
 }

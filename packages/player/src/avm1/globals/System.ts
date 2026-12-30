@@ -22,6 +22,7 @@ export function systemObject(
   sandboxType: string,
   settings: SystemSettings,
   policyFile: (url: string) => void,
+  setClipboard: (text: string) => void,
 ): avm1.Avm1Object {
   const system = new avm1.Avm1Object(realm.objectProto);
   system.define("capabilities", capabilitiesObject(realm, platform, screen, debug), 0);
@@ -34,6 +35,19 @@ export function systemObject(
     return undefined;
   });
   system.define("security", securityObject(realm, sandboxType, policyFile), 0);
+  system.define(
+    "setClipboard",
+    // An empty string leaves the clipboard as it was, as no argument does (Flash Player 32).
+    realm.method((_, args, v) => {
+      const text = args.length === 0 ? "" : avm1.stringOf(args[0], v);
+      if (text !== "") {
+        setClipboard(text);
+      }
+
+      return undefined;
+    }),
+    0,
+  );
   system.define("IME", imeObject(realm, version), 0);
 
   return system;

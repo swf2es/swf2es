@@ -102,7 +102,11 @@ block, ending its line when closed by its name, unless its style makes it
 inline, and one displayed as none hides what it holds; the display is no
 character's format. A change to the sheet styles the HTML again only in
 a field that had HTML when the sheet was set on it, as adl does
-(`text-natives`, the corpus's `stylesheet` and `edittext_stylesheet`).
+(`text-natives`, the corpus's `stylesheet` and `edittext_stylesheet`). A
+field keeps the HTML last set under a sheet, or what it had as its first
+sheet was set, once the sheet is taken off: the text stays styled, and
+the next sheet styles that HTML again, in place of whatever text the
+field was given in between (`style-sheet-again`; Flash Player 32 too).
 
 Setting a TextField's `width` or `height` resizes its field, as Flash
 does. Each dimension write settles any pending autosize before it writes the new value. The renderer draws the background, the border over

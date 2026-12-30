@@ -1,0 +1,15 @@
+set clip: 4 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set moved: 30 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set button: 52 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set own: 76 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set field: 4 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set low: 28 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+set high: 52 79.6875 invert 2 true 16763904 (x=0, y=0, w=10, h=10)
+back clip: 4 79.6875 normal 0 false undefined undefined
+back moved: 30 79.6875 normal 0 false undefined undefined
+back button: 52 79.6875 normal 0 false 16763904 (x=0, y=0, w=10, h=10)
+back own: 76 79.6875 multiply 1 true undefined undefined
+back field: 4 79.6875 invert 0 true 16763904 (x=0, y=0, w=10, h=10)
+back low: 28 79.6875 normal 0 false undefined undefined
+back high: 52 79.6875 normal 0 false undefined undefined
+(x=0, y=0, w=0, h=0)

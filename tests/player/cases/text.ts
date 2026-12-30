@@ -1616,6 +1616,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "style-sheet-again",
+    swf: (abc) => textDraw(abc, "StyleSheetAgain"),
+    script: "StyleSheetAgain",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "short-text-field",
     swf: (abc) => textDraw(abc, "ShortTextField"),
     script: "ShortTextField",

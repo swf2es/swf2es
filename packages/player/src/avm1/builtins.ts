@@ -137,6 +137,7 @@ export class Builtins {
         sandboxType,
         movie.settings,
         (url) => movie.net.policyFile(url),
+        (text) => movie.setClipboard(text),
       ),
       avm1.DONT_ENUM,
     );

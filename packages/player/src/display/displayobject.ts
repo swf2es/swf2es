@@ -1362,7 +1362,7 @@ export class DisplayObject {
    * cacheAsBitmap, an opaque background; to one a script `transformed`, its
    * clip depth and cacheAsBitmap alone.
    */
-  private applyRare(places: Places, i: number, transformed: boolean): void {
+  applyRare(places: Places, i: number, transformed: boolean): void {
     const cacheAsBitmap = places.cacheAsBitmap(i);
     if (cacheAsBitmap !== null) {
       this.setCachedAsBitmap(cacheAsBitmap);
