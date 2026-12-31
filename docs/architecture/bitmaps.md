@@ -1088,8 +1088,11 @@ its own nearest texel, so that a texel's edges are coloured a pixel off;
 here a picture is sampled whole. With alpha, and in the last column of a VP6
 picture without, Flash limits luma to 16 to 235 and chroma to 16 to 240
 before it converts them, which the decoders do not: some dark pixels of a
-video with alpha are up to 12 of 255 brighter there. AVM1's `attachVideo` with a `NetStream`
-empties a stream's Video in Flash and does nothing here.
+video with alpha are up to 12 of 255 brighter there.
+
+A camera or a [NetStream](#netstream) attached to a stream's Video covers the
+frame that is on with its first picture, and is covered by the next frame
+until its own next picture.
 
 ## FLV files
 
@@ -1127,11 +1130,12 @@ are therefore in a file of their own (`packets.ts`).
 ## NetStream
 
 A `NetStream` on a `NetConnection` connected to `null` plays an FLV file into
-a `Video`: AS3's today, AVM1's `play` still tells nothing. The core
-(`packages/player/src/media/stream/`) knows neither machine: it tells events
-by name and script data as AMF0, and `playerglobal/flash/net/NetStream.ts`
-makes AS3's objects of them. It does as Flash Player 32 does, measured with
-its projector.
+a `Video`. The core (`packages/player/src/media/stream/`) knows neither
+virtual machine: it tells events by name and script data as AMF0, and
+`playerglobal/flash/net/NetStream.ts` makes AS3's objects of them,
+`avm1/streams.ts` ActionScript 1's and 2's. It does as Flash Player 32 does,
+measured with its projector. What follows is AS3's where it names events;
+[avm1.md](../avm1.md#streams) has what differs there.
 
 **Two machines** go side by side over the packets the download keeps:
 
@@ -1204,7 +1208,12 @@ What Flash does that is easy to miss:
 - The picture shown is the one nearest to the time, so up to half a picture
   early.
 - `clear()` leaves the Video empty until the next picture. `close()` and the
-  end leave the last picture.
+  end leave the last picture. Up to SWF 14 so do `attachNetStream(null)`,
+  another stream that shows nothing yet and `play()` of another file; from SWF
+  15 on they leave the Video empty. The version is the root SWF's
+  (`keepsPicture`, `pictures.ts`).
+- `videoWidth` of a Video that no stream is attached to is that of the last
+  picture it showed.
 
 What differs from Flash, on purpose or as not worth its cost:
 

@@ -40,10 +40,9 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   exposed by the browser. Both AVM1 and AVM2 can open the system print
   dialog from a user gesture in the browser or desktop app.
 - **Video.** Sorenson H.263 and VP6 video in a SWF's own timeline plays,
-  with its alpha, in AVM1 and AVM2, and in FLV files with their sound
-  through ActionScript 3's `NetStream`.
-- **Not yet:** H.264 and MP4 files, AVM1's `NetStream`, and Pixel
-  Bender's shader lines.
+  with its alpha, in AVM1 and AVM2, and so do FLV files with their sound,
+  through `NetStream`.
+- **Not yet:** H.264 and MP4 files, and Pixel Bender's shader lines.
   Compatibility is incomplete: a SWF that plays otherwise than in Flash
   is worth [a report](#report-a-problem).
 
