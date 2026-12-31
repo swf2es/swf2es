@@ -384,7 +384,7 @@ function walkDrawn(
     !hidden &&
     !filtering &&
     !alphaMask &&
-    (!root || view.picturing) &&
+    (!root || view.picturing !== 0) &&
     !plane &&
     childful &&
     (o.cachedAsBitmap || root) &&

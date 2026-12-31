@@ -303,7 +303,8 @@ export function drawTexels(
  * texels a pixel, `width` and `height` in texels, as on a stage shown
  * that much larger. With `units`, as the stage draws `o`, not as a draw
  * for a bitmap does: its filters at so many pixels a unit, and no edge of
- * what Flash keeps bitmaps of cut to whole pixels (Pictures).
+ * what Flash keeps bitmaps of cut to whole pixels, and `larger` times as
+ * large as it is to be shown (Pictures).
  */
 export function drawAlone<T>(
   view: RenderView,
@@ -315,6 +316,7 @@ export function drawAlone<T>(
   draw: (samples: number) => T,
   zoom = 1,
   units: number | null = null,
+  larger = 1,
 ): T | null {
   // As many samples as a texture holds, halved as BitmapData.draw's are.
   let n = Math.max(1, samples);
@@ -354,7 +356,7 @@ export function drawAlone<T>(
   // At the stage's zoom the edges Flash's pixels cut are drawn as fine as the rest.
   view.bitmapRule = whole && units === null ? { grid: Math.min(4, n), old: drawnBy.old } : null;
   view.snapshotting = true;
-  view.picturing = units !== null;
+  view.picturing = units === null ? 0 : larger;
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
   view.paints.choice?.begin();
   try {
@@ -368,7 +370,7 @@ export function drawAlone<T>(
   } finally {
     view.paints.choice?.end();
     allowResets(true);
-    view.picturing = false;
+    view.picturing = 0;
     view.restorePass(stage);
     // Even if there is no stage frame between two draws, the next
     // draw must have room for a different set of projected objects.

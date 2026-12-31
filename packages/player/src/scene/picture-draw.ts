@@ -112,7 +112,8 @@ export function drawPlanned(view: RenderView, o: DisplayObject, cell: Cell): boo
   const { a, b, c, d, fx, fy, left, top, width, height, units } = planned;
   const id = cell.page.handle.id;
   view.backend.fillTexture(view.textures, id, cell.x, cell.y, cell.width, cell.height, 0);
-  const samples = view.samples <= 1 ? 1 : width * height <= LARGEST * (LARGEST / 2) ? 4 : 2;
+  // None where the stage's edges have none, at a low quality too.
+  const samples = view.backend.samples <= 1 ? 1 : width * height <= LARGEST * (LARGEST / 2) ? 4 : 2;
   const m = { a, b, c, d, tx: fx - left, ty: fy - top };
   // Something in it still to come, or drawn by what no flag tells, would stand as it is now; and what
   // is past the last mask there is room for is drawn whole, which the stage's layer cuts to its box.
@@ -127,6 +128,7 @@ export function drawPlanned(view: RenderView, o: DisplayObject, cell: Cell): boo
     (n) => drawOnBackend(view, width, height, n, id, cell.x, cell.y, false),
     1,
     units,
+    planned.larger,
   );
   return Boolean(drawn) && view.passing + view.masks.past === passing;
 }

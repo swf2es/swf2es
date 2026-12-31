@@ -388,8 +388,12 @@ export class RenderView implements Drawer {
   private walkedTop: DisplayObject | null = null;
   /** @internal The stores shown at display resolution, under RenderViewOptions' `bitmapResolution`; null without. */
   readonly displayBitmaps: DisplayBitmaps | null;
-  /** @internal Whether the draw under way is of an object's picture (Pictures). */
-  picturing = false;
+  /**
+   * How many times as large as it is to be shown the picture of an object under way is drawn
+   * (Pictures); 0 where none is.
+   * @internal
+   */
+  picturing = 0;
   /** @internal The pictures kept of parts, under RenderViewOptions' `keepPictures`; null without. */
   readonly pictures: Pictures | null;
   /**
@@ -695,7 +699,7 @@ export class RenderView implements Drawer {
    * @internal
    */
   get smoothing(): boolean {
-    return this.snapshotting ? this.scale > 1 : this.stageQuality !== "LOW";
+    return this.snapshotting && this.picturing === 0 ? this.scale > 1 : this.stageQuality !== "LOW";
   }
 
   /**
@@ -745,7 +749,7 @@ export class RenderView implements Drawer {
 
   /** A pixel of the screen, in the stage's pixels: the least a line is wide. */
   get leastWidth(): number {
-    return 1 / (this.screenScale ?? this.scale * this.resolution);
+    return (this.picturing || 1) / (this.screenScale ?? this.scale * this.resolution);
   }
 
   /** Canvas pixels a stage pixel (resize). */

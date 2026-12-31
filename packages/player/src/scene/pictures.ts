@@ -335,6 +335,12 @@ export class Pictures {
    * only the walk of what is in it: asked for once that stood a few frames, if it is of several draws.
    */
   findStanding(o: Container, places: Float64Array, from: number): Picture | null {
+    // At a sample a pixel, where the canvas's edges through a pixel's centre fall on the other side
+    // of it than a texture's, which is not turned over as the canvas is.
+    if (this.view.backend.samples <= 1) {
+      return null;
+    }
+
     const frame = this.view.frames;
     let n = o.inside as Inside | null;
     if (n === null) {
