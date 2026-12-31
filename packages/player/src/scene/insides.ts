@@ -11,7 +11,7 @@
 //
 // Of two halves made apart, 62 bits in all: with a million of them, two alike by chance are one in
 // four million.
-import type { ColorTransform } from "@swf2es/format";
+import type { ColorTransform, Fill, Line, Matrix } from "@swf2es/format";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { Container } from "../display/container.js";
 import { StaticTextObject, TextObject, VideoObject } from "../display/display.js";
@@ -26,11 +26,14 @@ import {
 } from "../display/displayobject.js";
 import type { Filter } from "../display/filters.js";
 import { ShapeObject } from "../display/shapeobject.js";
+import type { Paint, ShapeLayer } from "../display/shapes.js";
+import { scalesEvenly } from "../display/stretch.js";
 import { TextLineObject } from "../display/textline.js";
+import type { MorphCharacter, ShapeCharacter } from "../display/timeline.js";
 
 /** What an object holds, itself or in it (Inside.holds): something no number tells of, or no picture shows. */
 export const UNTOLD = 1;
-/** A filter that makes something else of an object turned. */
+/** A filter, or a drawing, that makes something else of an object turned. */
 export const UNTURNED = 2;
 /** Text laid out for the pixels it is shown on. */
 export const TEXT = 4;
@@ -98,6 +101,74 @@ function nameOf(o: object): number {
   }
 
   return n;
+}
+
+/** What of shapes' layers holds (heldBy), of those of a SWF's characters, which stay as they are. */
+const held = new WeakMap<object, number>();
+
+/**
+ * UNTOLD for `layers` with a line that keeps its width, or takes it along one axis of the stage,
+ * however it is turned or scaled; or with a bitmap that repeats from the stage's corner.
+ */
+function heldBy(layers: readonly ShapeLayer[]): number {
+  for (let i = 0; i < layers.length; i++) {
+    const { fills, strokes } = layers[i];
+    if (!scalesEvenly(layers[i])) {
+      return UNTOLD;
+    }
+
+    for (let k = 0; k < fills.length; k++) {
+      if (onStage(fills[k].fill)) {
+        return UNTOLD;
+      }
+    }
+
+    for (let k = 0; k < strokes.length; k++) {
+      const paint = strokes[k].paint;
+      if (paint && onStage(paint)) {
+        return UNTOLD;
+      }
+    }
+  }
+
+  return 0;
+}
+
+/** Whether `paint` is a bitmap its matrix has read the stage's pixels' places (shapes.ts, ON_STAGE). */
+function onStage(paint: Paint): boolean {
+  return paint.type === "image" && paint.repeat && flattens(paint.matrix);
+}
+
+function flattens(m: Matrix): boolean {
+  return m.a * m.d - m.b * m.c === 0;
+}
+
+function shapeHolds(shape: ShapeCharacter): number {
+  let holds = held.get(shape);
+  if (holds === undefined) {
+    holds = heldBy(shape.layers);
+    held.set(shape, holds);
+  }
+
+  return holds;
+}
+
+/** The same of a morph's blends, where either end's bitmap may come to it on the way. */
+function morphHolds(morph: MorphCharacter): number {
+  let holds = held.get(morph);
+  if (holds === undefined) {
+    const { fills, lines } = morph.morph;
+    const on = (f: Fill | null) => f?.type === "bitmap" && f.repeat && flattens(f.matrix);
+    const uneven = (l: Line) => l.noHScale || l.noVScale || on(l.fill);
+    holds =
+      fills.some((f) => on(f.start) || on(f.end)) ||
+      lines.some((l) => uneven(l.start) || uneven(l.end))
+        ? UNTOLD
+        : 0;
+    held.set(morph, holds);
+  }
+
+  return holds;
 }
 
 /** The halves being made, and numbers read as words. */
@@ -251,20 +322,26 @@ function drawn(o: DisplayObject, n: Inside): number {
     whole(1);
     whole(o.serial);
     whole(n.version);
-    return 0;
+    // Its triangles left out as they turn away on the stage, and its gradients that collapse, by
+    // the axes of the stage (walk.ts, facing and settleGradients).
+    const { culled, collapsed, layers } = o.drawing;
+    return heldBy(layers) | (culled || collapsed ? UNTURNED : 0);
   }
 
   if (o instanceof ShapeObject) {
+    let holds = o.stale ? UNTOLD : 0;
     if (o.morph) {
       whole(2);
       whole(nameOf(o.morph));
       whole(o.ratio);
+      holds |= morphHolds(o.morph);
     } else if (o.shape) {
       whole(3);
       whole(nameOf(o.shape));
+      holds |= shapeHolds(o.shape);
     }
 
-    return o.stale ? UNTOLD : 0;
+    return holds;
   }
 
   if (o instanceof BitmapObject) {
@@ -279,7 +356,7 @@ function drawn(o: DisplayObject, n: Inside): number {
   if (o instanceof StaticTextObject) {
     whole(5);
     whole(nameOf(o.definition));
-    return 0;
+    return o.definition.csm?.useFlashType ? UNTOLD : 0;
   }
 
   if (o instanceof VideoObject) {
@@ -291,6 +368,12 @@ function drawn(o: DisplayObject, n: Inside): number {
     whole(6);
     whole(o.serial);
     whole(n.version);
+  }
+
+  // Device text is rasterized for the pixels it is shown on, and advanced text's edges found for
+  // each: drawn at several samples a pixel, as a picture is, and averaged, either looks otherwise.
+  if (text && !(o instanceof TextObject && o.embedFonts && o.antiAliasType !== "advanced")) {
+    return UNTOLD;
   }
 
   return text ? TEXT : 0;

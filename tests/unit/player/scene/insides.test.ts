@@ -3,6 +3,7 @@
 // what the dirty flags tell alone, the same as made of everything.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Fill } from "../../../../packages/format/dist/index.js";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   BitmapObject,
@@ -178,8 +179,114 @@ test("what no number tells of, or no picture shows turned, is said to be in it",
   p.clip.filters = [{ ...filterDefaults("dropShadow"), distance: 4 }];
   assert.equal(insideOf(p.root, 2, false).holds, UNTURNED);
   p.clip.filters = [];
-  p.clip.addChildAt(new TextObject(null), 0);
+  // Text of embedded outlines; any other is made for the screen's pixels.
+  const text = new TextObject(null);
+  text.embedFonts = true;
+  p.clip.addChildAt(text, 0);
   assert.equal(insideOf(p.root, 3, false).holds, TEXT);
+  text.antiAliasType = "advanced";
+  assert.equal(insideOf(p.root, 4, false).holds, UNTOLD);
+  text.antiAliasType = "normal";
+  text.embedFonts = false;
+  assert.equal(insideOf(p.root, 5, false).holds, UNTOLD);
+});
+
+test("drawings that go by the stage's axes or its corner say so, a script's and a SWF's", () => {
+  const tiles = new BitmapStore(4, 4, true, 0);
+  const flat = { a: 0, b: 0, c: 0, d: 0, tx: 0, ty: 0 };
+  const image = (repeat: boolean, matrix = flat) => ({
+    type: "image" as const,
+    image: tiles,
+    matrix,
+    repeat,
+    smooth: false,
+  });
+  const gradient = {
+    type: "gradient" as const,
+    radial: false,
+    focal: 0,
+    stops: [],
+    spread: 0,
+    linearRgb: false,
+    matrix: flat,
+  };
+  const line = {
+    width: 40,
+    color: 0xffffffff,
+    startCap: 0,
+    endCap: 0,
+    join: 0,
+    miterLimit: 3,
+    noHScale: false,
+    noVScale: false,
+    pixelHinting: false,
+    noClose: false,
+    fill: null,
+  };
+  const filled = (paint: Parameters<Drawing["beginFill"]>[0]) => (d: Drawing) => {
+    d.beginFill(paint);
+    d.drawRect(0, 0, 9, 9);
+  };
+  const lined = (more: Partial<typeof line>) => (d: Drawing) => {
+    d.lineStyle({ ...line, ...more });
+    d.lineTo(9, 9);
+  };
+  const triangles = (culling: number) => (d: Drawing) => {
+    d.beginFill({ type: "solid", color: 0xffffffff });
+    d.drawTriangles([0, 0, 9, 0, 0, 9], [0, 1, 2], null, culling);
+  };
+  // What a script's drawing holds; what a SWF's shape of the same fills and lines does.
+  const cases: [string, (d: Drawing) => void, number, number][] = [
+    ["a bitmap", filled(image(true, { ...flat, a: 1, d: 1 })), 0, 0],
+    ["one repeating from the stage's corner", filled(image(true)), UNTOLD, UNTOLD],
+    ["its last texel alone", filled(image(false)), 0, 0],
+    ["a collapsed gradient", filled(gradient), UNTURNED, 0],
+    ["a line", lined({}), 0, 0],
+    ["one as wide however tall", lined({ noHScale: true }), UNTOLD, UNTOLD],
+    ["one as wide however wide", lined({ noVScale: true }), UNTOLD, UNTOLD],
+    ["triangles", triangles(0), 0, 0],
+    ["triangles culled", triangles(1), UNTURNED, 0],
+  ];
+  for (const [name, draw, scripted, given] of cases) {
+    const script = new ShapeObject(null);
+    script.drawing = new Drawing();
+    draw(script.drawing);
+    script.drawing.endFill();
+    assert.equal(insideOf(script, 0, false).holds, scripted, name);
+    const own = new ShapeObject({ ...character(9), layers: script.drawing.layers });
+    assert.equal(insideOf(own, 0, false).holds, given, `${name}, a SWF's`);
+  }
+});
+
+test("a morph's bitmap that may come to the stage's corner on the way says so", () => {
+  const solid = { type: "solid" as const, color: 0xff000000 };
+  const bitmap = (a: number) => ({
+    type: "bitmap" as const,
+    bitmap: 1,
+    matrix: { a, b: 0, c: 0, d: a, tx: 0, ty: 0 },
+    repeat: true,
+    smooth: false,
+  });
+  const morphed = (start: Fill, end: Fill) => {
+    const o = new ShapeObject(character(1));
+    const morph = {
+      id: 1,
+      startBounds: bounds,
+      endBounds: bounds,
+      startEdgeBounds: null,
+      endEdgeBounds: null,
+      fills: [{ start, end }],
+      lines: [],
+      start: [],
+      end: [],
+      truncated: false,
+    };
+    o.morph = { type: "morph", id: 1, morph, blends: new Map(), bitmap: () => null };
+    return insideOf(o, 0, false).holds;
+  };
+  assert.equal(morphed(solid, solid), 0);
+  assert.equal(morphed(bitmap(1), bitmap(2)), 0);
+  assert.equal(morphed(bitmap(1), bitmap(0)), UNTOLD);
 });
 
 test("a key is of the inside and the filters over it", () => {
@@ -198,4 +305,5 @@ test("a key is of the inside and the filters over it", () => {
     key([{ ...glow, blurX: glow.blurX + 1, blurY: glow.blurY + 1 }]),
   );
   assert.equal(key([{ ...glow, blurX: glow.blurX + 1 }])[2], UNTURNED);
+  assert.notEqual(Number(key([filterDefaults("displacementMap")])[2]) & UNTOLD, 0);
 });

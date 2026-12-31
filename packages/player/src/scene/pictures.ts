@@ -20,8 +20,10 @@
 // frame, for the next.
 import type { GeometryHandle } from "@swf2es/render";
 import { drawClock } from "../bitmap/draw-clock.js";
+import { BitmapObject } from "../display/bitmapobject.js";
 import { Container } from "../display/container.js";
 import { type DisplayObject, TRANSFORM } from "../display/displayobject.js";
+import type { DisplayBitmaps } from "./display-bitmaps.js";
 import { syncHidden } from "./hidden.js";
 import { told } from "./inside-check.js";
 import {
@@ -197,7 +199,8 @@ export class Pictures {
     const frame = view.frames;
     const kept = o.inside as Inside | null;
     const n = insideOf(o, frame, kept !== null && this.known(kept));
-    if (((n.holds | beyond(o)) & UNTOLD) !== 0) {
+    const holds = n.holds | beyond(o) | keyOf(n, o.filters, key);
+    if ((holds & UNTOLD) !== 0 || (view.displayBitmaps !== null && followed(view, o))) {
       return null;
     }
 
@@ -225,7 +228,7 @@ export class Pictures {
 
     this.asked++;
     const filtered = o.filters.length > 0;
-    const turns = ((keyOf(n, o.filters, key) | n.holds) & (UNTURNED | TEXT)) === 0;
+    const turns = (holds & (UNTURNED | TEXT)) === 0;
     let a = key[0];
     let b = key[1];
     const free = turns ? this.picture(a, b, at) : null;
@@ -645,6 +648,25 @@ export class Pictures {
     p.geometry = null;
     p.cell = null;
   }
+}
+
+/**
+ * Whether a Bitmap in `o` shows a store that is drawn again at the display's resolution
+ * (DisplayBitmaps), as only the stage draws it.
+ */
+function followed(view: RenderView, o: DisplayObject): boolean {
+  if (o instanceof BitmapObject) {
+    return o.store !== null && (view.displayBitmaps as DisplayBitmaps).follows(o.store);
+  }
+
+  const children = o instanceof Container ? o.children : [];
+  for (let i = 0; i < children.length; i++) {
+    if (followed(view, children[i])) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /** What keeping `p` costs for each time it is shown: its texels, for the frames between two. */
