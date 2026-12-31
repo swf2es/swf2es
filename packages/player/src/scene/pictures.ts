@@ -62,6 +62,12 @@ const SHRUNK = 1 / 1.6;
  */
 const FILTER_STRAY = 1.12;
 const FILTER_STRETCH = 1.08;
+/**
+ * Frames a filtered object stands, unturned and blended in no mode, before its picture is asked for,
+ * unless its like was seen before: what its filters made last is shown again meanwhile
+ * (FilterLayers.keptOutput), and one that does not stay as long as this would be drawn for little.
+ */
+const KEPT_FRAMES = 32;
 /** Frames what is in a plain container stands, and the draws in it, before a picture is asked for. */
 const PLAIN_FRAMES = 3;
 const PLAIN_LEAVES = 4;
@@ -263,7 +269,9 @@ export class Pictures {
       this.changed(asked, a, b);
     }
 
-    const stands = asked.standing >= asked.patience;
+    const served = filtered && asked.unturned >= asked.standing && !blends(o);
+    const patience = served ? Math.max(asked.patience, KEPT_FRAMES) : asked.patience;
+    const stands = asked.standing >= patience;
     asked.exact = exact;
     if (p !== null && p.refusedAt < 0) {
       this.show(p, o);
@@ -673,6 +681,11 @@ function followed(view: RenderView, o: DisplayObject): boolean {
   }
 
   return false;
+}
+
+/** Whether `o` is drawn onto what is below it by more than covering it. */
+function blends(o: DisplayObject): boolean {
+  return o.blendMode !== "normal" && o.blendMode !== "layer";
 }
 
 /** What keeping `p` costs for each time it is shown: its texels, for the frames between two. */
