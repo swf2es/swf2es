@@ -62,6 +62,15 @@ const FILTER_STRAY = 1.12;
 const FILTER_STRETCH = 1.08;
 /** Ms drawing pictures may take after a frame, past which the rest wait for the next. */
 const MAKE_MS = 8;
+/**
+ * What drawing one costs in pictures shown, each of which spares a layer; the most that is saved up
+ * of those; and what a frame is given for nothing. Of what is seen twice and never again, as two
+ * figures' moves that a script makes up may be, a few pictures a frame are drawn, not all there is
+ * time for.
+ */
+const MAKE_COST = 2;
+const CREDIT_MOST = 4000;
+const CREDIT_FRAME = 8;
 /** Frames a picture not drawn is kept, at the most. */
 const UNUSED_FRAMES = 600;
 /** Frames before what no picture was had of is tried again. */
@@ -127,6 +136,8 @@ export class Pictures {
   private unused: Picture[] = [];
   private unusedAt = -1;
   private generation = -1;
+  /** What pictures may be drawn for yet: see MAKE_COST. */
+  private credit = CREDIT_MOST;
   private readonly key = new Int32Array(2);
   /** Where in a pixel an object lies, for its key. */
   private readonly part = new Float64Array(2);
@@ -315,7 +326,8 @@ export class Pictures {
     const i = a & (NOTED - 1);
     const frame = this.view.frames;
     const before = this.notes[i] === b;
-    asked.gap = before ? frame - this.notedAt[i] : 0;
+    // In this very frame, by another object: how soon again nothing tells yet.
+    asked.gap = before ? frame - this.notedAt[i] || STANDING_GAP : 0;
     this.notes[i] = b;
     this.notedAt[i] = frame;
     return before;
@@ -396,9 +408,10 @@ export class Pictures {
   /** After a frame is drawn: the pictures it asked for, as many as there is time for. */
   make(): void {
     const waiting = this.waiting;
+    this.credit = Math.min(CREDIT_MOST, this.credit + this.shown + CREDIT_FRAME);
     if (waiting.length > 0) {
       const start = drawClock();
-      for (let i = 0; i < waiting.length; i++) {
+      for (let i = 0; i < waiting.length && this.credit >= MAKE_COST; i++) {
         if (i > 0 && drawClock() - start > MAKE_MS) {
           break;
         }
@@ -482,6 +495,7 @@ export class Pictures {
     }
 
     this.made++;
+    this.credit -= MAKE_COST;
     if (asked.stands) {
       asked.last = p;
     }

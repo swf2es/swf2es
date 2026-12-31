@@ -135,6 +135,8 @@
 // toned, or blended in add, overlay, multiply and screen, a third of them within others, and clips
 // of 7, 24 and 90 frames inside. Four fifths of those parts hold what they held the frame before,
 // moved by fractions of a pixel or turned: what drawing each through a layer of its own costs.
+// --restless gives each of those parts something new to hold on every frame, and each figure an outfit
+// of its own: what keeping pictures of parts (--pictures) costs where none is ever shown again.
 //
 // --timelines N plays instead N sprites of their own, each a timeline of
 // --loop K frames (240) on which 12 parts move on every frame, every third
@@ -350,7 +352,7 @@
 //     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
 //     [--blend-fresh] [--blend-after F]
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
-//     | --scripted N [--still] | --town N | --crowd N | --still-crowd N | --nested N [--depth D] [--moving M]
+//     | --scripted N [--still] | --town N | --crowd N [--restless] | --still-crowd N | --nested N [--depth D] [--moving M]
 //     | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
@@ -479,6 +481,7 @@ const scripted = option("scripted", 0);
 const pulse = option("pulse", 0);
 const town = option("town", 0);
 const crowd = option("crowd", 0);
+const restless = process.argv.includes("--restless");
 const timelines = option("timelines", 0);
 const stillCrowd = option("still-crowd", 0);
 const nested = option("nested", 0);
@@ -3144,7 +3147,7 @@ function within(profile: SampledProfile, from: number, ms: number): string[] {
 
 const swf =
   crowd > 0
-    ? crowdSwf(crowd)
+    ? crowdSwf(crowd, restless)
     : avatar > 0
       ? avatarSwf(avatar, filtered, args.includes("--changing"), poseFrames)
       : bitmaps > 0
@@ -3309,7 +3312,7 @@ const tessellation = result.tessellation.slice(WARMUP);
 const summary = {
   shapes:
     crowd > 0
-      ? `crowd of ${crowd} figures`
+      ? `${restless ? "restless " : ""}crowd of ${crowd} figures`
       : bitmaps > 0
         ? `${bitmaps} bitmaps, ${drawnBitmaps} drawn${args.includes("--respawn") ? ", a new instance each frame" : ""}`
         : deck > 0

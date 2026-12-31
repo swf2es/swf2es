@@ -7,6 +7,10 @@
 // A figure has about 70 filtered and blended parts, some 40 of them within no other. From one frame to the
 // next about a sixth are still, two fifths have moved by fractions of a pixel, a quarter have turned or been
 // scaled, and the rest hold a clip that played on, in a state it was in a loop ago.
+//
+// `restless` is the crowd nothing kept of a part helps: each filtered or blended part holds two specks, on
+// rounds of 89 and of 97 frames, so that it holds something new on each of 8,633, and no two figures are
+// dressed alike.
 import * as w from "../swf-writer.ts";
 
 /** The stage, which the figures fill in rows. */
@@ -127,8 +131,24 @@ function turned(angle: number, scale: number, x: number, y: number): w.PlaceSpec
   return { a: cos, b: sin, c: -sin, d: cos, tx: Math.round(x * TWIPS), ty: Math.round(y * TWIPS) };
 }
 
-/** An outfit's characters from `next` on, its figure's the last; the next free id. */
-function outfit(tags: Uint8Array[], next: number, seed: number): number {
+/** A speck that wanders about, back where it was after `frames` frames. */
+function wanderer(id: number, speck: number, frames: number): Uint8Array {
+  return clip(id, frames, 1, (_, f) => {
+    const t = (2 * Math.PI * f) / frames;
+    return { character: speck, matrix: turned(t, 0.5, 5 * Math.cos(t), 4 * Math.sin(2 * t)) };
+  });
+}
+
+/**
+ * An outfit's characters from `next` on, its figure's the last, its filtered and blended parts with
+ * `restless` in them too; the next free id.
+ */
+function outfit(tags: Uint8Array[], next: number, seed: number, restless: number[]): number {
+  /** A part that is filtered or blended where it is placed: a clip of one frame. */
+  const part = (id: number, parts: number, of: (k: number) => Placed) =>
+    clip(id, 1, parts + restless.length, (k) =>
+      k < parts ? of(k) : { character: restless[k - parts] },
+    );
   const limbs: number[] = [];
   for (let k = 0; k < LIMBS; k++) {
     const s = seed * 17 + k * 7;
@@ -147,22 +167,22 @@ function outfit(tags: Uint8Array[], next: number, seed: number): number {
       light(spot, 150, tone(s + 11, 0xd0)),
       light(flat, 110, tone(s + 4, 0x90), true),
       // The limb's own art: a body and trims in a clip of one frame.
-      clip(base, 1, 10, (p) => ({
+      part(base, 10, (p) => ({
         character: p ? trim : body,
         matrix: p ? turned(p, 0.6 + p * 0.06, (p % 3) * 5 - 5, p * 3 - 15) : undefined,
       })),
       // A lit stone, which never changes: art with light added and a soft edge within.
       clip(inner, 1, 3, (p) =>
-        p === 2 && k % 2
+        p === 2 && k % 2 && !restless.length
           ? { character: trim, matrix: turned(1, 0.5, 2, 2), blurs: [3] }
-          : { character: p === 1 ? spot : trim, blendMode: p === 1 ? ADD : 1 },
+          : { character: p === 1 ? spot : trim, blendMode: p === 1 && !restless.length ? ADD : 1 },
       ),
-      clip(gem, 1, 2, (p) => ({
+      part(gem, 2, (p) => ({
         character: p ? inner : trim,
         matrix: turned(p * 0.7, 0.7, p * 3 - 3, p * 2),
       })),
       // What an overlay shades with: two flat patches, one half over the other.
-      clip(sheen, 1, 2, (p) => ({ character: flat, matrix: turned(p, 1.3, p * 5, p * 6 - 3) })),
+      part(sheen, 2, (p) => ({ character: flat, matrix: turned(p, 1.3, p * 5, p * 6 - 3) })),
       // A light that flickers, in a state of its own on each of 7 frames.
       clip(flicker, FLICKER, 2, (p, f) => ({
         character: spot,
@@ -173,13 +193,13 @@ function outfit(tags: Uint8Array[], next: number, seed: number): number {
           -p * 3,
         ),
       })),
-      clip(ember, 1, 2, (p) => ({ character: p ? flicker : flat, blendMode: p ? ADD : 1 })),
+      part(ember, 2, (p) => ({ character: p ? flicker : flat, blendMode: p ? ADD : 1 })),
       // A light turning slowly in one that stands.
       clip(slow, SLOW, 2, (p, f) => ({
         character: p ? spot : flat,
         matrix: turned(p ? (2 * Math.PI * f) / SLOW : 0, 1, p * 4, 0),
       })),
-      clip(halo, 1, 1, () => ({ character: spot, matrix: turned(0, 1.5, 0, 0) })),
+      part(halo, 1, () => ({ character: spot, matrix: turned(0, 1.5, 0, 0) })),
       clip(limb, 1, 8, (p) => {
         const at = (x: number, y: number, turn = 0, scale = 1) =>
           turned(turn, scale, x + (k % 3) - 1, y + (k % 4) * 2 - 3);
@@ -205,7 +225,11 @@ function outfit(tags: Uint8Array[], next: number, seed: number): number {
             };
           case 3:
             return k % 3 === 2
-              ? { character: k % 2 ? sheen : trim, matrix: at(0, 2), blendMode: MULTIPLY }
+              ? {
+                  character: k % 2 || restless.length ? sheen : trim,
+                  matrix: at(0, 2),
+                  blendMode: MULTIPLY,
+                }
               : { character: sheen, matrix: at(2, -2, 0.2), blendMode: OVERLAY };
           case 4:
             return k % 2
@@ -215,7 +239,7 @@ function outfit(tags: Uint8Array[], next: number, seed: number): number {
             return { character: trim, matrix: at(-2, 12, 0.8) };
           case 6:
             return k === 5
-              ? { character: slow, matrix: at(0, 0), blendMode: SCREEN }
+              ? { character: restless.length ? halo : slow, matrix: at(0, 0), blendMode: SCREEN }
               : { character: trim, matrix: at(4, 0, 1.2, 0.8) };
           default:
             return { character: trim, matrix: at(-5, 5, 2, 0.7) };
@@ -241,14 +265,24 @@ function outfit(tags: Uint8Array[], next: number, seed: number): number {
   return next;
 }
 
-/** `count` figures in rows over the stage, two of each outfit, each other one of them mirrored. */
-export function crowdSwf(count: number): Uint8Array {
+/**
+ * `count` figures in rows over the stage, two of each outfit, each other one of them mirrored; or,
+ * `restless`, an outfit each and no part twice the same.
+ */
+export function crowdSwf(count: number, restless = false): Uint8Array {
   const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0x8898a8)];
-  const outfits = Math.ceil(count / 2);
+  const outfits = restless ? count : Math.ceil(count / 2);
   const figures: number[] = [];
   let next = 1;
+  const specks: number[] = [];
+  if (restless) {
+    tags.push(light(1, 90, 0xd0fff0c0), wanderer(2, 1, 89), wanderer(3, 1, 97));
+    specks.push(2, 3);
+    next = 4;
+  }
+
   for (let i = 0; i < outfits; i++) {
-    next = outfit(tags, next, i);
+    next = outfit(tags, next, i, specks);
     figures.push(next - 1);
   }
 
