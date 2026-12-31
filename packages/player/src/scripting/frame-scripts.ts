@@ -153,7 +153,12 @@ function frameScriptRound(
       return;
     }
 
-    for (let jumps = 0; jumps < 64 && o.scriptedFrame !== o.currentFrame && !stopped(); jumps++) {
+    // Nor one its own script gives it for the frame it is on (`own-script-again`).
+    for (
+      let jumps = 0;
+      jumps < 64 && o.scriptedFrame !== o.currentFrame && !o.scriptHeld && !stopped();
+      jumps++
+    ) {
       o.scriptedFrame = o.currentFrame;
       s.framesMarked++;
       if (!o.frameScripts.has(o.currentFrame)) {
