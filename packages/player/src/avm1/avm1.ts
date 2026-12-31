@@ -88,6 +88,7 @@ import { ActionQueue } from "./queue.js";
 import { Removals } from "./removals.js";
 import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
+import { Avm1Streams } from "./streams.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 import { TextFields } from "./text-fields.js";
 import { Timelines } from "./timelines.js";
@@ -190,6 +191,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly localMessages: LocalMessages;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
+  /** Its NetStreams. */
+  readonly streams = new Avm1Streams(this);
   readonly storage: SharedObjectStorage;
   /** The SharedObjects its scripts have open. */
   readonly sharedObjects = new OpenObjects(this);
@@ -664,7 +667,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     takeScrolls(this.scrollsSet);
   }
 
-  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire (frame.ts). */
+  /** Between frames: what the network answered is delivered, the streams go on, and the timers due by the real clock fire (frame.ts). */
   idle(): void {
     this.frames.idle();
   }
@@ -674,7 +677,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.frames.network();
   }
 
-  /** Between frames: the timers due by the real clock fire (frame.ts). */
+  /** Between frames: the streams go on, and the timers due by the real clock fire (frame.ts). */
   lookAtTimers(): void {
     this.frames.lookAtTimers();
   }
@@ -694,6 +697,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       // Player skips future ticks for a halted movie.
       this.fileLifetime.abort();
       this.capture.destroy();
+      this.streams.end();
     }
   }
 
@@ -1074,6 +1078,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private stop(): void {
     this.fileLifetime.abort();
     this.capture.destroy();
+    this.streams.end();
     this.net.destroy();
     this.saveSharedObjects();
     stopTimelineSounds(this.sounds);

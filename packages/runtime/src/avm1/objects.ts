@@ -180,6 +180,16 @@ function forgetHolder(p: Property): void {
   }
 }
 
+/** `holder` is gone, as a clip taken off is: a property of it that has tracked `o` holds it no more. */
+export function letGo(holder: Avm1Object, o: Avm1Object): void {
+  const holders = o.holders ?? [];
+  for (let i = 0; i < holders.length; i++) {
+    if (holder.exact(holders[i].name) === holders[i]) {
+      holders[i] = DELETED;
+    }
+  }
+}
+
 /**
  * Whether tracked `o` was stored in properties and is in none of them now:
  * each was set to something else, or deleted. One never stored is not

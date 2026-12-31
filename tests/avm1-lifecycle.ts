@@ -167,6 +167,16 @@ export function timerMovie(): Uint8Array {
   return movie(`setInterval(function () { trace("t"); }, 10); stop();`);
 }
 
+/** A movie that plays stream.flv, logs its events, sets its own volume to half as it starts, and plays silent.flv. */
+export function streamMovie(): Uint8Array {
+  return movie(`${prelude}
+var nc = new NetConnection(); nc.connect(null); var ns = new NetStream(nc);
+ns.onStatus = function(info) { log(info.code); if (ef == 0) { ef = 1; new Sound(_root).setVolume(50); } };
+ns.onMetaData = function(info) { log("width " + info.width); };
+ns.play("stream.flv"); log("asked");
+var silent = new NetStream(nc); silent.onCue = function() { log("cue"); }; silent.play("silent.flv"); stop();`);
+}
+
 /** A movie that scrolls a clip in its first frame, and logs the clip's width before the next render and after it. */
 export function scrollMovie(): Uint8Array {
   return movie(`${prelude}

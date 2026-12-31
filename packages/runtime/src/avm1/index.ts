@@ -44,6 +44,7 @@ export {
   has,
   invoke,
   keys,
+  letGo,
   methodDepth,
   type Native,
   nativeObjects,

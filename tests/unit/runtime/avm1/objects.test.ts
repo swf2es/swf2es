@@ -5,9 +5,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   Avm1Object,
+  dropped,
   type Host,
   keys,
+  letGo,
   Runtime,
+  trackHolders,
   type Value,
 } from "../../../../packages/runtime/dist/avm1/index.js";
 
@@ -217,4 +220,30 @@ test("where an array keeps its elements changes nothing a script sees", () => {
     `${byIndex} by index, ${withHoles} with holes`,
   );
   assert.ok(byIndex < 400 * 60);
+});
+
+test("a tracked object knows when no property has it, one of an object that is gone counted out", () => {
+  const [tracked, clip, other, list] = [new Avm1Object(), new Avm1Object(), array(), array()];
+  trackHolders(tracked);
+  assert.equal(dropped(tracked), false, "never stored");
+
+  set(clip, "o", tracked);
+  set(other, 0, tracked);
+  set(other, 0, null);
+  assert.equal(dropped(tracked), false);
+  letGo(list, tracked);
+  letGo(other, tracked);
+  assert.equal(dropped(tracked), false, "they have it not");
+  letGo(clip, tracked);
+  assert.equal(dropped(tracked), true);
+
+  // Stored again, in the same property too.
+  set(clip, "o", tracked);
+  assert.equal(dropped(tracked), false);
+  set(list, 3, tracked);
+  letGo(clip, tracked);
+  assert.equal(dropped(tracked), false);
+  letGo(list, tracked);
+  assert.equal(dropped(tracked), true);
+  letGo(clip, new Avm1Object());
 });

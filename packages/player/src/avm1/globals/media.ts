@@ -1,4 +1,4 @@
-// Local capture uses the same devices as AS3. NetStream is still a placeholder.
+// Camera, Microphone and Video. Local capture uses the same devices as AS3.
 
 import { avm1 } from "@swf2es/runtime";
 import type { CaptureDevice } from "../../hosts.js";
@@ -7,7 +7,7 @@ import { captureDeviceName, captureDeviceNames } from "../../media/capture-devic
 import { microphoneRates } from "../../media/capture-resampler.js";
 import { MicrophoneState } from "../../media/microphone.js";
 import { type Avm1Capture, Avm1Device } from "../capture.js";
-import { fillPrototype } from "../prototypes.js";
+import type { Avm1Streams } from "../streams.js";
 import { videoOf } from "./Video.js";
 
 const HIDDEN = avm1.DONT_ENUM | avm1.DONT_DELETE;
@@ -268,118 +268,15 @@ export function microphoneClass(realm: avm1.Realm, capture: Avm1Capture): avm1.A
   return constr;
 }
 
-/**
- * What a stream on the local connection reads, which plays nothing, null for
- * its buffer's time; in the order Flash defines them, which for..in reverses.
- */
-const STREAM_VALUES: [string, avm1.Value][] = [
-  ["time", 0],
-  ["currentFps", 0],
-  ["bufferTime", null],
-  ["bufferLength", 0],
-  ["liveDelay", 0],
-  ["bytesLoaded", 0],
-  ["bytesTotal", 0],
-  ["decodedFrames", 0],
-  ["videocodec", 2048],
-  ["audiocodec", 128],
-];
-
-/** A stream made on a NetConnection: whether it has a stream's state (NetConnection.ts). */
-export interface StreamConnections {
-  streams(connection: avm1.Avm1Object): boolean;
-}
-
-/** Each stream's buffer, whichever set of builtins made it. */
-const buffers = new WeakMap<avm1.Avm1Object, { time: number }>();
-
-/**
- * `_global.NetStream`: what plays a stream from SWF 5, what publishes or
- * closes one from SWF 6, getInfo from SWF 10. Its properties read
- * undefined, as a stream's do before it connects. A stream made on a
- * NetConnection that connect took, failed not yet, by a call without `new`
- * too, gives its prototype enumerable getters of a stream's state from SWF
- * 6 (fillPrototype), which such a stream reads as one that has found
- * nothing to play (adl). Nothing plays, and play tells nothing.
- */
-export function netStreamClass(
-  realm: avm1.Realm,
-  connections: StreamConnections,
-): avm1.Avm1Function {
-  const ofStream =
-    (read: (buffer: { time: number }) => avm1.Value) =>
-    (self: avm1.Avm1Object): avm1.Value => {
-      const buffer = buffers.get(self);
-      return buffer === undefined ? undefined : read(buffer);
-    };
-  const state = (o: avm1.Avm1Object) => {
-    for (const [name, value] of STREAM_VALUES) {
-      const p = o.define(name, undefined, avm1.VERSION_6);
-      p.get = realm.method(ofStream((buffer) => (value === null ? buffer.time : value)));
-    }
-  };
-  const made = (self: avm1.Avm1Object, args: avm1.Value[]) => {
-    const connection = args.length > 0 ? args[0] : undefined;
-    if (!(connection instanceof avm1.Avm1Object) || !connections.streams(connection)) {
-      return;
-    }
-
-    buffers.set(self, { time: 0 });
-    fillPrototype(self.proto, state);
-  };
-  const { constr, proto } = placeholderClass(
-    realm,
-    [
-      ["attachAudio", avm1.VERSION_6],
-      ["attachVideo", avm1.VERSION_6],
-      ["close", avm1.VERSION_6],
-      ["getInfo", avm1.VERSION_10],
-      ["onPeerConnect", 0],
-      ["pause", 0],
-      ["play", 0],
-      ["play2", 0],
-      ["publish", 0],
-      ["receiveAudio", 0],
-      ["receiveVideo", 0],
-      ["seek", 0],
-      ["send", avm1.VERSION_6],
-    ],
-    made,
-    made,
-  );
-  proto.define(
-    "setBufferTime",
-    realm.method((self, args, version) => {
-      const buffer = buffers.get(self);
-      if (buffer !== undefined) {
-        buffer.time = avm1.toNumber(args[0], version);
-      }
-
-      return undefined;
-    }),
-    HIDDEN | avm1.VERSION_6,
-  );
-
-  for (const name of ["backBufferTime", "checkPolicyFile", "maxPauseBufferTime"]) {
-    const p = proto.add(name, undefined, HIDDEN);
-    p.get = realm.method((self) =>
-      name === "checkPolicyFile" && buffers.has(self) ? false : undefined,
-    );
-    p.set = realm.method(() => undefined);
-  }
-
-  return constr;
-}
-
-/** Only a placed Video has a box in which to show the camera. */
-export function videoClass(realm: avm1.Realm, capture: Avm1Capture) {
+/** Only a placed Video has a box in which to show a camera or a stream. */
+export function videoClass(realm: avm1.Realm, streams: Avm1Streams) {
   const video = placeholderClass(realm, []);
   video.proto.define(
     "attachVideo",
     realm.method((self, args) => {
       const display = videoOf(self);
       if (display) {
-        capture.attachVideo(display, args[0]);
+        streams.attachVideo(display, args);
       }
 
       return undefined;

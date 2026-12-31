@@ -35,8 +35,8 @@ function videoProperties(realm: avm1.Realm, proto: avm1.Avm1Object): void {
   };
 
   // _width and _height are the placed box. These are the source's dimensions.
-  property("width", (d) => d.source?.picture?.width ?? 0);
-  property("height", (d) => d.source?.picture?.height ?? 0);
+  property("width", (d) => d.pictureSize.width);
+  property("height", (d) => d.pictureSize.height);
   property("smoothing", (d) => d.smoothing).set = realm.method((self, args, version) => {
     const display = videoOf(self);
     if (display) {

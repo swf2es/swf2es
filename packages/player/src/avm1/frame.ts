@@ -77,8 +77,10 @@ export class Frames {
       // Sounds whose time has run are over before the clips play on, as AS3's are: a stream
       // starts again at its first block, a NoMultiple may start again.
       movie.media.frames++;
-      // What the network answered since the last frame, before the clips play on.
-      if (this.delivered()) {
+      // What the network answered since the last frame, and what the streams tell, before the
+      // clips play on.
+      const answered = this.delivered();
+      if (movie.streams.look() || answered) {
         movie.queue.run();
       }
 
@@ -177,7 +179,7 @@ export class Frames {
     }
   }
 
-  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
+  /** Between frames: what the network answered is delivered, the streams go on, and the timers due by the real clock fire. */
   idle(): void {
     // What the events since the last pass removed is gone for what comes now (Flash Player 32).
     this.movie.removals.drop();
@@ -210,17 +212,25 @@ export class Frames {
     }
   }
 
-  /** Between frames: the timers due by the real clock fire. */
+  /**
+   * Between frames: the streams go on, telling their events, and the timers
+   * due by the real clock fire. What the events queued runs after those, as
+   * in Flash Player 32.
+   */
   lookAtTimers(): void {
     const { movie } = this;
-    if (movie.halted || !movie.loaded || movie.rt.shared.timers.size === 0) {
+    if (movie.halted || !movie.loaded || !(movie.streams.size || movie.rt.shared.timers.size)) {
       return;
     }
 
     movie.timers.idleStarted();
     movie.timers.begin();
     try {
+      const told = movie.streams.look();
       movie.timers.between();
+      if (told) {
+        movie.queue.run();
+      }
     } finally {
       movie.timers.end();
     }
