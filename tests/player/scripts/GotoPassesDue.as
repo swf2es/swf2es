@@ -4,13 +4,15 @@
 // yet run or given to it since, runs that of the frame it is passing, then none
 // till it lands; one that had none due, or whose frame ran its own, runs none
 // on the way. Sent past its last frame it runs that one's only where its script
-// is due still.
+// is due still. Sent back, it runs the script of the frame it lands on once,
+// which Flash does in the first of those cycles, and the player after them,
+// so that the trace does not tell.
 package
 {
 	import flash.display.MovieClip;
 
-	// Eight frames: it places two parts on the first, and takes one off on the
-	// fifth, one on the sixth.
+	// Eight frames: it places two parts on the first and one on the second,
+	// and takes one off on the fifth, one on the sixth.
 	public dynamic class Kid extends MovieClip
 	{
 		public function script(frame:int, what:String):void
@@ -95,6 +97,7 @@ package
 							const kid:Array = [from, where, turn, given];
 							_tests.push(kid.concat("4", 6), kid.concat("4", 99), kid.concat("6", 6));
 							_tests.push(kid.concat("8", 99), kid.concat("all", 6), kid.concat("all", 99));
+							_tests.push(kid.concat("1", 1), kid.concat("all", 1));
 						}
 					}
 				}
@@ -116,9 +119,13 @@ package
 				return;
 			}
 
-			say("[");
+			const back:Boolean = _tests[0][5] == 1;
+			say(back ? "taken off" : "[");
 			this["other"].gotoAndStop(this["other"].currentFrame == 1 ? 2 : 1);
-			say("]");
+			if (!back)
+			{
+				say("]");
+			}
 		}
 
 		// Send the kid on, if it is time and `from` is who is to.

@@ -233,8 +233,9 @@ async function fuzzed(seed: number, version: number, frames: number): Promise<st
   return lines;
 }
 
-// SWF2ES_FUZZ_SEED and SWF2ES_FUZZ_STEPS: the first seed and how many of them. In the checked
-// build a round throws where what it walks by marks is not what a walk of everything finds.
+// SWF2ES_FUZZ_SEED and SWF2ES_FUZZ_STEPS: the first seed and how many of them. Checked, a round
+// throws where the clips it finds by marks are not those with a script due that a walk of everything
+// finds. When one is due is the player's own word: the player case random-scripts has Flash's.
 test("random scripts run in the same order as where each round walks everything", {
   skip,
 }, async () => {

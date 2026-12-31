@@ -307,13 +307,21 @@ shows (`late-scripts`, `late-queue`, the corpus's
 `frame_script_cleanup*` and `frame_script_construct`). A goto's cycle,
 and a button's early frame, take those registered before them, due in
 their own walk, which runs them in its order, and run those registered
-in it after it, before their `EXIT_FRAME`. A goto that takes children off
-on its way may have such a cycle inside it, run by a listener of theirs.
-It finds the clip with a script due where the frame it left had one due,
-entered and not yet run or registered since, and runs that of the frame
-the clip is passing over; none is due after it, not even the last's of a
-goto past it, till the clip lands (`goto-passes-due`). A goto back has its
-frame's script wait till its children are placed. Before version 10, a goto
+in it after it, before their `EXIT_FRAME`. A clip has a script due from
+when it comes to a frame with one, or is given one for its frame, till its
+turn in the walk comes, or a walk lists the clips and finds it on a frame
+without: on whatever frame it is by then, though its script was taken away
+or it went on to a frame without one meanwhile (`MovieClip.scriptDue`).
+So a goto past the last frame runs that one's script where one was due,
+and none where not (`still-due`, `past-unscripted`). A goto that takes
+children off on its way may have a cycle inside it, run by a listener of
+theirs. It finds the clip with a script due where it left with one, and
+runs that of the frame the clip is passing over; none is due after it till
+the clip lands (`goto-passes-due`). A goto back has its frame's script
+wait till its children are placed; Flash has placed those, not yet
+constructed, before it tells of any it takes off, and runs the script in
+that cycle. A clip whose script gives it another for the frame it is on
+runs that after the walk too, once (`own-script-again`). Before version 10, a goto
 that a script asks for, to another frame with a script, puts the clip
 among them too as it happens, once for each goto, of which a frame
 script's own is but the last it asked for (`goto-twice-9`): the frame that
@@ -370,18 +378,18 @@ on the frame it left before its scripts ran, as Flash has it
 for it (`wantsRound`) marks itself and everything a round walks to reach
 it (`markScriptsDue`): its parents, the buttons it is a state of (a state
 a button does not show has no parent), and its orphan entry, up to a clip
-or button marked already. On a frame without a script a round would only
-note that it had been by, which nothing asks later: a script given to the
-frame since is due either way. So a clip that plays on without scripts
-marks nothing, and costs the rounds nothing. A child put under a
-container carries its mark up, and so does a state given to a button, or
+or button marked already. On a frame without a script, none still due, a
+round would only note that it had been by, which nothing asks later: a
+script given to the frame since is due either way. So a clip that plays on
+without scripts marks nothing, and costs the rounds nothing. A child put
+under a container carries its mark up, and so does a state given to a button, or
 a button made to run its states' first scripts. A round passes by an
 orphan, a root or a clip not marked with all it holds, and leaves the
 mark on what it walks only where a clip with a script due is at or under
 it, as one whose script is yet to run must be found by a round inside its
-own. Its queue is the whole walk's but for the clips not due as it walks
-or due with no script to run, which would run nothing there unless a
-script made them due before their turn:
+own. Its queue is the whole walk's but for the clips with no script to run
+as it walks, which would run nothing there unless a script made them due
+before their turn:
 a goto does, but from version 10 its cycle runs their script at once, and
 before it the script runs after the walk, which passes the clip by
 (`lateGoto`). So a game that loads older asset SWFs pays for the clips that
@@ -398,10 +406,13 @@ scripts due, no longer walks them all for each: in `walk-bench.ts
 --orphans 300 --menu 50` a menu went from 56 to 1.5 ms, and a tick from
 550 to 350 µs; with `--orphans 1000 --menu 200`, from about 560 to 5.2
 ms. The checked build walks every round both ways, and fails unless the
-walk of what is marked lists the clips due in the whole walk's order,
-those it leaves out want no round, and each of them runs nothing in its
-turn; `due-scripts.test.ts` runs random scripts both ways, and counts the
-clips the rounds go by where most have no script (`framesMarked`).
+walk of what is marked lists the clips with a script due in the whole
+walk's order, and each of those it leaves out has none to run in its turn.
+That shows the marks to lose no script, not the rules for when one is due
+to be Flash's, which the cases' traces are for, `random-scripts` among
+them: sets of random scripts whose every step is Flash's. `due-scripts.test.ts`
+runs more of them both ways, and counts the clips the rounds go by where
+most have no script (`framesMarked`).
 
 The walk that finds the clips to advance goes by marks too
 (`advanceDue`, display/advance.ts), as most clips' advance does nothing:

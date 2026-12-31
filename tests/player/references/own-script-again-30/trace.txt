@@ -1,0 +1,46 @@
+none
+  a frame later on 2
+  first on 2
+  third on 3
+another
+  a frame later on 2
+  first on 2
+  another of 2 on 2
+  third on 3
+two others
+  a frame later on 2
+  first on 2
+  one more of 2 on 2
+  one more of 2 on 2
+  third on 3
+itself twice
+  a frame later on 2
+  first on 2
+  first on 2
+  first on 2
+  third on 3
+another, its own taken
+  a frame later on 2
+  first on 2
+  another of 2 on 2
+  third on 3
+its own taken
+  a frame later on 2
+  first on 2
+  third on 3
+another, and sent to 3
+  a frame later on 2
+  first on 2
+  third on 3
+another for 3, and sent there
+  a frame later on 2
+  first on 2
+  another of 3 on 3
+sent to 3, and another for it
+  a frame later on 2
+  first on 2
+  another of 3 on 3
+another, and stopped
+  a frame later on 2
+  first on 2
+  another of 2 on 2
