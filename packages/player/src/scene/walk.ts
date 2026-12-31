@@ -33,7 +33,6 @@ import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
 import {
-  backgrounds,
   blendsBelow,
   CLEAN,
   type DisplayObject,
@@ -397,7 +396,7 @@ function walkDrawn(
   if (pictures !== null && !view.drawRoot && (mode !== NORMAL || filtering) && !hidden) {
     if ((mode === ERASE || mode === ALPHA || mode >= KERNEL) && !view.scene.inLayer) {
       pictures.opaque = false;
-    } else if (!plane && !o.mask && !slice && !view.inAlphaMask && !backgrounds.given) {
+    } else if (!plane && !o.mask && !slice && !view.inAlphaMask) {
       const within = pictures.within;
       const picture = pictures.find(o, view.places, at + 6);
       if (picture) {
