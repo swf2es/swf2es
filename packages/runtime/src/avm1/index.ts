@@ -17,6 +17,7 @@ export {
   unescapeAvm1,
 } from "./globals/global.js";
 export { HandlerNews, handlerBit, hear } from "./handlers.js";
+export { dropped, letGo, trackHolders } from "./holders.js";
 export {
   ABSENT,
   type DisplayNative,
@@ -35,7 +36,6 @@ export {
   caseSensitive,
   DONT_DELETE,
   DONT_ENUM,
-  dropped,
   elementIndex,
   find,
   fold,
@@ -51,7 +51,6 @@ export {
   READ_ONLY,
   removeOwn,
   set,
-  trackHolders,
   VERSION_6,
   VERSION_7,
   VERSION_8,

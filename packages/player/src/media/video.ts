@@ -35,14 +35,20 @@ export class VideoSource {
   readonly views = new Set<WeakRef<VideoView>>();
   /** The size its file told, which it has until its first picture; null for none. */
   declared: { width: number; height: number } | null = null;
+  /** Whether the picture is of the file before, whose size is told no more. */
+  private outdated = false;
 
   /** Its size as scripts see it, 0 for none yet. */
   get width(): number {
-    return (this.current ?? this.declared)?.width ?? 0;
+    return this.size?.width ?? 0;
   }
 
   get height(): number {
-    return (this.current ?? this.declared)?.height ?? 0;
+    return this.size?.height ?? 0;
+  }
+
+  private get size() {
+    return (this.outdated ? null : this.current) ?? this.declared;
   }
 
   get picture(): VideoPicture | DecodedPicture | null {
@@ -66,6 +72,7 @@ export class VideoSource {
     }
 
     this.current = picture;
+    this.outdated = false;
     this.serial++;
     if (!picture) {
       this.cpu = null;
@@ -80,6 +87,12 @@ export class VideoSource {
     }
   }
 
+  /** Another file plays: its picture stays until that has one, but not its size. */
+  outdate(): void {
+    this.outdated = true;
+    this.declared = null;
+  }
+
   /** A detached Video owns a still image while its former source can be reused. */
   snapshot(): VideoSource | null {
     const picture = this.current;
@@ -87,12 +100,16 @@ export class VideoSource {
       return null;
     }
 
-    if (!("image" in picture) || !picture.retain) {
+    const still =
+      "pixels" in picture
+        ? { ...picture, pixels: picture.pixels.slice() }
+        : (picture.retain?.() ?? null);
+    if (!still) {
       return null;
     }
 
     const source = new VideoSource();
-    source.publish(picture.retain());
+    source.publish(still);
 
     return source;
   }

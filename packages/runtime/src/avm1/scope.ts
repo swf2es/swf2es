@@ -374,6 +374,12 @@ function frameScope(cx: Variables): Scope {
   return s;
 }
 
+/** The activation object of the function `cx` runs, null for a timeline's code. */
+export function localsOf(cx: Variables): Avm1Object | null {
+  const scope = frameScope(cx);
+  return scope.kind === SCOPE_Local ? scope.object : null;
+}
+
 /**
  * DefineLocal: in a function, a variable of its activation object, whatever
  * a `with` around it has, which Delete2 leaves. Elsewhere it is set as

@@ -24,6 +24,7 @@ export interface NetConnectionHost extends MessageHost {
   callback(o: Obj, name: string, args: Value[]): boolean;
   /** An XML document's text (RemotingWays), what a script throws kept in `thrown`. */
   xmlText(o: Obj, thrown: Thrown): string | null | undefined;
+  readonly streams: { connected(connection: Obj): void };
 }
 
 /** A remoting header: its name, whether the server must understand it, its AMF0 value. */
@@ -268,7 +269,8 @@ export class Remoting {
 
   /**
    * A stream made on `self`: whether it has a stream's state, as on a
-   * connection made that has not failed.
+   * connection made that has not failed, but none to remoting (Flash
+   * Player 32).
    */
   streams(self: Obj): boolean {
     const c = this.connections.get(self);
@@ -276,7 +278,7 @@ export class Remoting {
       this.streamed.add(c);
     }
 
-    return c !== undefined && !c.failed;
+    return c !== undefined && !c.failed && c.kind !== "remoting";
   }
 
   /** `self` connected as `kind`, `uri` its URI; the connection it had closed first. */
@@ -341,6 +343,7 @@ export function netConnectionClass(
     proto,
     (self) => {
       made.add(self);
+      host.streams.connected(self);
       return self;
     },
     () => undefined,

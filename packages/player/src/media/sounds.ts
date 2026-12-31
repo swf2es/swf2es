@@ -379,6 +379,11 @@ const ENVELOPE_RATE = 44.1;
  * is the mixer's, so it has none of its own.
  */
 export function timelineMix(h: SoundHost, owner: DisplayObject | null): SoundMix {
+  return outputMix(ownersMix(h, owner), h.mixer);
+}
+
+/** The transform of `owner` and the clips it is in, all but the mixer's. */
+export function ownersMix(h: SoundHost, owner: DisplayObject | null): SoundMix {
   let mix = mixOf(null);
   for (let o: DisplayObject | null = owner; o; o = o.parent) {
     const own = h.ownMix(o);
@@ -387,7 +392,7 @@ export function timelineMix(h: SoundHost, owner: DisplayObject | null): SoundMix
     }
   }
 
-  return outputMix(mix, h.mixer);
+  return mix;
 }
 
 const mixOfSound = (h: SoundHost, sound: TimelineSound): SoundMix =>

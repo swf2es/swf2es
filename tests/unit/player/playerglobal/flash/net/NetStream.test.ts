@@ -303,6 +303,7 @@ async function run(
   ticks: number,
   audio: AudioHost | null = null,
   realTime: (() => number) | null = null,
+  version = 32,
 ): Promise<Run> {
   const lines: string[] = [];
   const warnings: string[] = [];
@@ -327,7 +328,9 @@ async function run(
     },
   });
   await scripting.loadLibraries(libraryAbcs());
-  const player = new Player(swfs.get(name) as Uint8Array, scripting);
+  const swf = (swfs.get(name) as Uint8Array).slice();
+  swf[3] = version;
+  const player = new Player(swf, scripting);
   players.push(player);
   await player.start();
   const tick = async (times: number) => {
@@ -544,13 +547,30 @@ test("a stream shows in one Video, whose size is its file's, and close() leaves 
       "before 0 0 0 0",
       "metadata 32 16 0 0",
       "playing 32 16 0 0",
-      "second 0 0 32 16",
-      "none 0 0 0 0",
-      "cleared 32 16 0 0",
-      "closed 32 16 0 0",
-      "disposed 0 0 0 0",
+      "second 32 16 32 16",
+      "none 32 16 32 16",
+      "cleared 32 16 32 16",
+      "closed 32 16 32 16",
+      "disposed 0 0 32 16",
     ],
   );
+});
+
+test("up to SWF 14 a Video keeps its last picture once its stream is taken off", {
+  skip,
+}, async () => {
+  for (const [version, kept] of [
+    [14, true],
+    [15, false],
+  ] as const) {
+    const { player, tick } = await run("Shown", 9, null, null, version);
+    const [first, second] = (player.root as MovieClip).children as VideoObject[];
+    // The second has it from frame 10 to 12.
+    await tick(2);
+    assert.deepEqual([first.picture !== null, second.picture !== null], [kept, true]);
+    await tick(2);
+    assert.deepEqual([first.picture !== null, second.picture !== null], [true, kept]);
+  }
 });
 
 test("a picture that comes between frames asks for no redraw", { skip }, async () => {

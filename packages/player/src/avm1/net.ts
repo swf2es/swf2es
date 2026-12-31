@@ -257,6 +257,24 @@ export class Avm1Net {
   }
 
   /**
+   * What `url` gives to a stream, an error's body too: `progress` hears of
+   * it as it comes, as the stream tells of it on a tick of its own.
+   */
+  stream(url: string, signal: AbortSignal, progress: FetchProgress): Promise<FetchResult> {
+    const fetch = this.offline || this.destroyed ? null : this.fetchHost;
+    if (!fetch) {
+      return Promise.reject(new Error("the host fetches nothing"));
+    }
+
+    return fetchWhile(
+      (r: FetchRequest, s: AbortSignal) => fetch(r, s, progress),
+      { url, method: "GET", headers: [], body: null, purpose: "content", errorBody: true },
+      this.stopped.signal,
+      signal,
+    );
+  }
+
+  /**
    * `task`'s value delivered to `deliver` in a frame after it settles;
    * nothing for one that fails.
    */
@@ -423,7 +441,8 @@ export class Avm1Net {
     }
   }
 
-  private track(task: Promise<void>): void {
+  /** settled() waits for `task`. */
+  track(task: Promise<void>): void {
     this.pending.add(task);
     void task.then(() => this.pending.delete(task));
   }

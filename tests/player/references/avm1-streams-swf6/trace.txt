@@ -1,0 +1,13 @@
+idle 0 0 0 0 0 0 0 2048 128
+kept 0 0 0 0 0 0 0 2048 128
+asked 0 0.1 0 0 -1 0 0 2048 128
+buffer 0=0.1 -1=0.1 0.05=0.1 0.12345=0.123 2.5=2.5 true=1 x=4294967.295 =0.1 null=0.1 none=3
+seeks failed -2=true x=true =false null=false 1=false true=false 
+paused plays stands stands plays plays plays stands plays 
+closed 0 0.1 0 0 0 0 0 2048 128
+ended NetStream.Buffer.Empty true true 2 128
+closing Play.Start Buffer.Full 
+empty Play.StreamNotFound/error/ 
+system {level:error,code:NetStream.Play.StreamNotFound} 
+unheard connection:{level:error,code:NetStream.Play.StreamNotFound}true 
+whole Play.Start onMetaData1{duration:0.5,height:16,width:16}truetrue onCuePoint{parameters:{b:1},time:0.1,name:a} onFoo4:1,two,null,true Play.Stop 

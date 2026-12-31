@@ -20,6 +20,7 @@ import { asnative, globalFunctions } from "./globals/global.js";
 import { mathNative, mathObject } from "./globals/math.js";
 import { booleanClass, numberClass } from "./globals/number.js";
 import { stringClass } from "./globals/string.js";
+import { keepLocals, keepThis } from "./holders.js";
 import {
   Avm1Function,
   Avm1Object,
@@ -34,6 +35,7 @@ import {
   endless,
   fold,
   get,
+  hold,
   invoke,
   lengthOf,
   type Native,
@@ -262,6 +264,14 @@ export class Realm implements Boxer {
       gone ? definer.clip : (cx.host.objectOf?.(cx.base) ?? cx.clip),
       version < 6 ? undefined : cx.self,
     );
+    if (version >= 6) {
+      if (!cx.kept) {
+        keepLocals(cx);
+      }
+
+      keepThis(cx);
+    }
+
     const prototype = new Avm1Object(this.objectProto);
     prototype.define("constructor", fn, DONT_ENUM);
     fn.define("prototype", prototype, DONT_ENUM | DONT_DELETE);
@@ -409,7 +419,7 @@ export class Realm implements Boxer {
     if (elems !== null && elems.length === 0) {
       // A new array's elements, straight to their places.
       for (let i = 0; i < elements.length; i++) {
-        elems.push(new Property(String(i), elements[i], 0));
+        self.append(elems, elements[i]);
       }
     } else {
       for (let i = 0; i < elements.length; i++) {
@@ -516,10 +526,13 @@ export class Realm implements Boxer {
       const w = self.watcher(name, version);
       if (w !== undefined) {
         w.callback = callback;
-        w.data = data;
+        w.data.value = data;
+        hold(null, w.data, data);
       } else {
         self.watchers ??= [];
-        self.watchers.push({ name, callback, data, calls: 0 });
+        const held = new Property("", data, 0);
+        hold(null, held, data);
+        self.watchers.push({ name, callback, data: held, calls: 0 });
       }
 
       return true;

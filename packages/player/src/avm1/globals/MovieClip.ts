@@ -145,7 +145,7 @@ export function movieClipClass(
   proto.define("enabled", true, avm1.DONT_ENUM);
   drawingMethods(method, (clip) => movie.swfOf(clip).version);
   method("attachAudio", avm1.VERSION_6, (clip, args) => {
-    movie.capture.attachAudio(clip, args[0]);
+    movie.streams.attachAudio(clip, args);
     return undefined;
   });
 

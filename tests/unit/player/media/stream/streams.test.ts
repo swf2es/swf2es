@@ -5,8 +5,16 @@ import { runInNewContext } from "node:vm";
 import { VideoObject } from "../../../../../packages/player/dist/display/display.js";
 import type { Library } from "../../../../../packages/player/dist/display/timeline.js";
 import type { NetStream } from "../../../../../packages/player/dist/media/stream/stream.js";
-import { attachStream, Streams } from "../../../../../packages/player/dist/media/stream/streams.js";
-import { VideoSource } from "../../../../../packages/player/dist/media/video.js";
+import {
+  Streams,
+  type StreamsHost,
+} from "../../../../../packages/player/dist/media/stream/streams.js";
+import {
+  type DecodedPicture,
+  VideoSource,
+} from "../../../../../packages/player/dist/media/video.js";
+import { streamFile } from "../../../../stream-media.ts";
+import { Stage } from "./stage.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -32,14 +40,21 @@ function fake(
   } as unknown as NetStream;
 }
 
+/** The streams of a player that has no more than these. */
+const streamsOf = (host: Partial<StreamsHost>) => new Streams(host as StreamsHost);
+
+const rethrow = (error: unknown) => {
+  throw error;
+};
+
 test("streams are looked at while they do not rest, and end with the SWF that made them", () => {
   const log: string[] = [];
   let now = 0;
   const errors: string[] = [];
-  const streams = new Streams(
-    () => now || assert.fail("no clock is asked where there is no stream"),
-    (error) => errors.push((error as Error).message),
-  );
+  const streams = streamsOf({
+    now: () => now || assert.fail("no clock is asked where there is no stream"),
+    failed: (error) => errors.push((error as Error).message),
+  });
   const look = (at: number) => {
     now = at;
     streams.look();
@@ -88,12 +103,7 @@ test("streams are looked at while they do not rest, and end with the SWF that ma
 
 test("a stream whose object scripts have no more ends, playing or paused", async () => {
   const log: string[] = [];
-  const streams = new Streams(
-    () => 1,
-    (error) => {
-      throw error;
-    },
-  );
+  const streams = streamsOf({ now: () => 1, failed: rethrow });
   const kept = {};
   // In a function of its own, whose frame keeps nothing.
   const drop = () => {
@@ -121,20 +131,87 @@ test("a stream whose object scripts have no more ends, playing or paused", async
 });
 
 test("a stream shows in the Video it was attached to last", () => {
+  const streams = streamsOf({ swfVersion: 32 });
   const source = new VideoSource();
   const [first, second] = [new VideoObject(), new VideoObject()];
   const object = {};
-  attachStream(first, source, object);
-  attachStream(first, source, object);
+  streams.attach(first, source, object);
+  streams.attach(first, source, object);
   assert.deepEqual([first.source === source, first.playedBy === object], [true, true]);
-  attachStream(second, source, object);
+  streams.attach(second, source, object);
   assert.deepEqual([first.source, first.playedBy], [null, null]);
   assert.deepEqual([second.source === source, second.playedBy === object], [true, true]);
-  attachStream(second, null, null);
+  streams.attach(second, null, null);
   assert.deepEqual([second.source, second.playedBy], [null, null]);
 
   // A camera's picture in its place lets go of it as well.
-  attachStream(first, source, object);
+  streams.attach(first, source, object);
   first.source = new VideoSource();
   assert.equal(first.playedBy, null);
+});
+
+test("a Video has the picture before only until the next stream's first", () => {
+  const streams = streamsOf({ swfVersion: 8 });
+  const video = new VideoObject();
+  const picture = (shade: number) => ({
+    width: 1,
+    height: 1,
+    pixels: new Uint8Array(4).fill(shade),
+  });
+  const seen = () => (video.picture as DecodedPicture | null)?.pixels[0];
+  const [first, second] = [new VideoSource(), new VideoSource()];
+  const { snapshot } = first;
+  let taken = 0;
+  first.snapshot = function (this: VideoSource) {
+    taken++;
+    return snapshot.call(this);
+  };
+
+  streams.attach(video, first, null);
+  first.publish(picture(1));
+  streams.attach(video, first, null);
+  assert.deepEqual([seen(), taken], [1, 0], "the same again");
+  streams.attach(video, second, null);
+  streams.attach(video, second, null);
+  assert.deepEqual([seen(), taken], [1, 1]);
+  second.publish(picture(2));
+  assert.equal(seen(), 2);
+  second.publish(null);
+  assert.equal(seen(), undefined);
+
+  // One that has a picture as it is attached is shown at once.
+  second.publish(picture(3));
+  streams.attach(video, first, null);
+  assert.deepEqual([seen(), taken], [1, 1]);
+  first.publish(null);
+  assert.equal(seen(), undefined);
+});
+
+test("up to SWF 14 a file's picture stays until the next one's first, without its size", async () => {
+  for (const swfVersion of [8, 14, 15]) {
+    const keepsPicture = swfVersion < 15;
+    const stage = new Stage({ swfVersion });
+    const { source } = stage.stream;
+    const video = new VideoObject();
+    stage.streams.attach(video, source, null);
+    const seen = () => [stage.picture, `${source.width}x${source.height}`, video.picture !== null];
+    await stage.play(streamFile({ video: 1000 }));
+    stage.pass(400);
+    assert.deepEqual(seen(), [4, "16x16", true]);
+
+    stage.stream.play("http://example.test/next.flv");
+    stage.pass(40);
+    assert.deepEqual(seen(), keepsPicture ? [4, "0x0", true] : [-1, "0x0", false]);
+    await stage.answers[1].end({
+      bytes: streamFile({ video: 1000, width: 32, meta: { width: 24, height: 16 } }),
+    });
+    stage.take();
+    stage.pass(20);
+    assert.deepEqual(seen(), [0, "32x16", true]);
+    assert.match(stage.take(), /DimensionChange/);
+
+    // Its object is known to nobody else, and a Video shows it no more.
+    stage.streams.attach(video, null, null);
+    assert.equal(video.picture !== null, keepsPicture);
+  }
 });

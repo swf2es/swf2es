@@ -254,7 +254,7 @@ export class Avm1Movies {
     }
   }
 
-  /** Between frames: the AVM1 movies' timers, which wait as AS3's do while a frame is held. */
+  /** Between frames: the AVM1 movies' streams and timers, which wait as AS3's do while a frame is held. */
   lookAtTimers(): void {
     if (this.s.timers.held) {
       return;
@@ -305,6 +305,7 @@ export class Avm1Movies {
     const movie = this.playing.get(root);
     if (movie) {
       stopTimelineSounds(movie.vm.sounds);
+      movie.vm.streams.end();
       movie.vm.rt.shared.timers.clear();
     }
   }

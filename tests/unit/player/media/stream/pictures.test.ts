@@ -144,7 +144,7 @@ test("a codec's change starts another decoder, and close() leaves the picture wi
   assert.equal(open, -2);
   assert.ok(pictures.source.picture);
   assert.deepEqual([pictures.shown, pictures.dropped], [0, 0]);
-  pictures.clear();
+  pictures.clear(false);
   assert.equal(pictures.source.picture, null);
   assert.equal(pictures.source.width, 0);
 });

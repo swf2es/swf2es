@@ -116,6 +116,7 @@ import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
 import { LoaderInfos } from "./scripting/loader-infos.js";
 import { Loads } from "./scripting/loads.js";
+import { streamsHostOf } from "./scripting/streams.js";
 import { Symbols } from "./scripting/symbols.js";
 import { Timers } from "./scripting/timers.js";
 import { UncaughtErrors } from "./scripting/uncaught.js";
@@ -173,10 +174,7 @@ export class Scripting {
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
   /** The NetStreams that play, looked at between frames. */
-  readonly streams = new Streams(
-    () => this.timers.current(),
-    (error) => this.reportUncaught(error),
-  );
+  readonly streams = new Streams(streamsHostOf(this));
   /** The system's clipboard as scripts see it, and when they may read or write it. */
   readonly clipboard: Clipboard;
   /** flash.system's workers: this VM's own, and those it started on the host's threads. */
