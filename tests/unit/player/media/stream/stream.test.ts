@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FetchResult } from "../../../../../packages/player/dist/hosts.js";
-import { stopTimelineSounds } from "../../../../../packages/player/dist/media/sounds.js";
+import type { AudioHost } from "../../../../../packages/player/dist/media/audio.js";
+import {
+  finishTimelineSounds,
+  stopTimelineSounds,
+} from "../../../../../packages/player/dist/media/sounds.js";
 import { flv, flvHeader, flvTag } from "../../../../flv-writer.ts";
 import {
   numbered,
@@ -723,6 +727,47 @@ test("an encrypted tag ends what is read, without a word", async () => {
   assert.equal(stage.pass(3000).take(), "start full onMetaData");
   assert.equal(stage.stream.time, 0.9);
   assert.equal(stage.awake, false);
+});
+
+test("a stream that stands still at an encrypted tag lets go of its device and its channel", async () => {
+  const log: string[] = [];
+  let position = 0;
+  const device = {
+    get positionMs() {
+      return position;
+    },
+    append: () => {},
+    finish: () => log.push("finish"),
+    stop: () => log.push("stop"),
+    setMix: () => {},
+  };
+  const audio: AudioHost = {
+    decode: () => Promise.reject(new Error("not a stream")),
+    stream: () => {
+      log.push("open");
+      position = 0;
+      return device;
+    },
+  };
+  const stage = new Stage({ audio, live: true });
+  stage.onTime = (ms) => {
+    position += ms;
+  };
+  const tags = streamTags({ video: 1000, sound: 1000 }).map(({ tag }) => tag);
+  await stage.play(flv([...tags, flvTag(9 | 0x20, new Uint8Array(20), { time: 1000 })]));
+  stage.pass(3000);
+  assert.deepEqual([stage.awake, log.splice(0)], [false, ["open", "finish"]]);
+  // The mixer sees that it is over, gives the device time to play it out, and stops it.
+  for (let i = 0; i < 2; i++) {
+    finishTimelineSounds(stage.sounds);
+    stage.pass(2000);
+  }
+  assert.deepEqual(log.splice(0), ["stop"]);
+
+  stage.stream.seek(0);
+  stage.pass(500);
+  assert.deepEqual(log, ["open"], "a seek is heard again");
+  assert.ok(stage.stream.time > 0.3);
 });
 
 test("a video codec that is not decoded fails the stream, and tells the console its name", async () => {

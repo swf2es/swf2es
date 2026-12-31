@@ -789,9 +789,15 @@ export class NetStream {
     // Of a file cut inside a tag all is played, and nothing comes after Buffer.Empty; an
     // encrypted one, and one whose sound the mixer stopped, stand still and tell nothing.
     const read = this.next === feed.packets.length && !this.sound?.silenced;
-    if (read && feed.end !== "closed" && this.ahead <= (feed.end === null ? DRY : 0)) {
-      this.state = "buffering";
-      this.status("Buffer.Empty");
+    if (read && this.ahead <= (feed.end === null ? DRY : 0)) {
+      if (feed.end === "closed") {
+        // Only a seek plays from here on, with a sound of its own.
+        this.sound?.leaveOff();
+        this.sound = null;
+      } else {
+        this.state = "buffering";
+        this.status("Buffer.Empty");
+      }
     }
   }
 
