@@ -93,7 +93,7 @@ export function fetchFor(session: Session, offline: boolean): FetchHost {
  * The host's fetch for what a SWF loads: the browser's, its status and
  * headers as they come, and its body told as it comes.
  */
-async function browserFetch(
+export async function browserFetch(
   request: FetchRequest,
   signal: AbortSignal,
   progress?: FetchProgress,

@@ -2403,15 +2403,16 @@ content cannot reach its files or servers.
 
 ### Open an AIR application
 
-Open the application's descriptor, or drop it onto the player window:
+Open the application's package (`.air`), a `.zip` of its folder, or its
+descriptor, or drop it onto the player window:
 
 ```sh
+npx @swf2es/desktop App.air
 npx @swf2es/desktop app.xml
 ```
 
-The descriptor names the application's content SWF. See
-[AIR applications](#run-on-the-desktop) for root directories and application
-arguments.
+See [AIR applications](#run-on-the-desktop) for root directories,
+application arguments and what a package is unpacked to.
 
 ### Update or install the player
 
@@ -2498,7 +2499,7 @@ off, which the app remembers.
 
 ## Desktop command line options
 
-Pass options before the SWF or application descriptor. The
+Pass options before the SWF or AIR application. The
 [Getting started page](#play-a-swf-on-the-desktop) covers opening content
 without extra options.
 
@@ -2525,7 +2526,7 @@ without extra options.
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |
 | `--proxy=http://user:pass@host:3128` | The same through an HTTP proxy, by a `CONNECT` tunnel for each connection; either kind takes a username and password. |
-| `-- arguments...` | After an AIR application's descriptor: the application's own arguments. |
+| `-- arguments...` | After an AIR application's descriptor or package: the application's own arguments. |
 
 ### SWF parameters and application arguments
 
@@ -2767,8 +2768,23 @@ them, as AIR leaves them for the application to delete.
 application's id: a page has no keychain to encrypt them by, and the
 browser keeps them as it keeps the site's other data.
 The element is its one window, at the descriptor's size, and
-`flash.display.Screen` has the one screen the page is on (`window.screen`);
-the play page opens `.air` and `.zip` files too.
+`flash.display.Screen` has the one screen the page is on (`window.screen`).
+The play page opens `.air` and `.zip` files too. A SWF opened there alone
+finds none of the files beside it on your disk, which a page cannot see:
+the page then says which it asked for.
+
+### Applications made for phones
+
+A phone's application fills its screen, and many lay themselves out by its
+size. The player gives them its own box, the element's or the desktop
+window's, as `Stage.fullScreenWidth` and `fullScreenHeight` and
+`Capabilities.screenResolutionX` and `screenResolutionY`, and the new size
+as it changes. An application is a phone's where the first profile its
+descriptor's `supportedProfiles` names is `mobileDevice` or
+`extendedMobileDevice`, or, where it names none, where it has an
+`<android>` or `<iPhone>` part and its `initialWindow` no width or height.
+Any other has the monitor's size there. Give the element a phone's
+proportions, such as 360 by 640, for one that expects them.
 
 ### HTTP error responses
 
@@ -2795,20 +2811,25 @@ and `air.net.WebSocket` is disabled unless the page sets
 ### Run on the desktop
 
 The [desktop app](#play-a-swf-on-the-desktop) runs an AIR application from
-its descriptor on disk instead, with the real file system, sockets, WebSockets and the
-network, as adl runs one:
+its descriptor on disk or its package, with the real file system, sockets,
+WebSockets and the network, as adl runs one:
 
 ```sh
 npx @swf2es/desktop app.xml [root-dir] [-- arguments...]
+npx @swf2es/desktop App.air [-- arguments...]
 ```
+
+A package, or a `.zip` of an application's folder, is unpacked into a
+directory of the desktop app's own for as long as the application plays.
+What the application stores stays, by its id.
 
 The descriptor's first window's content SWF plays from `app:/`, at the
 descriptor's size and with its title; the arguments after `--` reach its
 InvokeEvent, and `flash.display.Screen` has the system's displays, their
 `colorDepth` counted as AIR counts it (32 for true colour, where the
-system says 24). File › Open, or a descriptor dropped on the window, runs the
-application too, from its own directory; the app asks first, as an
-application reaches your files and the network unasked.
+system says 24). File › Open, or a descriptor or a package dropped on the
+window, runs the application too, from its own directory; the app asks
+first, as an application reaches your files and the network unasked.
 
 ## Sockets and files
 

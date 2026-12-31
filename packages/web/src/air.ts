@@ -9,8 +9,11 @@
 // to the network as the page's would.
 import {
   type AirDescriptor,
+  type AirFile,
   abcReferences,
+  airPath,
   readAirDescriptor,
+  readAirPackage,
   readDoAbc,
   readZip,
   type Swf,
@@ -27,8 +30,6 @@ import {
   type FileSystemHost,
 } from "@swf2es/player";
 import { AirFiles } from "./air-files.js";
-
-const textDecoder = new TextDecoder();
 
 /** One of an application's files, its path relative to the folder it came in, "/"-separated. */
 export interface AirAppFile {
@@ -56,18 +57,9 @@ export const AIR_DIRECTORIES: readonly string[] = [
   DIRECTORIES.cache,
 ].map((d) => d.slice(1));
 
-/** Where an AIR package keeps its descriptor; its root is the application's directory. */
-const PACKAGE_DESCRIPTOR = "META-INF/AIR/application.xml";
-
 /** Where the application's directory and its storage are, as paths from the root. */
 const ROOT_APP = DIRECTORIES.application.slice(1);
 const ROOT_STORAGE = DIRECTORIES.applicationStorage.slice(1);
-
-interface Entry {
-  size: number;
-  modified: number;
-  bytes(): Uint8Array;
-}
 
 /** AIR's descriptor id syntax: ASCII letters, digits, dots and hyphens, 1 to 212 chars. */
 const VALID_AIR_ID = /^[A-Za-z0-9.-]{1,212}$/;
@@ -78,7 +70,7 @@ export class AirApp {
   readonly xml: string;
   readonly descriptor: AirDescriptor;
   /** The application's files, by their path under its directory. */
-  readonly #files: Map<string, Entry>;
+  readonly #files: Map<string, AirFile>;
   /** Every directory the files are in, the application's own ("") among them. */
   readonly #directories: Set<string>;
   readonly #opened = Date.now();
@@ -93,7 +85,7 @@ export class AirApp {
 
   constructor(
     xml: string,
-    files: Map<string, Entry>,
+    files: Map<string, AirFile>,
     base: string | null = null,
     storageId?: string,
   ) {
@@ -133,7 +125,7 @@ export class AirApp {
   fileSystem(files = new AirFiles(this.descriptor.id, AIR_DIRECTORIES, null)): FileSystemHost {
     // A native path's place: under the application's directory, or else in `files`; null for neither.
     const place = (native: string): { app: string } | { files: string } | null => {
-      const path = normalize(native);
+      const path = airPath(native);
       if (path === null) {
         return null;
       }
@@ -273,12 +265,12 @@ export class AirApp {
       case "app":
       case "app-storage": {
         // Never above the directory the URL starts from.
-        const path = normalize(rest);
+        const path = airPath(rest);
         const root = m[1].toLowerCase() === "app" ? ROOT_APP : ROOT_STORAGE;
         return path === null ? null : path === "" ? root : `${root}/${path}`;
       }
       default:
-        return normalize(rest.replace(/^\/\/[^/]*/, ""));
+        return airPath(rest.replace(/^\/\/[^/]*/, ""));
     }
   }
 
@@ -327,43 +319,16 @@ export class AirApp {
  */
 export function openAirApp(source: Uint8Array | ArrayBuffer | Iterable<AirAppFile>): AirApp {
   const opened = Date.now();
-  const all = new Map<string, Entry>();
-  if (source instanceof Uint8Array || source instanceof ArrayBuffer) {
-    for (const entry of readZip(source instanceof Uint8Array ? source : new Uint8Array(source))) {
-      const path = normalize(entry.name);
-      if (path && !entry.name.endsWith("/")) {
-        all.set(path, entry);
-      }
-    }
-  } else {
-    for (const file of source) {
-      const path = normalize(file.path);
-      if (path) {
-        const bytes = file.bytes;
-        all.set(path, {
+  const { xml, files } = readAirPackage(
+    source instanceof Uint8Array || source instanceof ArrayBuffer
+      ? readZip(source instanceof Uint8Array ? source : new Uint8Array(source))
+      : [...source].map(({ path, bytes, modified = opened }) => ({
+          name: path,
           size: bytes.length,
-          modified: file.modified ?? opened,
+          modified,
           bytes: () => bytes,
-        });
-      }
-    }
-  }
-
-  const descriptor = all.has(PACKAGE_DESCRIPTOR) ? PACKAGE_DESCRIPTOR : descriptorIn(all);
-  if (descriptor === null) {
-    throw new Error("no AIR application descriptor (META-INF/AIR/application.xml or *-app.xml)");
-  }
-
-  const root =
-    descriptor === PACKAGE_DESCRIPTOR ? "" : descriptor.slice(0, descriptor.lastIndexOf("/") + 1);
-  const files = new Map<string, Entry>();
-  for (const [path, entry] of all) {
-    if (path.startsWith(root)) {
-      files.set(path.slice(root.length), entry);
-    }
-  }
-
-  const xml = textDecoder.decode(all.get(descriptor)?.bytes());
+        })),
+  );
   return new AirApp(xml, files);
 }
 
@@ -426,58 +391,10 @@ export function airAppForSwf(bytes: Uint8Array, url: string): AirApp {
   <versionNumber>1.0</versionNumber>
   <initialWindow><content>${xmlText(name)}</content><title>${xmlText(stem)}</title></initialWindow>
 </application>`;
-  const files = new Map<string, Entry>([
+  const files = new Map<string, AirFile>([
     [name, { size: bytes.length, modified: Date.now(), bytes: () => bytes }],
   ]);
   return new AirApp(xml, files, base, storageId);
-}
-
-/** The shallowest `*-app.xml` or `application.xml` among `files`, outside META-INF; null for none. */
-function descriptorIn(files: Map<string, Entry>): string | null {
-  let best: string | null = null;
-  for (const path of files.keys()) {
-    const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-    if (
-      (name.endsWith("-app.xml") || name === "application.xml") &&
-      !path.startsWith("META-INF/") &&
-      (best === null || depth(path) < depth(best))
-    ) {
-      best = path;
-    }
-  }
-
-  return best;
-}
-
-function depth(path: string): number {
-  return path.split("/").length;
-}
-
-/**
- * `path`'s segments, "/"-joined, without its leading separator, "." and
- * empty segments, each ".." taking the one before it; null where one
- * climbs above the start.
- */
-function normalize(path: string): string | null {
-  const segments: string[] = [];
-  for (const segment of path.replaceAll("\\", "/").split("/")) {
-    if (segment === "" || segment === ".") {
-      continue;
-    }
-
-    if (segment === "..") {
-      if (segments.length === 0) {
-        return null;
-      }
-
-      segments.pop();
-      continue;
-    }
-
-    segments.push(segment);
-  }
-
-  return segments.join("/");
 }
 
 /** `path` relative to the directory `directory` ("/"-rooted) if it is in it or is it; null otherwise. */

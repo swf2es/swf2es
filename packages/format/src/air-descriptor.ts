@@ -3,7 +3,7 @@
 // content SWF, title and size. Elements are found by name, whatever
 // namespace the descriptor's AIR version gives them; what is not there is
 // left to its default. A desktop app reads it from disk, a page from an
-// AIR package (`.air`) or the files of one.
+// AIR package (air-package.ts).
 
 export interface AirDescriptor {
   id: string;
@@ -55,14 +55,42 @@ function size(text: string | null): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** `xml` without its comments, which may hold an element of each name. */
+function uncommented(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+/**
+ * Whether the application whose descriptor is `xml` is made for phones and
+ * tablets, whose screen it fills, rather than for a desktop's window. As
+ * adl chooses what to run one as with no `-profile`: by the first profile
+ * its supportedProfiles names. adl runs one that names none on the desktop,
+ * though it supports every profile; such a one is a phone's here where it
+ * has a part for a phone's system, <android> or <iPhone>, and its window no
+ * size, which only a desktop's has.
+ */
+export function madeForPhones(xml: string): boolean {
+  const text = uncommented(xml);
+  const [first] = (element(text, "supportedProfiles") ?? "").split(/\s+/);
+  if (first) {
+    return first === "mobileDevice" || first === "extendedMobileDevice";
+  }
+
+  const window = element(text, "initialWindow") ?? "";
+  return (
+    /<(?:[\w.-]+:)?(?:android|iPhone)[\s/>]/.test(text) &&
+    size(element(window, "width")) === null &&
+    size(element(window, "height")) === null
+  );
+}
+
 /** What `xml`, a descriptor, says; an Error naming what it lacks that adl requires. */
 export function readAirDescriptor(xml: string): AirDescriptor {
   if (!/<(?:[\w.-]+:)?application[\s>]/.test(xml)) {
     throw new Error("not an AIR application descriptor: no <application>");
   }
 
-  // The comments out first, which may hold an element of each name.
-  const text = xml.replace(/<!--[\s\S]*?-->/g, "");
+  const text = uncommented(xml);
   const id = element(text, "id");
   const window = element(text, "initialWindow");
   const content = window === null ? null : element(window, "content");

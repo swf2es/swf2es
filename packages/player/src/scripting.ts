@@ -14,7 +14,7 @@
 // goings, loads and timers.
 
 import type { Codegen } from "@swf2es/codegen";
-import type { Swf } from "@swf2es/format";
+import { madeForPhones, type Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "./as3/types.js";
 import { type ImageDecode, type ImageDecoding, imageDecoder } from "./bitmap/images.js";
@@ -175,7 +175,8 @@ export class Scripting {
   readonly clipboard: Clipboard;
   /** flash.system's workers: this VM's own, and those it started on the host's threads. */
   readonly workers: Workers;
-  readonly screenCapabilities: Readonly<ScreenCapabilities>;
+  /** The host's screen, or the player's box for an AIR application made for phones (setScreenBox). */
+  screenCapabilities: Readonly<ScreenCapabilities>;
   readonly externalInterface: ExternalInterfaceHost | null;
   /** A host listener for each movie tick, including ticks batched into one draw. */
   afterFrame: (() => void) | null = null;
@@ -376,6 +377,8 @@ export class Scripting {
   readonly air: boolean;
   /** The AIR application the SWFs are, in AIR: its launch and window (NativeApplication). */
   readonly application: AirApplication | null;
+  /** Whether that is an application made for phones, whose screen is the player's box (setScreenBox). */
+  private readonly phone: boolean;
   /** In AIR, the host's file system, which flash.filesystem.File reads. */
   readonly fileSystem: FileSystemHost | null;
   /** In AIR, where EncryptedLocalStore keeps its items: the host's, or one of its own in memory. */
@@ -752,6 +755,7 @@ export class Scripting {
     this.url = options.url ?? this.url;
     this.air = options.air ?? false;
     this.application = this.air ? (options.application ?? null) : null;
+    this.phone = this.application !== null && madeForPhones(this.application.descriptor);
     this.fileSystem = this.air ? (options.fileSystem ?? null) : null;
     this.encryptedStore = this.air ? (options.encryptedStore ?? memoryStore()) : null;
     this.sandboxType = options.sandboxType ?? (this.air ? "application" : "remote");
@@ -1066,6 +1070,27 @@ export class Scripting {
     for (const listener of this.contentsScaleListeners) {
       listener();
     }
+  }
+
+  /**
+   * The size of the box the host shows the player in, in stage pixels at
+   * noScale. To an AIR application made for phones it is the screen, as
+   * adl's simulated phone is to one (Stage.fullScreenWidth), which lays
+   * itself out by it: the monitor's would put most of it outside the box.
+   * To anything else the screen stays the monitor's.
+   */
+  setScreenBox(width: number, height: number): void {
+    const s = this.screenCapabilities;
+    // An element hidden has no box: the last one it had stands.
+    if (
+      !this.phone ||
+      !(width > 0 && height > 0) ||
+      (width === s.screenResolutionX && height === s.screenResolutionY)
+    ) {
+      return;
+    }
+
+    this.screenCapabilities = { ...s, screenResolutionX: width, screenResolutionY: height };
   }
 
   /** Whether the SWFs may draw at the screen's pixels: an AIR application's initial window asks. */

@@ -31,6 +31,8 @@ export {
 } from "./config.js";
 export { defineElement, Swf2esPlayerElement, scripting } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
+// What `configure({ fetch })` takes the place of, for a page whose own only watches or adds to it.
+export { browserFetch } from "./fetching.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
 export type { LoadingScreen, LoadingScreenFactory } from "./loading-screen.js";
 export type { Logger, LogLevel, LogLineLevel } from "./logging.js";

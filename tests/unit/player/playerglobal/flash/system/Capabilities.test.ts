@@ -47,3 +47,38 @@ test("Capabilities._internal is 36, as Flash Player 32 and AIR 51.3 report it", 
   const s = new Scripting(await createCodegen(wasm));
   assert.equal(playerNatives(s)["flash.system::Capabilities.get:_internal"](s.rt).call(null), 36);
 });
+
+test("an AIR application made for phones has the player's box as its screen, no other has", async () => {
+  const run = async (profile: string, air = true) => {
+    const s = new Scripting(await createCodegen(wasm), {
+      air,
+      application: {
+        descriptor: `<application><id>a</id><supportedProfiles>${profile}</supportedProfiles></application>`,
+        id: "a",
+        arguments: [],
+      },
+      screenCapabilities: { screenResolutionX: 1920, screenResolutionY: 1080, screenDPI: 96 },
+    });
+    const natives = playerNatives(s);
+    const screen = () =>
+      ["screenResolutionX", "screenResolutionY", "screenDPI"].map((name) =>
+        natives[`flash.system::Capabilities.get:${name}`](s.rt).call(null),
+      );
+    return { s, screen };
+  };
+
+  const phone = await run("mobileDevice");
+  assert.deepEqual(phone.screen(), [1920, 1080, 96]);
+  phone.s.setScreenBox(320, 480);
+  assert.deepEqual(phone.screen(), [320, 480, 96]);
+  phone.s.setScreenBox(480, 320);
+  assert.deepEqual(phone.screen(), [480, 320, 96]);
+  // An element hidden, which has no box.
+  phone.s.setScreenBox(0, 0);
+  assert.deepEqual(phone.screen(), [480, 320, 96]);
+
+  for (const other of [await run("desktop"), await run("mobileDevice", false)]) {
+    other.s.setScreenBox(320, 480);
+    assert.deepEqual(other.screen(), [1920, 1080, 96]);
+  }
+});

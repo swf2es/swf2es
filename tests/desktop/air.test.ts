@@ -62,6 +62,16 @@ test("the command line names an application as adl's does", () => {
   });
   // What follows "--" is the application's, a descriptor's name among it.
   assert.equal(airCommand(["movie.swf", "--", "other.xml"], cwd), null);
+  // Packed: its directory is the package's own, so what follows names none.
+  for (const name of ["App.air", "App.AIR", "app.zip"]) {
+    assert.deepEqual(airCommand([name, "root", "--", "one"], cwd), {
+      descriptor: join(cwd, name),
+      root: null,
+      arguments: ["one"],
+    });
+  }
+
+  assert.equal(airCommand(["https://example.com/App.air"], cwd), null);
 });
 
 test("an application's launch, its storage made, and the file system its File reads", () => {

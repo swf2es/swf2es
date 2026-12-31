@@ -1,9 +1,11 @@
 // What the main process's modules share: the window, its page, the
-// settings, the HTTP cache and the sandbox of what plays. main.ts alone
-// changes the window, the settings, the cache and whether the page
-// listens or is gone, through the setters here, since a module cannot assign
-// another's bindings; the rest read them as they are now.
+// settings, the HTTP cache, the AIR packages' directories and the sandbox of
+// what plays. main.ts alone changes the window, the settings, the cache, the
+// packages' place and whether the page listens or is gone, through the
+// setters here, since a module cannot assign another's bindings; the rest
+// read them as they are now.
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from "electron";
+import type { AirPackages } from "./air-package.ts";
 import type { HttpCache } from "./http-cache.ts";
 import { APP_ORIGIN } from "./protocol.ts";
 import { Sandbox } from "./sandbox.ts";
@@ -13,6 +15,8 @@ export const TITLE = "swf2es";
 
 export const sandbox = new Sandbox();
 export let settings: SettingsFile;
+/** Where the AIR applications opened packed are unpacked. */
+export let airPackages: AirPackages;
 export let window: BrowserWindow | null = null;
 /** The HTTP cache, open whether or not the File menu uses it; none under --no-http-cache. */
 export let httpCache: HttpCache | null = null;
@@ -32,6 +36,10 @@ export function setWindow(created: BrowserWindow | null): void {
 
 export function setSettings(read: SettingsFile): void {
   settings = read;
+}
+
+export function setAirPackages(made: AirPackages): void {
+  airPackages = made;
 }
 
 export function setHttpCache(opened: HttpCache | null): void {

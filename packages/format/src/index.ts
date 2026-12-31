@@ -29,7 +29,8 @@ export {
   ClipEvent,
   readActions,
 } from "./actions.js";
-export { type AirDescriptor, readAirDescriptor } from "./air-descriptor.js";
+export { type AirDescriptor, madeForPhones, readAirDescriptor } from "./air-descriptor.js";
+export { type AirFile, type AirPackage, airPath, readAirPackage } from "./air-package.js";
 export {
   AIR_API_VERSION,
   API_VERSION,

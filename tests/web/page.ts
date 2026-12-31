@@ -594,6 +594,48 @@ async function airRun(fresh = false) {
 }
 
 /**
+ * What the AIR application packed for phones, then the one for the desktop,
+ * trace of their screen in a box of 240 by 320 made 300 by 200, and the
+ * page's screen.
+ */
+async function airPhoneRun() {
+  const { web } = await loading;
+  const play = async (profile: string) => {
+    const bytes = await (await pageFetch(`/web-test/air-${profile}.air`)).arrayBuffer();
+    const traces: string[] = [];
+    const { log } = console;
+    console.log = (...args: unknown[]) => traces.push(args.join(" "));
+    const p = await newPlayer();
+    p.style.cssText = "display: block; width: 240px; height: 320px";
+    document.body.append(p);
+    try {
+      await p.loadAir(web.openAirApp(new Uint8Array(bytes)));
+      await frames(3);
+      p.style.width = "300px";
+      p.style.height = "200px";
+      const start = performance.now();
+      while (
+        !traces.some((t) => t.startsWith("phone: resize")) &&
+        performance.now() - start < 10_000
+      ) {
+        await frames(1);
+      }
+    } finally {
+      console.log = log;
+      p.destroy();
+      p.remove();
+    }
+
+    return traces.filter((t) => t.startsWith("phone: "));
+  };
+  return {
+    phone: await play("mobileDevice"),
+    desktop: await play("desktop"),
+    screen: `${screen.width}x${screen.height}`,
+  };
+}
+
+/**
  * Play the AIR SWF the runner served alone by its URL, as a page's
  * element plays any SWF, until it exits or 20 s pass: what it traced and
  * reported, and the code its exit gave.
@@ -1764,6 +1806,7 @@ Object.assign(globalThis, {
   requality,
   embedderFetch,
   airRun,
+  airPhoneRun,
   airAloneRun,
   autoAirDefaultsRun,
   autoAirFullscreenStart,

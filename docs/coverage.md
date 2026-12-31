@@ -41,8 +41,8 @@ differently in avmshell with the date or the hour, as they work out the
 expected time with daylight saving rules of their own. `baseline.json`
 does not compare their counts, nor those of `regress-303213`, which
 avmshell runs to its end on one machine and dies in on another. They are
-left out of the score against avmshell; swf2es' own counts, under its fixed clock, are still compared
-with `swf2es-baseline.json`.
+left out of the score against avmshell; swf2es' own counts, under its
+fixed clock, are still compared with `swf2es-baseline.json`.
 
 ### What differs
 
