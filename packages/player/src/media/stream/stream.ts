@@ -1,0 +1,803 @@
+// A NetStream that plays a file, as Flash Player 32 does (measured with its
+// projector; docs/architecture/bitmaps.md, "NetStream"), for both virtual
+// machines: they get its events by name and its script data as AMF0, and
+// make their own objects of them.
+//
+// Two machines go side by side through the packets the feed keeps. The
+// reader takes them ahead of the time played, a second or two of them, and
+// tells when it is at the file's end (Buffer.Flush); playback has the time,
+// shows and calls what is due by it, and tells when it starts, runs dry or
+// ends. Both go on in look(), which the player calls between its frames:
+// nothing is told inside a script but what Flash tells in the call itself.
+import type {
+  MediaPacket,
+  ScriptPacket,
+  SoundCodec,
+  SoundPacket,
+  VideoCodec,
+  VideoPacket,
+} from "@swf2es/format";
+import { prepareMp3 } from "@swf2es/native/mp3";
+import type { FetchProgress, FetchResult } from "../../hosts.js";
+import type { SoundMix } from "../audio.js";
+import type { SoundHost } from "../sounds.js";
+import type { VideoSource } from "../video.js";
+import { Download } from "./download.js";
+import type { Feed, Place } from "./feed.js";
+import { Pictures, playsVideo, prepareVideo } from "./pictures.js";
+import { handlerOf, sizeOf } from "./script-tag.js";
+import { playsSound, StreamSound } from "./sound.js";
+
+/** What a stream asks of its player. */
+export interface StreamHost {
+  readonly sounds: SoundHost;
+  /** The player's clock, in ms. */
+  now(): number;
+  /** Whether that is a real clock, which the sound's device may lead; else each look repeats exactly. */
+  readonly live: boolean;
+  /** What `url` gives, an error's body too. */
+  fetch(url: string, signal: AbortSignal, progress: FetchProgress): Promise<FetchResult>;
+  /** What the player waits for before a frame where it is stepped by hand. */
+  track(task: Promise<void>): void;
+  /** `stream` has something to do from now on: to be looked at until it rests. */
+  wake(stream: NetStream): void;
+  warn(message: string): void;
+}
+
+/** What hears a stream's events, each in its turn. */
+export interface StreamListener {
+  /** A NetStatus: `code` without its "NetStream.", and what its info has besides code and level. */
+  status(code: string, level: "status" | "error", more: Readonly<Record<string, unknown>>): void;
+  /** A script tag is due: `data` calls the client's `handler`. */
+  script(handler: string, data: Uint8Array, time: number): void;
+  /** The file has played to its end: onPlayStatus, for a client of AS3. */
+  complete(): void;
+}
+
+/**
+ * Where a stream is: "idle" before it plays anything and once closed,
+ * "opening" until its file is known to be one, "dead" where nothing more
+ * comes until a seek or another file, and "bytes" after play(null), where
+ * a script gives the bytes.
+ */
+type State = "idle" | "opening" | "buffering" | "playing" | "ended" | "dead" | "bytes";
+
+/** The time of nothing read. */
+const NONE = Number.NEGATIVE_INFINITY;
+
+/** The least bufferTime, and what it is where none was set, in ms. */
+const LEAST_BUFFER = 100;
+
+/** How often Flash looks at a stream, in ms, and how much it reads then, in ms of the file. */
+const LOOK = 20;
+const READ = 150;
+
+/** With how little ahead a stream whose file still comes stops to buffer, in ms: less than any bufferTime. */
+const DRY = 60;
+
+/** How long a wait for the next picture is passed over, in ms: 5 s are waited for, 10 are not. */
+const LONGEST_WAIT = 10_000;
+
+/** How long the pictures go on after the sound's end where that little is left of them, in ms. */
+const SOUND_TAIL = 1000;
+
+/** With how much more a file ends as one without sound does, in ms. */
+const LONG_TAIL = 2000;
+
+/** How long after Play.Stop a file of sound alone tells the rest, in ms. */
+const SOUND_END = 1000;
+
+/** What a gap means to a user, by the packets' names of codecs. */
+const CODEC_NAMES: Readonly<Record<string, string>> = {
+  h264: "H.264",
+  screen: "Screen Video",
+  screen2: "Screen Video 2",
+  aac: "AAC",
+  speex: "Speex",
+  alaw: "G.711",
+  mulaw: "G.711",
+};
+
+/** What Seek.Complete's info says besides. */
+const COMPLETE = { description: "Seek Complete -1" };
+
+/** How far ahead of the time played the reader goes, by bufferTime, both in ms. */
+const readAhead = (buffer: number): number =>
+  buffer <= LEAST_BUFFER ? 2350 : Math.min(2 * buffer - 60, buffer + 2300);
+
+export class NetStream {
+  /** What the last file's pictures and sound are in, told after it was closed too; null for none. */
+  videoCodec: VideoCodec | null = null;
+  soundCodec: SoundCodec | null = null;
+
+  private state: State = "idle";
+  private paused = false;
+  private download: Download | null = null;
+  private readonly pictures = new Pictures((resized) => this.pictured(resized));
+  private sound: StreamSound | null = null;
+  /** The time played, in ms, and the old file's, told until the new one's first picture. */
+  private played = 0;
+  private playedBefore: number | null = null;
+  private looked = 0;
+  /** bufferTime in ms, 0 before it is set or the first file plays. */
+  private buffer = 0;
+
+  /** The next packet to be read, and whether Buffer.Flush was told of the last. */
+  private next = 0;
+  private flushed = false;
+  /** The times of the last frame and the last sound read; NONE since the last seek. */
+  private frameRead = NONE;
+  private soundRead = NONE;
+  /** The script tags read and not due. */
+  private readonly scripts: ScriptPacket[] = [];
+  /** Whether onMetaData comes after Buffer.Full: where all of the file was there as it started, until a seek. */
+  private fullFirst = false;
+  /** After a seek too far: whether the next packet, whenever that is of, tells the time, and whether the next key frame ends the seek. */
+  private adrift = false;
+  private lost = false;
+  /** How long the pictures have played on since the sound ended, in ms. */
+  private soundOut = 0;
+  /** Whether a frame was read that nothing here decodes. */
+  private unplayable = false;
+
+  /** A seek asked for, in ms. */
+  private target: number | null = null;
+  /** Whether the file has begun to play: a seek before that starts it there, with less to tell. */
+  private begun = false;
+  /** What is still to be told of the end, and from when on. */
+  private rest: { from: number; events: (() => void)[] } | null = null;
+
+  /** When each picture of the last second was shown, by the player's clock; and the rate told. */
+  private readonly shownAt: number[] = [];
+  private firstShown = Number.NaN;
+  private rate = 0;
+
+  /** What this look has to tell, in order. */
+  private queue: (() => void)[] = [];
+
+  /** `mix`: the transform of its sound, a script's to set. */
+  constructor(
+    private readonly host: StreamHost,
+    private readonly listener: StreamListener,
+    private readonly mix: () => SoundMix,
+  ) {}
+
+  /** What a Video attached to it shows. */
+  get source(): VideoSource {
+    return this.pictures.source;
+  }
+
+  /** Play the file at `url`, "" for one there cannot be; or none for null: a script then gives the bytes. */
+  play(url: string | null): void {
+    this.playedBefore ??= this.played;
+    // Nothing more is told of the one before.
+    this.queue = [];
+    this.leave();
+    this.pictures.clear();
+    this.firstShown = Number.NaN;
+    this.videoCodec = null;
+    this.soundCodec = null;
+    this.paused = false;
+    this.buffer ||= LEAST_BUFFER;
+    if (url === null) {
+      this.state = "bytes";
+      return;
+    }
+
+    this.state = "opening";
+    this.begun = false;
+    this.restart({ index: 0, time: 0 });
+    const download = new Download(url, () => this.came(download));
+    this.download = download;
+    // An empty name is asked of nobody: it would be the SWF's own directory.
+    const fetch = url === "" ? () => Promise.reject(new Error("no name")) : this.host.fetch;
+    this.host.track(download.start(fetch));
+    this.wake();
+  }
+
+  /** Nothing plays any more; the last picture stays. */
+  close(): void {
+    this.leave();
+    this.restart({ index: 0, time: 0 });
+    this.state = "idle";
+    this.playedBefore = null;
+    this.pictures.close();
+    this.shownAt.length = 0;
+    this.rate = 0;
+  }
+
+  /** Its SWF or its player is gone: closed, with nothing more told. */
+  end(): void {
+    this.close();
+    this.queue = [];
+  }
+
+  pause(): void {
+    if (this.state !== "idle") {
+      this.paused = true;
+      this.sound?.pause();
+      this.listener.status("Pause.Notify", "status", { description: "Pausing" });
+    }
+  }
+
+  resume(): void {
+    if (this.state === "idle") {
+      return;
+    }
+
+    this.paused = false;
+    if (this.state === "playing") {
+      this.sound?.play();
+    }
+
+    this.wake();
+    this.listener.status("Unpause.Notify", "status", { description: "Unpausing" });
+  }
+
+  togglePause(): void {
+    if (this.paused) {
+      this.resume();
+    } else {
+      this.pause();
+    }
+  }
+
+  /** Go on from the key frame at or after `seconds`, at the next look. */
+  seek(seconds: number): void {
+    const { state, download } = this;
+    if (state === "idle" || (state === "dead" && !download?.feed.started)) {
+      return;
+    }
+
+    const target = Math.round(seconds * 1000);
+    if (!(target >= 0)) {
+      this.listener.status("Seek.Failed", "status", {});
+      return;
+    }
+
+    // What is still to be told is of where it was.
+    this.queue = [];
+    this.rest = null;
+    this.target = target;
+    this.sound?.pause();
+    this.wake();
+    this.listener.status("SeekStart.Notify", "status", { description: `Start Seeking ${target}` });
+  }
+
+  /** The time played, in seconds. */
+  get time(): number {
+    return (this.playedBefore ?? this.played) / 1000;
+  }
+
+  /** How much is read ahead of it, in seconds. */
+  get bufferLength(): number {
+    return this.target === null ? Math.max(0, this.ahead) / 1000 : 0;
+  }
+
+  get bufferTime(): number {
+    return this.buffer / 1000;
+  }
+
+  set bufferTime(seconds: number) {
+    // Whole ms in 32 bits, the most of them for what is no number.
+    const ms = Number.isNaN(seconds) ? 0xffffffff : Math.round(seconds * 1000);
+    this.buffer = Math.max(LEAST_BUFFER, Math.min(ms, 0xffffffff));
+  }
+
+  get bytesLoaded(): number {
+    return this.download?.loaded ?? 0;
+  }
+
+  /** UNKNOWN_TOTAL until the file's length is known. */
+  get bytesTotal(): number {
+    return this.download?.total ?? 0;
+  }
+
+  /** The pictures shown a second, over the last one: 0 for the first half of it, and at the end as it was. */
+  get currentFPS(): number {
+    return this.rate;
+  }
+
+  get decodedFrames(): number {
+    return this.pictures.shown;
+  }
+
+  /** What NetStreamInfo tells of a file: lengths in seconds, sizes in bytes. */
+  get info(): {
+    /** The file that plays, null for none. */
+    url: string | null;
+    bytesPerSecond: number;
+    droppedFrames: number;
+    sound: { length: number; bytes: number };
+    video: { length: number; bytes: number };
+  } {
+    const left = ({ from, bytes }: { from: number; bytes: number }, last: number) => ({
+      length: Math.max(0, last - Math.min(from, last)) / 1000 || 0,
+      bytes,
+    });
+    const { feed } = this.download ?? {};
+    const first = feed?.packets[0];
+    const last = feed?.packets[this.next - 1];
+    const read = first && last ? last.time - first.time : 0;
+    return {
+      url: this.download?.url ?? null,
+      bytesPerSecond: first && last && read > 0 ? ((last.at - first.at) * 1000) / read : 0,
+      droppedFrames: this.pictures.dropped,
+      sound: left(this.sound?.buffered ?? { from: Number.NaN, bytes: 0 }, this.soundRead),
+      video: left(this.pictures.buffered, this.frameRead),
+    };
+  }
+
+  /** Whether nothing happens until it is asked for something: it need not be looked at. */
+  get resting(): boolean {
+    if (this.target !== null || this.rest || this.unplayable || this.state === "opening") {
+      return false;
+    }
+
+    if (this.pictures.behind) {
+      return false;
+    }
+
+    if (this.state !== "buffering" && this.state !== "playing") {
+      return true;
+    }
+
+    const { feed } = this.download as Download;
+    if (feed.end === null) {
+      return false;
+    }
+
+    const read = this.next === feed.packets.length || !!this.sound?.silenced;
+    if (this.paused && this.state === "playing") {
+      return read || this.ahead >= readAhead(this.buffer);
+    }
+
+    // The end of a file cut short, or of what was read before the mixer stopped the sound.
+    return read && !this.flushed && (this.state === "buffering" || this.ahead <= 0);
+  }
+
+  /** The player looks at it, between frames, at `now` by its clock. */
+  look(now: number): void {
+    const passed = Math.max(0, now - this.looked);
+    this.looked = now;
+    // Nothing goes on while a decoder loads: the first picture and sound would be lost.
+    if (this.download?.preparing) {
+      return;
+    }
+
+    if (this.state === "opening") {
+      this.open(this.download as Download);
+    }
+
+    if (this.target !== null && this.state !== "opening") {
+      this.goTo(this.target);
+    }
+
+    if (this.state === "buffering" || this.state === "playing") {
+      this.run(passed, (this.download as Download).feed);
+    } else if (this.pictures.behind) {
+      this.show();
+    } else if (this.rest && now >= this.rest.from) {
+      this.queue.push(...this.rest.events);
+      this.rest = null;
+    }
+
+    // A handler may close it, which takes nothing back, or have it play or seek, which does.
+    while (this.queue.length > 0) {
+      (this.queue.shift() as () => void)();
+    }
+  }
+
+  /** The time of the last frame or sound read, the later one, in ms. */
+  private get lastRead(): number {
+    return Math.max(this.frameRead, this.soundRead);
+  }
+
+  /** How much is read ahead of the time played, in ms. */
+  private get ahead(): number {
+    return this.lastRead === NONE ? 0 : this.lastRead - this.played;
+  }
+
+  private status(
+    code: string,
+    level: "status" | "error" = "status",
+    more: Readonly<Record<string, unknown>> = {},
+  ): void {
+    this.queue.push(() => this.listener.status(code, level, more));
+  }
+
+  private wake(): void {
+    this.looked = this.host.now();
+    this.host.wake(this);
+  }
+
+  /** What plays is let go of, but for the picture. */
+  private leave(): void {
+    this.sound?.pause();
+    this.sound = null;
+    this.download?.drop();
+    this.download = null;
+    this.scripts.length = 0;
+    this.target = null;
+    this.rest = null;
+    this.unplayable = false;
+  }
+
+  /** Playing goes on from `place`: nothing read before counts. */
+  private restart({ index, time }: Place): void {
+    this.next = index;
+    this.played = time;
+    this.flushed = false;
+    this.frameRead = NONE;
+    this.soundRead = NONE;
+    this.scripts.length = 0;
+    this.adrift = false;
+    this.lost = false;
+    this.soundOut = 0;
+    this.sound?.pause();
+    this.sound = null;
+    this.pictures.restart();
+  }
+
+  /** A piece of `download` came: what its codecs need is loaded before it is played. */
+  private came(download: Download): void {
+    const { feed } = download;
+    const prepare = (task: Promise<void>): void => {
+      download.preparing++;
+      this.host.track(
+        task.then(() => {
+          download.preparing--;
+        }),
+      );
+    };
+    const { video, sound } = feed;
+    if (video && this.videoCodec === null) {
+      this.videoCodec = video.codec;
+      if (playsVideo(video)) {
+        prepare(prepareVideo());
+      } else {
+        this.gap(video.codec, "it does not play");
+      }
+    }
+
+    if (sound && this.soundCodec === null) {
+      this.soundCodec = sound.codec;
+      if (!playsSound(sound)) {
+        this.gap(sound.codec, "its sound is not heard");
+      } else if (sound.codec === "mp3" && this.host.sounds.audio) {
+        prepare(prepareMp3());
+      }
+    }
+  }
+
+  private gap(codec: string, result: string): void {
+    const name = CODEC_NAMES[codec] ?? "a codec FLV does not have";
+    this.host.warn(`swf2es: a NetStream's file is in ${name}, not supported yet: ${result}`);
+  }
+
+  private open(download: Download): void {
+    switch (download.verdict) {
+      case "waits":
+        return;
+      case "plays":
+        this.state = "buffering";
+        this.fullFirst = download.feed.end !== null;
+        this.status("Play.Start");
+        return;
+      case "missing":
+        this.status("Play.StreamNotFound", "error");
+        break;
+      case "empty":
+        break;
+    }
+
+    this.state = "dead";
+    this.target = null;
+    if (download.isError) {
+      this.status("Play.Stop");
+      this.status("Buffer.Flush");
+    }
+
+    download.drop();
+  }
+
+  private goTo(target: number): void {
+    const { begun } = this;
+    this.target = null;
+    if (this.state === "bytes") {
+      this.status("Seek.Notify", "status", { seekPoint: target / 1000 });
+      return;
+    }
+
+    const { feed } = this.download as Download;
+    const place = feed.seek(target);
+    if (place) {
+      this.status("Seek.Notify");
+      this.restart(place);
+      this.state = "buffering";
+      this.fullFirst = false;
+      while (feed.video && this.pictures.waitsForKey && !this.unplayable) {
+        this.take(feed.packets[this.next++]);
+      }
+
+      this.show();
+      if (begun) {
+        this.status("Seek.Complete", "status", COMPLETE);
+      }
+
+      return;
+    }
+
+    this.status("Seek.InvalidTime", "error", { details: `${feed.lastKey / 1000}` });
+    if (feed.end !== null) {
+      if (this.state !== "dead") {
+        this.state = "dead";
+        this.status("Play.Stop");
+        this.status("Buffer.Flush");
+      }
+    } else {
+      this.state = "buffering";
+      if (begun) {
+        // On from what comes next.
+        this.restart({ index: feed.packets.length, time: this.played });
+        this.pictures.restart(true);
+        this.adrift = true;
+        this.lost = true;
+      }
+    }
+  }
+
+  /** Buffering or playing, `passed` ms after the last look. */
+  private run(passed: number, feed: Feed): void {
+    if (this.unplayable) {
+      this.status("Play.Failed");
+      this.status("Play.Stop");
+      this.close();
+      return;
+    }
+
+    if (this.state === "playing" && !this.paused) {
+      this.move(passed);
+    }
+
+    // The end of the file fills the buffer as well, a look after it was read.
+    const { flushed } = this;
+    this.read(passed, feed);
+    if (this.state === "buffering") {
+      if (!this.fullFirst) {
+        this.callDue(this.played);
+      }
+
+      if (flushed || (this.lastRead !== NONE && this.ahead >= this.buffer)) {
+        this.state = "playing";
+        this.begun = true;
+        this.playedBefore = null;
+        this.status("Buffer.Full");
+        if (!this.paused) {
+          this.sound?.play();
+        }
+      }
+    }
+
+    this.callDue(this.played);
+    this.show();
+    if (this.state === "playing" && !this.paused) {
+      this.endOrDry(feed);
+    }
+
+    if (this.state === "buffering") {
+      this.sound?.pause();
+    }
+  }
+
+  /** The time moves on: by the sound while there is any, else by the player's clock. */
+  private move(passed: number): void {
+    const from = this.played;
+    const { sound } = this;
+    const heard = sound?.advance(passed) ?? Number.NaN;
+    let to = heard;
+    if (Number.isNaN(heard)) {
+      to = from + passed;
+      const next = this.pictures.next(from);
+      if (next - from >= LONGEST_WAIT) {
+        to = next;
+      }
+
+      if (sound && this.flushed && sound.left <= 0) {
+        // Flash looks once, a second after the sound's end, whether little is left.
+        const out = this.soundOut;
+        this.soundOut += passed;
+        if (out < SOUND_TAIL && this.soundOut >= SOUND_TAIL && this.lastRead - to < SOUND_TAIL) {
+          to = this.lastRead;
+        }
+      }
+    }
+
+    this.played = Math.max(from, Math.min(to, this.lastRead));
+    // Past a hole there may be too little read to go on.
+    const jumped = this.played - from - passed > LEAST_BUFFER;
+    if (jumped && !this.flushed && this.ahead < this.buffer + READ) {
+      this.state = "buffering";
+      this.status("Buffer.Empty");
+    }
+  }
+
+  /** The reader's turn: to bufferTime at once where that is waited for, else a little further ahead. */
+  private read(passed: number, feed: Feed): void {
+    // The mixer's stop holds the reader as well.
+    if (this.sound?.silenced) {
+      return;
+    }
+
+    const { packets } = feed;
+    if (this.state === "buffering") {
+      while (this.next < packets.length && this.ahead < this.buffer) {
+        this.take(packets[this.next++]);
+      }
+    } else {
+      // Of a file with sound it is the sound that is kept ready: where that has a hole or is
+      // over, all is read up to the next of it, at once.
+      const ready = () => (this.sound ? this.sound.left : this.ahead);
+      let step = READ * Math.max(1, passed / LOOK);
+      while (this.next < packets.length && step > 0 && ready() < readAhead(this.buffer)) {
+        const { sound } = this;
+        const before = ready();
+        this.take(packets[this.next++]);
+        // The first sound changes what is counted.
+        step -= sound === this.sound ? Math.max(0, ready() - before) : 0;
+      }
+    }
+
+    if (feed.end === "whole" && !this.flushed && this.next === packets.length && this.next > 0) {
+      this.flushed = true;
+      this.sound?.finish();
+      this.status("Buffer.Flush");
+    }
+  }
+
+  private take(packet: MediaPacket): void {
+    switch (packet.type) {
+      case "video":
+        this.takeFrame(packet);
+        break;
+      case "sound":
+        this.place(packet.time);
+        this.soundRead = packet.time;
+        if (playsSound(packet)) {
+          this.takeSound(packet);
+        }
+
+        break;
+      case "script":
+        this.scripts.push(packet);
+        if (!this.source.picture) {
+          this.source.declared = sizeOf(packet.data) ?? this.source.declared;
+        }
+
+        break;
+    }
+  }
+
+  private takeFrame(packet: VideoPacket): void {
+    if (!playsVideo(packet)) {
+      this.unplayable = true;
+    } else if (this.pictures.waitsForKey && !packet.key) {
+      return;
+    } else {
+      this.pictures.append(packet);
+    }
+
+    this.place(packet.time);
+    this.frameRead = packet.time;
+    if (this.lost) {
+      this.lost = false;
+      this.status("Seek.Complete", "status", COMPLETE);
+    }
+  }
+
+  /** A packet of `time` was read: the time to go on from, where a seek went too far. */
+  private place(time: number): void {
+    if (this.adrift) {
+      this.adrift = false;
+      this.played = time;
+    }
+  }
+
+  /** The picture due, once what is told before it is: a script called at its time finds the one before. */
+  private show(): void {
+    const { played } = this;
+    this.queue.push(() => {
+      this.pictures.show(played);
+      this.measure();
+    });
+  }
+
+  private takeSound(packet: SoundPacket): void {
+    const { sounds, live } = this.host;
+    if (!this.sound) {
+      this.sound = new StreamSound(sounds, live, this.mix);
+      if (this.state === "playing" && !this.paused) {
+        this.sound.play();
+      }
+    }
+
+    this.sound.append(packet);
+  }
+
+  /** The script tags due by `time`, in the file's order. */
+  private callDue(time: number): void {
+    const { scripts } = this;
+    while (scripts.length > 0 && scripts[0].time <= time) {
+      const { data, time: at } = scripts.shift() as ScriptPacket;
+      const handler = handlerOf(data);
+      if (handler !== null) {
+        this.queue.push(() => this.listener.script(handler, data, at));
+      }
+    }
+  }
+
+  private endOrDry(feed: Feed): void {
+    if (this.flushed) {
+      if (this.played >= this.lastRead) {
+        this.finish(feed);
+      }
+
+      return;
+    }
+
+    // Of a file cut inside a tag all is played, and nothing comes after Buffer.Empty; an
+    // encrypted one, and one whose sound the mixer stopped, stand still and tell nothing.
+    const read = this.next === feed.packets.length && !this.sound?.silenced;
+    if (read && feed.end !== "closed" && this.ahead <= (feed.end === null ? DRY : 0)) {
+      this.state = "buffering";
+      this.status("Buffer.Empty");
+    }
+  }
+
+  private finish(feed: Feed): void {
+    this.state = "ended";
+    this.sound?.leaveOff();
+    const last = this.scripts[this.scripts.length - 1]?.time ?? this.played;
+    this.callDue(Number.POSITIVE_INFINITY);
+    this.played = Math.max(this.played, last);
+    this.status("Play.Stop");
+    const complete = () => this.listener.complete();
+    const full = () => this.listener.status("Buffer.Full", "status", {});
+    const empty = () => this.listener.status("Buffer.Empty", "status", {});
+    if (!feed.video) {
+      this.rest = { from: this.looked + SOUND_END, events: [complete, empty] };
+    } else {
+      this.queue.push(complete);
+      const sounded = this.sound !== null && this.soundOut <= LONG_TAIL;
+      this.rest = { from: this.looked, events: sounded ? [empty] : [full, empty] };
+    }
+  }
+
+  private pictured(resized: boolean): void {
+    this.playedBefore = null;
+    this.shownAt.push(this.looked);
+    if (Number.isNaN(this.firstShown)) {
+      this.firstShown = this.looked;
+    }
+
+    if (resized) {
+      this.listener.status("Video.DimensionChange", "status", {});
+    }
+  }
+
+  private measure(): void {
+    if (this.paused || this.state !== "playing") {
+      return;
+    }
+
+    const { shownAt, looked } = this;
+    while (shownAt.length > 0 && shownAt[0] <= looked - 1000) {
+      shownAt.shift();
+    }
+
+    const span = Math.min(1000, looked - this.firstShown);
+    if (span >= 500) {
+      this.rate = (shownAt.length * 1000) / span;
+    }
+  }
+}
