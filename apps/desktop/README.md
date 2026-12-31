@@ -324,9 +324,9 @@ fetch-electron` does so ahead, for the tests.
   other closes with none), answers a server's pings itself and sends
   none of the application's own.
 - **AIR applications** run packed (below) or by their descriptor
-  (`app.xml`), as adl runs them: its first window's content SWF, from the descriptor's directory
-  or the root directory given after it, at the descriptor's size and with
-  its title, the arguments after `--` handed to its InvokeEvent. It plays
+  (`app.xml`), as adl runs them: its first window's content SWF, from the
+  descriptor's directory or the root directory given after it, at the
+  descriptor's size and with its title, the arguments after `--` handed to its InvokeEvent. It plays
   with AIR's API (NativeApplication, the window, the system's displays as
   `flash.display.Screen`, `flash.filesystem.File`)
   in AIR's application sandbox: it is played from `app:/`, reads any

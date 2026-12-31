@@ -1,8 +1,9 @@
 // What the main process's modules share: the window, its page, the
 // settings, the HTTP cache, the AIR packages' directories and the sandbox of
 // what plays. main.ts alone changes the window, the settings, the cache, the
-// packages' place and whether the page listens or is gone, through the setters here, since a module cannot assign
-// another's bindings; the rest read them as they are now.
+// packages' place and whether the page listens or is gone, through the
+// setters here, since a module cannot assign another's bindings; the rest
+// read them as they are now.
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { AirPackages } from "./air-package.ts";
 import type { HttpCache } from "./http-cache.ts";
