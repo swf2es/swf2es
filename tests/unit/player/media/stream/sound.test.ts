@@ -316,6 +316,15 @@ test("a stream whose player is stepped by hand goes by the player's clock, whate
   assert.ok(lengthOf(device.last) >= 2700);
 });
 
+test("and it does not wait for a device that is opening", async () => {
+  const device = new Device();
+  device.waiting = true;
+  const stage = new Stage({ audio: device.audio });
+  await stage.play(file(3000));
+  stage.pass(1020);
+  assert.deepEqual([stage.stream.time, stage.picture], [1, 10]);
+});
+
 test("sound too short for a buffer waits, then plays from its start", async () => {
   const { stage, device } = await playing(flv([soundTag(0), soundTag(32)]));
   stage.pass(20);

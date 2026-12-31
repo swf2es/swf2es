@@ -325,7 +325,7 @@ export class StreamSound implements Arriving {
         this.open();
       }
 
-      return this.ran || this.h.audio?.blocked ? "clock" : "opening";
+      return !this.live || this.ran || this.h.audio?.blocked ? "clock" : "opening";
     }
 
     this.ran = true;
