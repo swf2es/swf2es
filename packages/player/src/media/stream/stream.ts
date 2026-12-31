@@ -398,15 +398,25 @@ export class NetStream {
       this.rest = null;
     }
 
-    // A handler may close it, which takes nothing back, or have it play or seek, which does.
-    while (this.queue.length > 0) {
-      (this.queue.shift() as () => void)();
-    }
-
+    this.tell();
     // From here on only a seek plays, from a key frame, for which there is a new decoder.
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
       this.pictures.rest();
+    }
+  }
+
+  /** All this look has to tell. A handler may close it, which takes nothing back, or have it play or seek, which does. */
+  private tell(): void {
+    const { queue } = this;
+    let told = 0;
+    try {
+      while (told < queue.length && this.queue === queue) {
+        queue[told++]();
+      }
+    } finally {
+      // Cut once: a file may have a hundred thousand script tags due together.
+      queue.splice(0, told);
     }
   }
 
@@ -750,13 +760,16 @@ export class NetStream {
   /** The script tags due by `time`, in the file's order. */
   private callDue(time: number): void {
     const { scripts } = this;
-    while (scripts.length > 0 && scripts[0].time <= time) {
-      const { data, time: at } = scripts.shift() as ScriptPacket;
+    let due = 0;
+    for (; due < scripts.length && scripts[due].time <= time; due++) {
+      const { data, time: at } = scripts[due];
       const handler = handlerOf(data);
       if (handler !== null) {
         this.queue.push(() => this.listener.script(handler, data, at));
       }
     }
+
+    scripts.splice(0, due);
   }
 
   private endOrDry(feed: Feed): void {

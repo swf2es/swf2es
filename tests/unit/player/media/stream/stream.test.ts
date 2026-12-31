@@ -159,6 +159,40 @@ test("a script tag is told at its time, before the picture of that time", async 
   assert.equal(first.picture, 0);
 });
 
+test("script tags due together cost each its own call, not the length of their row too", async (t) => {
+  const tags = Array.from({ length: 1000 }, (_, i) => scriptTag(0, `on${i}`));
+  const stage = await playing(flv([...tags, videoTag(0, numbered(1))]));
+  // Each takes the time of all that is behind what it takes: 200,000 tags took a minute so.
+  const { shift, splice } = Array.prototype;
+  t.after(() => Object.assign(Array.prototype, { shift, splice }));
+  let cuts = 0;
+  const counted = <A extends unknown[]>(cut: (...args: A) => unknown) =>
+    function (this: unknown[], ...args: A) {
+      cuts++;
+      return cut.apply(this, args);
+    };
+  Object.assign(Array.prototype, { shift: counted(shift), splice: counted(splice) });
+  stage.pass(20);
+  Object.assign(Array.prototype, { shift, splice });
+  assert.ok(cuts < 10, `${cuts} cuts`);
+  const told = stage.told.filter((event) => event.startsWith("on"));
+  assert.deepEqual(
+    told,
+    Array.from(tags, (_, i) => `on${i}`),
+  );
+
+  // What a handler takes back is not told, nor what was told before it again.
+  const again = await playing(flv([...tags, videoTag(0, numbered(1))]));
+  again.on = (event) => {
+    if (event === "on2") {
+      again.on = () => {};
+      again.stream.seek(0);
+    }
+  };
+  assert.equal(again.pass(20).take(), "start flush on0 on1 on2 SeekStart.Notify");
+  assert.match(again.pass(20).take(), /^Seek\.Notify \S+ flush on0 on1 on2 on3 .* on999$/);
+});
+
 test("pause and resume are told in the call, each time, and the time and the picture stand", async () => {
   const stage = await playing({ video: 5000, sound: 5000 });
   const { stream } = stage;
