@@ -10,7 +10,6 @@ import type { DisplayObject, MovieClip } from "../display/display.js";
 import type { Library, SoundCharacter, SoundStream, TimelineSounds } from "../display/timeline.js";
 import { dispatchEvent } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
-import type { ArrivingSound } from "./arriving-sound.js";
 import {
   type AudioHost,
   type DecodedSound,
@@ -257,6 +256,14 @@ export function stopTimelineSounds(h: SoundHost): void {
   }
 }
 
+/** What plays a sound as it comes and keeps its own time: ArrivingSound, or a NetStream's sound. */
+export interface Arriving extends PlayingSound {
+  /** Where it is in the sound, in ms. */
+  readonly at: number;
+  /** Each frame: whether it has played to its end. */
+  pump(): boolean;
+}
+
 /** A sound the timeline started: an event sound, a button's, a clip's stream, or AVM1 Sound's. */
 export interface TimelineSound {
   /** The display object it plays under, whose transforms it takes; null for AVM1's global Sound. */
@@ -270,7 +277,7 @@ export interface TimelineSound {
   /** Whether it is held to the few channels of a SWF before version 8 (MAX_OLD_SOUNDS). */
   old: boolean;
   /** What plays a sound as it comes, and says when it has ended; null for one timed by `duration`. */
-  arriving: ArrivingSound | null;
+  arriving: Arriving | null;
   /** The clip whose stream it is; null for an event sound. */
   clip: MovieClip | null;
   started: number;
@@ -601,7 +608,7 @@ export function startScriptSound(
  */
 export function startArrivingSound(
   h: SoundHost,
-  arriving: ArrivingSound,
+  arriving: Arriving,
   own: () => SoundMix,
   onEnd: () => void,
 ): TimelineSound | null {
