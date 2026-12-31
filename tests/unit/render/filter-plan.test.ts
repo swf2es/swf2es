@@ -30,14 +30,26 @@ function passes(plan: FilterPlan): number[][] {
   return plan.passes.slice(0, plan.count).map((p) => [p.program, p.input, p.output, p.blurred]);
 }
 
-/** A plan of the one chain of `add`'s filters, over a layer of 40 by 30 at a texel a unit. */
-function planned(add: (filters: Filters) => void, hasTexture = (_: number) => true): FilterPlan {
+/** A plan of the one chain of `add`'s filters, over a layer of 40 by 30 at `resolution` texels a unit. */
+function planned(
+  add: (filters: Filters) => void,
+  hasTexture = (_: number) => true,
+  resolution = 1,
+): FilterPlan {
   const filters = new Filters();
   add(filters);
   const chain = filters.close();
   const plan = new FilterPlan();
-  planChain(plan, filters, chain, 40, 30, 1, hasTexture);
+  planChain(plan, filters, chain, 40, 30, resolution, hasTexture);
   return plan;
+}
+
+/** The first `count` values of uniform `name` of the plan's only pass. */
+function uniform(plan: FilterPlan, name: string, count: number): number[] {
+  const pass = plan.passes[0];
+  const at = plan.uniformName.indexOf(name, pass.first);
+  assert.ok(at >= 0 && at < pass.end, name);
+  return Array.from(plan.values.slice(plan.uniformAt[at], plan.uniformAt[at] + count));
 }
 
 test("a blur of quality 2 both ways is two runs across, then two down, through two slots between", () => {
@@ -153,6 +165,27 @@ test("a convolution reads its record's box, each side its own", () => {
     Array.from(plan.values.slice(plan.uniformAt[at], plan.uniformAt[at] + 4)),
     [7, 7, 37, 27],
   );
+});
+
+test("on a stage shown larger, boxes, moves and maps are in the texels the filters run at", () => {
+  const anyTexture = () => true;
+  const convolution = planned(
+    (f) => f.add(CONVOLUTION, [1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 2, 3, 2, 3, 1]),
+    anyTexture,
+    2.5,
+  );
+  // 2 units in are 5 texels, 3 are 7.5, whose texel's centre lies on the edge: in it.
+  assert.deepEqual(uniform(convolution, "uBox", 4), [5, 7, 35, 22]);
+  assert.deepEqual(uniform(convolution, "uSize", 2), [1, 1]);
+
+  // The channels; scale 4 and 2; colour mode, clear; its growth; the box; the map's point and size.
+  const values = [1, 0, 0, 0, 0, 1, 0, 0, 4, 2, 3, 0, 0, 0, 0, 2, 1, 4, 4, 4, 4, 1, -2, 6, 5];
+  const displacement = planned((f) => f.add(DISPLACEMENT, values, 5), anyTexture, 3);
+  assert.deepEqual(uniform(displacement, "uScale", 2), [12, 6]);
+  assert.deepEqual(uniform(displacement, "uGrow", 2), [6, 3]);
+  // A texel more right and down, not a unit.
+  assert.deepEqual(uniform(displacement, "uBox", 4), [12, 12, 29, 19]);
+  assert.deepEqual(uniform(displacement, "uMapAt", 4), [15, 6, 18, 15]);
 });
 
 test("a blur close enough coarser is drawn back between its texels", () => {

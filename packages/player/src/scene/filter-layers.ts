@@ -37,6 +37,7 @@ import {
   mapsRows,
   needsBitmapEdges,
   planFilters,
+  texelsOf,
 } from "./filters.js";
 import { GRADIENT_IDLE_FRAMES, type Paints } from "./paints.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
@@ -112,6 +113,8 @@ interface KeptPlan {
   /** The edges adl's bitmap of the object has a pixel past, which it was planned for (bitmapEdges). */
   edges: BitmapEdges;
   units: number;
+  /** The pixels they run at to a unit, where they go by them (texelsOf). */
+  texels: number;
   plan: FilterPlan | null;
   cap: number;
   capped: FilterPlan | null;
@@ -384,6 +387,7 @@ export class FilterLayers {
       !boxed && (needsBitmapEdges(records) || (o instanceof ShapeObject && mapsRows(records)))
         ? bitmapEdges(o, a, b, c, d, resolution)
         : NO_EDGES;
+    const texels = texelsOf(records, resolution, units);
     const kept = this.filterPlans.get(o);
     // A draw for BitmapData plans at its own units, leaving the stage's plans be: the stage's
     // only where it is of these filters at these units and boxes them as a draw does, as a draw
@@ -392,6 +396,7 @@ export class FilterLayers {
     if (drawing) {
       return kept &&
         kept.units === units &&
+        kept.texels === texels &&
         sameEdges(kept.edges, edges) &&
         !kept.plan?.differsInDraws &&
         (kept.records === records || sameFilterRecords(records, kept.records))
@@ -400,10 +405,11 @@ export class FilterLayers {
             drawing: true,
             edges,
             boxed,
+            texels,
           });
     }
 
-    if (kept && kept.units === units && sameEdges(kept.edges, edges)) {
+    if (kept && kept.units === units && kept.texels === texels && sameEdges(kept.edges, edges)) {
       if (kept.records === records) {
         return kept.plan;
       }
@@ -417,11 +423,13 @@ export class FilterLayers {
 
     const plan = planFilters(records, units, Number.POSITIVE_INFINITY, kept?.plan ?? null, {
       edges,
+      texels,
     });
     this.filterPlans.set(o, {
       records,
       edges,
       units,
+      texels,
       plan,
       cap: Number.POSITIVE_INFINITY,
       capped: null,
@@ -532,6 +540,7 @@ export class FilterLayers {
       drawing,
       edges: plan.edges,
       boxed: plan.boxed,
+      texels: plan.texels,
       sides,
     });
     if (kept) {
@@ -616,7 +625,8 @@ export class FilterLayers {
 
     // A draw for BitmapData's own plan, at its own units, which the stage's kept plan is not at.
     if (drawing) {
-      const planFor = { drawing: true, edges: plan.edges, boxed: plan.boxed };
+      const { edges, boxed, texels } = plan;
+      const planFor = { drawing: true, edges, boxed, texels };
       return planFilters(o.filters, unitsOf(filterUnits, scale), cap, plan, planFor) ?? plan;
     }
 
@@ -634,6 +644,7 @@ export class FilterLayers {
       kept.capped =
         planFilters(kept.records, kept.units, cap, kept.capped ?? plan, {
           edges: kept.edges,
+          texels: kept.texels,
         }) ?? plan;
     }
 

@@ -24,7 +24,7 @@ export const BEVEL = 3;
  * blurY, quality, units, strength; the offset x and y; type, knockout,
  * bevel (1, else a glow); how far in from the layer's left, top, right and
  * bottom its input lies (as COLOR_MATRIX's box, but a Shape's pixel right
- * and down, which its pass adds); how far its rect grows past that in
+ * and down, which its pass adds, one of those it runs at); how far its rect grows past that in
  * stage pixels, left, top, right and bottom.
  */
 export const GRADIENT = 4;
@@ -38,7 +38,8 @@ export const GRADIENT = 4;
  */
 export const COLOR_MATRIX = 5;
 /**
- * A convolution: its columns and rows; the edge colour's red, green, blue
+ * A convolution, over the pixels it runs at whatever the units (a stage
+ * shown larger leaves its matrix as it is): its columns and rows; the edge colour's red, green, blue
  * and alpha in 255ths; divisor, the fixed-point reciprocal over 65536 (0
  * for none), bias, clamp, preserve alpha; its input's box, left, top,
  * right and bottom (as COLOR_MATRIX's); then the matrix by rows.
@@ -51,7 +52,9 @@ export const CONVOLUTION = 6;
  * colour), the colour's red, green, blue and alpha, premultiplied, and how
  * far round the object it fills, x and y; its input's box, left, top,
  * right and bottom (as GRADIENT's), which it reads a pixel more right and
- * down of; the map's point, and its width and height.
+ * down of; the map's point, and its width and height as shown. All
+ * lengths are in the target's units, each output pixel reading the map's
+ * pixel that lies there.
  */
 export const DISPLACEMENT = 7;
 /**

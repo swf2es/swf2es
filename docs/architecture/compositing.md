@@ -435,7 +435,17 @@ measured for a blur, a glow and a drop shadow at zooms of 2, 2.8 and 3
 stage's x scale). adl cannot show a stage zoomed, so the
 `zoomed-filters` case is drawn at the zoom and compared with adl's frame
 of the SWF built that many times larger, filters and all, which matched
-Flash Player's zoomed frame. Each chain keeps the units to a stage pixel
+Flash Player's zoomed frame.
+What they run over is the screen's pixels, though: on a stage shown larger
+Flash Player's bevels, gradient filters and displacement maps are as fine
+as the screen, a displacement's map shown and its moves made as much
+larger, and a convolution's matrix stays one of screen pixels, a 3 by 3
+reaching one of them at any zoom, so its effect is thinner the larger the
+stage. Run once a stage pixel, they showed blocks of one (the
+`enlarged-filters` case). The pixel a Shape's bitmap has past its right
+and bottom edges is one of the screen's too, which the gradient filters
+and the displacement map take so; a convolution's box, a colour matrix's
+and a `ShaderFilter`'s bitmap still take one of the stage's. Each chain keeps the units to a stage pixel
 it was made for and is scaled again when they change, though its object
 was off the list then; its padding is the reach in those units. A blur
 drawn outside the object reaches as far as the bitmap adl draws it into
@@ -464,8 +474,8 @@ its size, it strode over texels past its padding and cut a soft shadow
 off square (the `blurred-shadow` case). A
 BitmapData's pixel is a screen pixel to a draw into it, rendered at its
 samples a side. So is the stage's where the host draws each pixel as
-samples a side that it averages, as the test page draws Flash's grid at
-zoom 1 (`screenScale`): each filtered layer is halved to the pixels,
+samples a side that it averages, as the test page draws Flash's grid
+(`screenScale`): each filtered layer is halved to the pixels,
 filtered there and drawn back, as in a draw ([bitmaps.md](bitmaps.md)),
 since Flash filters a half-covered pixel once, covered in part. Filtered
 at the samples and averaged, an alpha offset after a thin glow filled a
