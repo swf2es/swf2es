@@ -97,6 +97,7 @@ export class Container extends DisplayObject {
     this.removeAtDepth(depth);
     const index = this.indexForDepth(depth);
     child.depth = depth;
+    child.inside = null;
     child.unpictured();
     advancing.watch?.parent(child, child.parent);
     child.parent = this;
@@ -290,6 +291,7 @@ export class Container extends DisplayObject {
    */
   addChildAt(child: DisplayObject, index: number): void {
     const same = child.parent === this;
+    child.inside = null;
     if (child.parent === null) {
       child.unpictured();
     } else if (!same) {

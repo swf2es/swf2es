@@ -42,7 +42,8 @@ function still(): Uint8Array {
     { character: 2, shadows: [{ blur: 4, distance: 5, angle: 45 }] },
     // Normal in a layer (2), then multiply, screen, lighten and so on to hard light.
     ...Array.from({ length: 13 }, (_, i) => ({ character: 3, blendMode: i + 2 })),
-    { character: 3, blendMode: 8, colorTransform: { mult: [0.5, 1, 0.5, 1] } },
+    // Coloured whole, which is the same where nothing in it blends past white.
+    { character: 2, blendMode: 8, colorTransform: { mult: [0.5, 1, 0.5, 1] } },
   ];
   const tags = [
     w.fileAttributes(false),
@@ -88,19 +89,20 @@ function still(): Uint8Array {
   });
 }
 
-/** `swf`'s frame `frame`, the frames before drawn too. */
+/** `swf`'s frame `frame`, the frames before drawn too, whether anything changed in them or not. */
 async function shown(swf: Uint8Array, frame: number, pictures: boolean): Promise<Image> {
-  const job = { swf, frames: frame, capture: [frame], draw: true };
+  const capture = Array.from({ length: frame }, (_, i) => i + 1);
+  const job = { swf, frames: frame, capture, draw: true };
   const [result] = await runPlayer([job], { pictures });
   assert.equal(result.error, null);
   return decodePng(result.images.get(frame) as Uint8Array);
 }
 
 const parts = still();
-const { counts, error } = await benchPlayer(parts, 20, { pictures: true });
+const { counts, error } = await benchPlayer(parts, 40, { pictures: true });
 assert.equal(error, null);
 assert.equal(counts.picturesShown, 17, "each part from its picture");
-const same = compareImages(await shown(parts, 20, true), await shown(parts, 20, false), 2);
+const same = compareImages(await shown(parts, 40, true), await shown(parts, 40, false), 2);
 assert.equal(same.outliers, 0, `still parts differ by up to ${same.maxDifference}`);
 
 // Figures that move, turn and flicker.

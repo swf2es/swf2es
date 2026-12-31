@@ -437,6 +437,8 @@ export class RenderView implements Drawer {
    * @internal
    */
   unkept = 0;
+  /** @internal Counts what was drawn for now, a bitmap still to come or a shader's fill, which no flag tells the end of. */
+  passing = 0;
   /** @internal The last draw into a store, which a plain draw repeating it keeps (drawStore). */
   readonly lastDraw = {
     serial: -1,
@@ -1222,10 +1224,25 @@ export class RenderView implements Drawer {
     return this.displayBitmaps?.heldBytes ?? 0;
   }
 
-  /** The bytes of texture the pictures kept of parts take, how many they are, and how many were drawn. */
-  get pictureCounts(): { bytes: number; held: number; made: number; shown: number } | null {
+  /**
+   * The bytes of texture the pictures kept of parts take, how many they are, how many were drawn and
+   * let go of for room, and how many the last frame asked for and showed.
+   */
+  get pictureCounts(): {
+    bytes: number;
+    held: number;
+    made: number;
+    evicted: number;
+    asked: number;
+    shown: number;
+  } | null {
     const p = this.pictures;
-    return p && { bytes: p.heldBytes, held: p.heldCount, made: p.made, shown: p.shown };
+    if (!p) {
+      return null;
+    }
+
+    const { heldBytes: bytes, heldCount: held, made, evicted, asked, shown } = p;
+    return { bytes, held, made, evicted, asked, shown };
   }
 
   get displayBitmapCount(): number {

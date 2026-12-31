@@ -59,7 +59,8 @@ import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { drawBackground, drawBackgroundsBelow } from "./opaque.js";
 import { paintSampler } from "./paints.js";
-import type { Cell, Picture, Pictures } from "./pictures.js";
+import type { Cell } from "./picture-pages.js";
+import type { Picture, Pictures } from "./pictures.js";
 import { readsElsewhere } from "./pixel-corners.js";
 import { drawPlane } from "./plane-pass.js";
 import { type PartPaint, unsupported } from "./shapes.js";
@@ -396,7 +397,7 @@ function walkDrawn(
       const picture = pictures.find(o, view.places, at + 6);
       if (picture) {
         if (!picture.empty) {
-          drawPicture(view, pictures, picture, o, mode, color, filtering !== null);
+          drawPicture(view, pictures, picture, o, at + 6, mode, color, filtering !== null);
         }
 
         return;
@@ -571,6 +572,7 @@ function walkDrawn(
         // A shader fill's draw names its kernel's chain of the frame's filters.
         if (part.paint?.type === "shader") {
           view.unkept++;
+          view.passing++;
           if (row < 0) {
             row = view.rows.addPlaced(view.places, at + 6, color);
           }
@@ -586,6 +588,7 @@ function walkDrawn(
         // Its bitmap still to come, which no flag will tell of.
         if (textured && !texture) {
           view.unkept++;
+          view.passing++;
           continue;
         }
 
@@ -709,6 +712,7 @@ function walkDrawn(
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
         if (part.paint && !texture) {
           view.unkept++;
+          view.passing++;
           continue;
         }
 
@@ -1066,12 +1070,13 @@ function drawPicture(
   pictures: Pictures,
   p: Picture,
   o: DisplayObject,
+  at: number,
   mode: number,
   color: ColorTransform | null,
   filtered: boolean,
 ): void {
   const { scene, moved } = view;
-  pictures.place(p, moved);
+  pictures.place(p, view.places, at, moved);
   pictures.shown++;
   const row = view.rows.addPlaced(moved, 0, color);
   const geometry = (p.geometry as GeometryHandle).id;

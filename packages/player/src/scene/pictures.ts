@@ -1,44 +1,57 @@
-// Kept pictures (RenderViewOptions' `keepPictures`, off by default): a filtered or blended object
-// whose inside stands is drawn once into a picture of its own, a cell of a page of many, and that
-// picture is drawn where the object is from then on, moved, turned, scaled and coloured with it.
+// Kept pictures (RenderViewOptions' `keepPictures`, off by default): what a filtered or blended
+// object holds is drawn once into a picture of its own, a cell of a page of many, and that picture
+// is drawn wherever an object holds the same from then on, moved, turned, scaled and coloured with
+// it.
 //
 // Flash draws such an object again each frame, and so does this renderer, through a layer each: in
 // a crowd of figures dressed in parts that glow and blend, thousands a frame, nearly all of which
-// hold what they held the frame before. A picture is a quad of the fill program, drawn in one run
-// with the fills and the other pictures beside it.
+// hold what they or their likes held before. A picture is a quad of the fill program, drawn in one
+// run with the fills and the other pictures beside it.
 //
 // It is not what Flash draws to the pixel, so a host asks for it: a picture turned or moved by a
 // fraction of a pixel is read between its texels, its edges a little softer; a filter runs at the
 // scale the picture was drawn at, a fifth larger at most; and a colour transform colours what the
 // parts of a blend make together, not each part before it covers another.
 //
-// An object is drawn as ever on the frames its inside changes, and until it has stood for a few
-// (STANDING_FRAMES); then its picture is drawn after the frame, for the next. The object's flags
-// tell when it changes, as they do for a filter's kept output (FilterLayers.keptOutput).
-import type { Matrix } from "@swf2es/format";
-import type { GeometryHandle, TextureHandle } from "@swf2es/render";
+// Pictures are found by what is in the object, numbered (insides.ts), so that a clip that plays
+// round is drawn from those of its last round, and one figure from another's. The first time
+// something is seen it is only noted, and drawn as ever: what a script moves anew each frame costs
+// its number and a note. Seen again, or stood for a few frames, its picture is drawn after the
+// frame, for the next.
+import type { GeometryHandle } from "@swf2es/render";
 import { drawClock } from "../bitmap/draw-clock.js";
-import { paintBounds } from "../display/bounds.js";
 import { Container } from "../display/container.js";
-import { TextObject, VideoObject } from "../display/display.js";
 import { type DisplayObject, TRANSFORM } from "../display/displayobject.js";
-import { type Filter, sameFilterRecords } from "../display/filters.js";
-import type { Rect } from "../display/geometry.js";
-import { ownBounds } from "../display/own-bounds.js";
-import { filtersPadding } from "./filters.js";
-import { drawAlone, drawOnBackend } from "./snapshots.js";
+import { syncHidden } from "./hidden.js";
+import { told } from "./inside-check.js";
+import {
+  Asked,
+  beyond,
+  type Inside,
+  insideOf,
+  keyOf,
+  keyWith,
+  TEXT,
+  UNTOLD,
+  UNTURNED,
+} from "./insides.js";
+import { drawPlanned, EMPTY, planned, planPicture, REFUSED } from "./picture-draw.js";
+import { type Cell, PicturePages } from "./picture-pages.js";
 import type { RenderView } from "./view.js";
 
 /**
- * Frames an object's inside stands before its picture is drawn: the fewest, and the most it grows
- * to, twofold for each picture shown less than SHOWN_LEAST times before its inside changed.
+ * Frames an object stands before its picture is drawn, though nothing like it was seen before: the
+ * fewest, and the most it grows to, twofold for each such picture shown less than SHOWN_LEAST times.
  */
 const STANDING_FRAMES = 2;
 const STANDING_MOST = 64;
 const SHOWN_LEAST = 8;
-/** The scales pictures are drawn at, each a fifth over the last. */
-const STEP = 1.2;
-/** How much larger or smaller a picture may be shown than it was drawn before it is drawn again. */
+/**
+ * Frames an object that turned, or, unfiltered, moved, has not since, before a picture is drawn of
+ * it as it is on the screen: fewer, and a figure at rest between two steps would take one each time.
+ */
+const STILL_FRAMES = 12;
+/** How much larger or smaller a picture may be shown than it was drawn before another is drawn. */
 const GROWN = 1.01;
 const SHRUNK = 1 / 1.6;
 /**
@@ -47,137 +60,96 @@ const SHRUNK = 1 / 1.6;
  */
 const FILTER_STRAY = 1.12;
 const FILTER_STRETCH = 1.08;
-/** How far from a whole number of pixels one drawn as it is on the screen may have moved, unfiltered. */
-const WHOLE = 1 / 64;
-/** The texels a side of a page of pictures, and the most a picture has. */
-const PAGE = 2048;
-const LARGEST = 512;
 /** Ms drawing pictures may take after a frame, past which the rest wait for the next. */
 const MAKE_MS = 8;
-/** Frames a picture not drawn is kept. */
-const UNUSED_FRAMES = 60;
-/** Frames an object whose picture could not be drawn waits before it is tried again. */
+/** Frames a picture not drawn is kept, at the most. */
+const UNUSED_FRAMES = 600;
+/** Frames before what no picture was had of is tried again. */
 const REFUSED_FRAMES = 120;
+/** Frames a picture goes undrawn, at the least, before another may take its room. */
+const IDLE_FRAMES = 8;
+/** How often one that stands is taken to be seen again, once it changes. */
+const STANDING_GAP = 30;
 
+const BUCKETS = 4096;
+/** How many of what was seen once are noted, the later in the place of the earlier. */
+const NOTED = 1 << 17;
 const WHITE = 0xffffffff;
 
-interface Page {
-  handle: TextureHandle;
-  shelves: { y: number; height: number; x: number }[];
-  top: number;
-  /** The cells of it that hold a picture. */
-  held: number;
-}
-
-export interface Cell {
-  page: Page;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  /** Whether it held a picture before, which is cleared for the next. */
-  used: boolean;
-}
-
-/** An object seen to stand, and its picture where it has one. */
+/** What was seen again, by its key (`a`, `b`), and its picture, if one was had. */
 export interface Picture {
-  /** Its transform on the last frame (a b c d tx ty), then where its picture lies: see SHOWN. */
+  readonly a: number;
+  readonly b: number;
+  /** The next of the same bucket. */
+  next: Picture | null;
+  /** Where its picture lies: see SHOWN. */
   readonly at: Float64Array;
-  filters: readonly Filter[];
-  generation: number;
-  seenAt: number;
-  /** Frames its inside has stood, frames it has not turned or been scaled, and not moved either. */
-  standing: number;
-  unturned: number;
-  unmoved: number;
-  /** Frames it must stand for a picture (STANDING_FRAMES), and those its last one was shown for. */
-  patience: number;
-  shown: number;
-  /** The frame its picture could not be drawn in, or -1. */
-  refusedAt: number;
-  usedAt: number;
-  /** Whether its picture is of one transform, a texel a pixel of the target, and shown on whole ones. */
-  exact: boolean;
-  filtered: boolean;
+  /** Whether it is of one linear transform, a texel a pixel of the target, and shown on whole ones. */
+  readonly exact: boolean;
+  readonly filtered: boolean;
   /** Whether it draws nothing, and needs no picture. */
   empty: boolean;
+  /** The frame none was had in, or -1. */
+  refusedAt: number;
+  usedAt: number;
+  /** The most frames between two it was shown in, or seen in before it was drawn. */
+  gap: number;
+  /** Frames and objects it was shown for. */
+  shown: number;
   cell: Cell | null;
+  /** Its place among those with a cell. */
+  index: number;
   geometry: GeometryHandle | null;
+  /** What it holds in words, where views check (RenderViewOptions' `checked`). */
+  told: string | null;
 }
 
 /**
- * Where in Picture.at: for an exact picture the linear transform it was drawn for, else the inverse
- * of the one it was drawn with, in the target's pixels; where its corner lies from the object's
- * origin, in its pixels; and for an exact one how far into a pixel that origin lay, else how much
- * smaller than drawn it was to be shown.
+ * Where in Picture.at: the inverse of the transform it was drawn with, in the target's pixels, if
+ * it is not exact; where its corner lies from the object's origin, in its pixels; and for an exact
+ * one how far into a pixel that origin lay, else how much smaller than drawn it was to be shown.
  */
-const MADE = 6;
-const ORIGIN = 10;
-const SHOWN = 12;
-
-/** How a cell's side is rounded up, so that few sizes of them are asked for: to an eighth or so. */
-function cellSide(n: number): number {
-  const step = n <= 64 ? 8 : n <= 128 ? 16 : n <= 256 ? 32 : 64;
-  return Math.ceil(n / step) * step;
-}
-
-/** The step of scale at or above `s`. */
-function stepped(s: number): number {
-  return STEP ** Math.ceil(Math.log(s) / Math.log(STEP) - 0.02);
-}
-
-/** Whether `f` makes the same of an object however it is turned. */
-function turns(f: Filter): boolean {
-  switch (f.kind) {
-    case "colorMatrix":
-      return true;
-    case "blur":
-    case "glow":
-      return f.blurX === f.blurY;
-    case "dropShadow":
-    case "gradientGlow":
-      return f.distance === 0 && f.blurX === f.blurY;
-    default:
-      return false;
-  }
-}
-
-/** Whether a filter reads another image or its place on the stage, whose changes no flag tells. */
-function readsElsewhere(f: Filter): boolean {
-  return f.kind === "displacementMap" || f.kind === "shader";
-}
-
-/** What an object holds, as its picture is about to be drawn (survey). */
-const found = { drawable: true, turnable: true, text: false };
-/** The box being measured, in the picture's pixels. */
-const box = { left: 0, top: 0, right: 0, bottom: 0 };
+const MADE = 0;
+const ORIGIN = 4;
+const SHOWN = 6;
 
 export class Pictures {
-  private readonly states = new WeakMap<DisplayObject, Picture>();
+  private readonly buckets: (Picture | null)[] = new Array(BUCKETS).fill(null);
+  private readonly pages: PicturePages;
   /** Those with a cell. */
   private readonly held: Picture[] = [];
-  private readonly pages: Page[] = [];
-  /** Cells let go of, by their size. */
-  private readonly free = new Map<number, Cell[]>();
   /** What waits for its picture, drawn after the frame (make). */
   private readonly waiting: DisplayObject[] = [];
-  private readonly waitingFor: Picture[] = [];
+  /** What was seen once, a half of its key at the place of the other, and the frame it was last seen. */
+  private readonly notes = new Int32Array(NOTED);
+  private readonly notedAt = new Int32Array(NOTED);
+  /** Those another may take the room of, the first to go last, as of the frame they were sorted in. */
+  private unused: Picture[] = [];
+  private unusedAt = -1;
+  private generation = -1;
+  private readonly key = new Int32Array(2);
+  /** Where in a pixel an object lies, for its key. */
+  private readonly part = new Float64Array(2);
   /** How many objects waiting for a picture the walk is in, whose pictures hold what is in them. */
   within = 0;
   /** Whether what lies below what is drawn onto the target is opaque, so far in the frame. */
   opaque = true;
-  /** Pictures drawn since the view was made, and shown in the last frame. */
+  /** Since the view was made: pictures drawn, and let go of for room. In the last frame: shown, and asked for. */
   made = 0;
+  evicted = 0;
   shown = 0;
+  asked = 0;
 
   constructor(
     private readonly view: RenderView,
-    readonly budget: number,
-  ) {}
+    budget: number,
+  ) {
+    this.pages = new PicturePages(view, budget);
+  }
 
   /** The bytes of texture the pages take. */
   get heldBytes(): number {
-    return this.pages.length * PAGE * PAGE * 4;
+    return this.pages.bytes;
   }
 
   /** How many pictures are held now. */
@@ -190,118 +162,189 @@ export class Pictures {
     this.opaque = !transparent;
     this.within = 0;
     this.shown = 0;
+    this.asked = 0;
     this.waiting.length = 0;
-    this.waitingFor.length = 0;
+    if (this.generation !== this.view.keptGeneration) {
+      this.generation = this.view.keptGeneration;
+      this.clear();
+    }
   }
 
   /**
-   * `o`, filtered or blended, met by the stage's walk under the transform at `places[from]`: its
-   * picture where it stands for it, else null, to be drawn as ever. One that has stood long enough
+   * `o`, filtered or blended, met by the stage's walk under the transform at `places[from]`: a
+   * picture of what is in it where there is one, else null, to be drawn as ever. One seen before
    * waits for its picture, `within` counted on, which the caller counts off once it is walked.
    */
   find(o: DisplayObject, places: Float64Array, from: number): Picture | null {
-    const view = this.view;
+    const { view, key } = this;
     const frame = view.frames;
-    let p = this.states.get(o);
-    if (!p) {
-      p = {
-        at: new Float64Array(14),
-        filters: o.filters,
-        generation: -1,
-        seenAt: -2,
-        standing: 0,
-        unturned: 0,
-        unmoved: 0,
-        patience: STANDING_FRAMES,
-        shown: 0,
-        refusedAt: -1,
-        usedAt: -1,
-        exact: false,
-        filtered: false,
-        empty: false,
-        cell: null,
-        geometry: null,
-      };
-      this.states.set(o, p);
+    const kept = o.inside as Inside | null;
+    const n = insideOf(o, frame, kept !== null && kept.at === frame - 1);
+    if (((n.holds | beyond(o)) & UNTOLD) !== 0) {
+      return null;
     }
 
-    const at = p.at;
+    let asked = n.asked;
+    if (asked === null) {
+      asked = new Asked();
+      n.asked = asked;
+    }
+
+    const at = asked.at;
+    const since = asked.seenAt === frame - 1;
     const turned =
       at[0] !== places[from] ||
       at[1] !== places[from + 1] ||
       at[2] !== places[from + 2] ||
       at[3] !== places[from + 3];
     const moved = turned || at[4] !== places[from + 4] || at[5] !== places[from + 5];
+    asked.frames = since ? asked.frames + 1 : 0;
+    asked.unturned = turned || !since ? 0 : asked.unturned + 1;
+    asked.unmoved = moved || !since ? 0 : asked.unmoved + 1;
+    asked.seenAt = frame;
     for (let k = 0; k < 6; k++) {
       at[k] = places[from + k];
     }
 
-    const stands =
-      p.seenAt === frame - 1 &&
-      p.generation === view.keptGeneration &&
-      (o.dirty & ~TRANSFORM) === 0 &&
-      !(o instanceof Container && o.descendantsDirty) &&
-      (p.filters === o.filters || sameFilterRecords(p.filters, o.filters));
-    p.seenAt = frame;
-    p.unturned = turned ? 0 : p.unturned + 1;
-    p.unmoved = moved ? 0 : p.unmoved + 1;
-    if (!stands) {
-      p.standing = 0;
-      p.refusedAt = -1;
-      p.filters = o.filters;
-      p.generation = view.keptGeneration;
-      p.empty = false;
-      if (p.cell) {
-        p.patience =
-          p.shown < SHOWN_LEAST ? Math.min(p.patience * 2, STANDING_MOST) : STANDING_FRAMES;
-        this.drop(p);
+    this.asked++;
+    const filtered = o.filters.length > 0;
+    const turns = ((keyOf(n, o.filters, key) | n.holds) & (UNTURNED | TEXT)) === 0;
+    let a = key[0];
+    let b = key[1];
+    const free = turns ? this.picture(a, b, at) : null;
+    const still = filtered ? asked.unturned : asked.unmoved;
+    // One never seen to turn, or first seen, is taken to be still.
+    const exact = !turns || still >= STILL_FRAMES || still === asked.frames;
+    let p: Picture | null = null;
+    if (exact) {
+      // Of its linear transform alone, and, unfiltered, of where in a pixel it lies.
+      keyWith(key, at, 4);
+      if (!filtered) {
+        const scale = view.target.scale;
+        const part = this.part;
+        part[0] = fraction(at[4] * scale);
+        part[1] = fraction(at[5] * scale);
+        keyWith(key, part, 2);
       }
 
-      return null;
+      a = key[0];
+      b = key[1];
+      p = this.picture(a, b, null);
     }
 
-    p.filters = o.filters;
-    p.standing++;
-    if (p.empty || (p.cell && this.fits(p))) {
-      p.usedAt = frame;
-      p.shown++;
+    // One of the art as it is on the screen first, then one turned.
+    if (free !== null && (!exact || (free.refusedAt < 0 && (p === null || p.refusedAt >= 0)))) {
+      p = free;
+    }
+
+    const same = since && asked.a === a && asked.b === b;
+    asked.standing = same ? asked.standing + 1 : 0;
+    if (!same) {
+      this.changed(asked, a, b);
+    }
+
+    const stands = asked.standing >= asked.patience;
+    asked.exact = exact;
+    if (p !== null && p.refusedAt < 0) {
+      this.show(p, o);
+      // Seen as it is on the screen for long, from a picture of it turned: for one that is not.
+      if (exact && !p.exact && !p.empty && stands && this.within === 0) {
+        this.wait(o, asked, true);
+      }
+
       return p;
     }
 
-    if (
-      p.standing >= p.patience &&
-      this.within === 0 &&
-      (p.refusedAt < 0 || frame - p.refusedAt > REFUSED_FRAMES)
-    ) {
-      this.waiting.push(o);
-      this.waitingFor.push(p);
+    // One in an object that waits is in that one's picture.
+    if (this.within > 0 || (!stands && (same || !this.noted(a, b, asked)))) {
+      return null;
+    }
+
+    if (this.wait(o, asked, stands)) {
       this.within++;
     }
 
     return null;
   }
 
-  /** Whether `p`'s picture, drawn for another transform perhaps, shows its object under this one. */
-  private fits(p: Picture): boolean {
-    const at = p.at;
-    const scale = this.view.target.scale;
-    if (p.exact) {
-      const x = at[4] * scale - at[SHOWN];
-      const y = at[5] * scale - at[SHOWN + 1];
-      return (
-        at[0] === at[MADE] &&
-        at[1] === at[MADE + 1] &&
-        at[2] === at[MADE + 2] &&
-        at[3] === at[MADE + 3] &&
-        (p.filtered || (Math.abs(x - Math.round(x)) < WHOLE && Math.abs(y - Math.round(y)) < WHOLE))
-      );
+  /** `asked` asks for another picture, of the key a b, than on the frame before. */
+  private changed(asked: Asked, a: number, b: number): void {
+    asked.a = a;
+    asked.b = b;
+    const last = asked.last as Picture | null;
+    if (last) {
+      asked.patience =
+        last.shown < SHOWN_LEAST ? Math.min(asked.patience * 2, STANDING_MOST) : STANDING_FRAMES;
+      asked.last = null;
+    }
+  }
+
+  /** `p` shown in place of `o` and all in it, which is as good as walked. */
+  private show(p: Picture, o: DisplayObject): void {
+    const frame = this.view.frames;
+    if (this.view.checked && p.told !== told(o)) {
+      throw new Error(`A kept picture shown of what it does not hold: ${p.told} for ${told(o)}`);
     }
 
+    p.gap = Math.max(p.gap, frame - p.usedAt);
+    p.usedAt = frame;
+    p.shown++;
+    if ((o.dirty & ~TRANSFORM) !== 0 || (o instanceof Container && o.descendantsDirty)) {
+      syncHidden(o, false);
+    }
+  }
+
+  /** `o` to have the picture it asked for drawn after the frame, unless none was had of late. */
+  private wait(o: DisplayObject, asked: Asked, stands: boolean): boolean {
+    const refused = this.picture(asked.a, asked.b, asked.exact ? null : asked.at);
+    if (refused !== null && this.view.frames - refused.refusedAt < REFUSED_FRAMES) {
+      return false;
+    }
+
+    asked.stands = stands;
+    if (stands) {
+      asked.gap = STANDING_GAP;
+    }
+
+    this.waiting.push(o);
+    return true;
+  }
+
+  /** Whether a key was seen before, noted as seen now, and how many frames ago, into `asked`. */
+  private noted(a: number, b: number, asked: Asked): boolean {
+    const i = a & (NOTED - 1);
+    const frame = this.view.frames;
+    const before = this.notes[i] === b;
+    asked.gap = before ? frame - this.notedAt[i] : 0;
+    this.notes[i] = b;
+    this.notedAt[i] = frame;
+    return before;
+  }
+
+  /** The picture of the key a b, one that shows it under `at` unless that is null. */
+  private picture(a: number, b: number, at: Float64Array | null): Picture | null {
+    for (let p = this.buckets[a & (BUCKETS - 1)]; p !== null; p = p.next) {
+      if (
+        p.a === a &&
+        p.b === b &&
+        (at === null || p.empty || p.refusedAt >= 0 || this.fits(p, at))
+      ) {
+        return p;
+      }
+    }
+
+    return null;
+  }
+
+  /** Whether `p`'s picture, not an exact one, shows its object under `at`. */
+  private fits(p: Picture, at: Float64Array): boolean {
     // How much it is stretched, most and least, from what it was drawn with to this one.
-    const a = at[0] * at[MADE] + at[2] * at[MADE + 1];
-    const b = at[1] * at[MADE] + at[3] * at[MADE + 1];
-    const c = at[0] * at[MADE + 2] + at[2] * at[MADE + 3];
-    const d = at[1] * at[MADE + 2] + at[3] * at[MADE + 3];
+    const made = p.at;
+    const scale = this.view.target.scale;
+    const a = at[0] * made[MADE] + at[2] * made[MADE + 1];
+    const b = at[1] * made[MADE] + at[3] * made[MADE + 1];
+    const c = at[0] * made[MADE + 2] + at[2] * made[MADE + 3];
+    const d = at[1] * made[MADE + 2] + at[3] * made[MADE + 3];
     const sum = (a * a + b * b + c * c + d * d) * scale * scale * 0.5;
     const area = (a * d - b * c) * scale * scale;
     const spread = Math.sqrt(Math.max(0, sum * sum - area * area));
@@ -311,7 +354,7 @@ export class Pictures {
       return most <= GROWN && least >= SHRUNK;
     }
 
-    const shown = at[SHOWN];
+    const shown = made[SHOWN];
     return (
       most <= shown * FILTER_STRAY &&
       least >= shown / FILTER_STRAY &&
@@ -319,11 +362,13 @@ export class Pictures {
     );
   }
 
-  /** The transform `p`'s picture is drawn under, into `moved`. */
-  place(p: Picture, moved: Float64Array): void {
-    const at = p.at;
-    const ox = at[ORIGIN];
-    const oy = at[ORIGIN + 1];
+  /** The transform `p`'s picture is drawn under, for an object under that at `places[at]`, into `moved`. */
+  place(p: Picture, places: Float64Array, at: number, moved: Float64Array): void {
+    const made = p.at;
+    const ox = made[ORIGIN];
+    const oy = made[ORIGIN + 1];
+    const x = places[at + 4];
+    const y = places[at + 5];
     if (p.exact) {
       const scale = this.view.target.scale;
       moved[0] = 1 / scale;
@@ -331,22 +376,26 @@ export class Pictures {
       moved[2] = 0;
       moved[3] = 1 / scale;
       // Moved by whole pixels, the nearest: unsoftened, as a filter's kept output is moved.
-      moved[4] = (Math.round(at[4] * scale - at[SHOWN]) + ox) / scale;
-      moved[5] = (Math.round(at[5] * scale - at[SHOWN + 1]) + oy) / scale;
+      moved[4] = (Math.round(x * scale - made[SHOWN]) + ox) / scale;
+      moved[5] = (Math.round(y * scale - made[SHOWN + 1]) + oy) / scale;
       return;
     }
 
-    moved[0] = at[0] * at[MADE] + at[2] * at[MADE + 1];
-    moved[1] = at[1] * at[MADE] + at[3] * at[MADE + 1];
-    moved[2] = at[0] * at[MADE + 2] + at[2] * at[MADE + 3];
-    moved[3] = at[1] * at[MADE + 2] + at[3] * at[MADE + 3];
-    moved[4] = at[4] + moved[0] * ox + moved[2] * oy;
-    moved[5] = at[5] + moved[1] * ox + moved[3] * oy;
+    const a = places[at];
+    const b = places[at + 1];
+    const c = places[at + 2];
+    const d = places[at + 3];
+    moved[0] = a * made[MADE] + c * made[MADE + 1];
+    moved[1] = b * made[MADE] + d * made[MADE + 1];
+    moved[2] = a * made[MADE + 2] + c * made[MADE + 3];
+    moved[3] = b * made[MADE + 2] + d * made[MADE + 3];
+    moved[4] = x + moved[0] * ox + moved[2] * oy;
+    moved[5] = y + moved[1] * ox + moved[3] * oy;
   }
 
   /** After a frame is drawn: the pictures it asked for, as many as there is time for. */
   make(): void {
-    const { waiting, waitingFor } = this;
+    const waiting = this.waiting;
     if (waiting.length > 0) {
       const start = drawClock();
       for (let i = 0; i < waiting.length; i++) {
@@ -354,297 +403,189 @@ export class Pictures {
           break;
         }
 
-        const p = waitingFor[i];
-        this.drop(p);
-        if (!this.draw(waiting[i], p)) {
-          p.refusedAt = this.view.frames;
-        }
+        this.draw(waiting[i]);
       }
 
       waiting.length = 0;
-      waitingFor.length = 0;
     }
 
-    if (this.view.frames % 16 === 0) {
-      this.dropUnused(this.view.frames - UNUSED_FRAMES);
+    if (this.view.frames % 64 === 0) {
+      this.dropUnused();
     }
   }
 
-  /** Every picture and page let go of: with a lost context, whose textures went with it. */
+  /** Every picture let go of, and the pages: for another scale or quality, or with a lost context. */
   clear(): void {
-    const held = this.held;
-    for (let i = 0; i < held.length; i++) {
-      held[i].cell = null;
-      this.forget(held[i]);
+    for (let i = 0; i < this.held.length; i++) {
+      this.forget(this.held[i]);
     }
 
-    for (let i = 0; i < this.pages.length; i++) {
-      this.view.textures.remove(this.pages[i].handle.id);
-    }
-
-    held.length = 0;
-    this.pages.length = 0;
-    this.free.clear();
+    this.held.length = 0;
+    this.unused.length = 0;
+    this.unusedAt = -1;
+    this.buckets.fill(null);
+    this.pages.clear();
   }
 
-  /** `o`'s picture drawn as `p`'s, whose object it is; whether it was. */
-  private draw(o: DisplayObject, p: Picture): boolean {
-    const view = this.view;
-    const at = p.at;
-    const scale = view.target.scale;
-    const filtered = o.filters.length > 0;
-    const area = Math.abs(at[0] * at[3] - at[1] * at[2]);
-    found.drawable = true;
-    found.turnable = true;
-    found.text = false;
-    survey(o, true);
-    if (!found.drawable || !(area * scale * scale > 1e-6)) {
-      return false;
-    }
-
-    // One that stands still is drawn as it is on the screen, as is a filtered one that does not turn,
-    // which is moved by whole pixels, as Flash moves the bitmap it keeps of it. Any other is drawn as it is but not turned: its
-    // transform's stretch alone, the root of its square, a step of scale larger, for its filters,
-    // which look the same turned, to look so however it is slanted.
-    const exact = filtered ? p.unturned > 0 : p.unmoved > 0;
-    if (!exact && ((filtered && !found.turnable) || found.text)) {
-      return false;
-    }
-
-    let a: number;
-    let b: number;
-    let c: number;
-    let d: number;
-    let fx = 0;
-    let fy = 0;
-    let larger = 1;
-    if (exact) {
-      a = at[0] * scale;
-      b = at[1] * scale;
-      c = at[2] * scale;
-      d = at[3] * scale;
-      fx = at[4] * scale - Math.floor(at[4] * scale);
-      fy = at[5] * scale - Math.floor(at[5] * scale);
-    } else {
-      const aa = at[0] * at[0] + at[1] * at[1];
-      const dd = at[2] * at[2] + at[3] * at[3];
-      const root = Math.sqrt(aa + dd + 2 * area);
-      const size = Math.sqrt(area) * scale;
-      larger = stepped(size) / size;
-      const k = (scale * larger) / root;
-      a = (aa + area) * k;
-      b = (at[0] * at[2] + at[1] * at[3]) * k;
-      c = b;
-      d = (dd + area) * k;
-    }
-
-    // The filters' units, in the picture's pixels, so that shown they reach as far as on the screen.
-    const units = scale * larger;
-    box.left = Number.POSITIVE_INFINITY;
-    box.top = Number.POSITIVE_INFINITY;
-    box.right = Number.NEGATIVE_INFINITY;
-    box.bottom = Number.NEGATIVE_INFINITY;
-    reach(o, a, b, c, d, fx, fy, units);
-    if (!(box.right > box.left && box.bottom > box.top)) {
-      p.empty = true;
-      return true;
-    }
-
-    const pad = filtersPadding(o.filters, units) + 2;
-    const left = Math.floor(box.left - pad);
-    const top = Math.floor(box.top - pad);
-    const width = Math.ceil(box.right + pad) - left;
-    const height = Math.ceil(box.bottom + pad) - top;
-    if (width > LARGEST || height > LARGEST) {
-      return false;
-    }
-
-    const cell = this.take(width, height);
-    if (!cell) {
-      return false;
-    }
-
-    const id = cell.page.handle.id;
-    if (cell.used) {
-      view.backend.fillTexture(view.textures, id, cell.x, cell.y, cell.width, cell.height, 0);
-    }
-
-    cell.used = true;
-    const samples = view.samples <= 1 ? 1 : width * height <= LARGEST * (LARGEST / 2) ? 4 : 2;
-    const m = { a, b, c, d, tx: fx - left, ty: fy - top };
-    const drawn = drawAlone(
-      view,
-      o,
-      m,
-      width,
-      height,
-      samples,
-      (n) => drawOnBackend(view, width, height, n, id, cell.x, cell.y, false),
-      1,
-      units,
-    );
-    p.cell = cell;
-    p.filtered = filtered;
-    p.exact = exact;
-    this.held.push(p);
-    if (!drawn) {
-      this.drop(p);
-      return false;
-    }
-
-    if (exact) {
-      for (let k = 0; k < 4; k++) {
-        at[MADE + k] = at[k];
+  /** A picture of what is in `o` drawn, as it asked for one, unless one like it was meanwhile. */
+  private draw(o: DisplayObject): void {
+    const { view } = this;
+    const frame = view.frames;
+    const asked = (o.inside as Inside).asked as Asked;
+    const { a, b, at, exact } = asked;
+    const before = this.picture(a, b, exact ? null : at);
+    if (before !== null) {
+      if (before.refusedAt < 0) {
+        return;
       }
 
-      at[SHOWN] = fx;
-      at[SHOWN + 1] = fy;
-    } else {
-      const inverse = 1 / (a * d - b * c);
-      at[MADE] = d * inverse;
-      at[MADE + 1] = -b * inverse;
-      at[MADE + 2] = -c * inverse;
-      at[MADE + 3] = a * inverse;
-      at[SHOWN] = 1 / larger;
-      at[SHOWN + 1] = 1 / larger;
+      this.remove(before);
     }
 
-    at[ORIGIN] = left;
-    at[ORIGIN + 1] = top;
-    const u0 = cell.x;
-    const v0 = cell.y;
-    const u1 = u0 + width;
-    const v1 = v0 + height;
+    const p: Picture = {
+      a,
+      b,
+      next: null,
+      at: new Float64Array(8),
+      exact,
+      filtered: o.filters.length > 0,
+      empty: false,
+      refusedAt: -1,
+      usedAt: frame,
+      gap: asked.gap,
+      shown: 0,
+      cell: null,
+      index: -1,
+      geometry: null,
+      told: view.checked ? told(o) : null,
+    };
+    const bucket = a & (BUCKETS - 1);
+    p.next = this.buckets[bucket];
+    this.buckets[bucket] = p;
+
+    const found = planPicture(o, at, view.target.scale, exact);
+    if (found === EMPTY) {
+      p.empty = true;
+      return;
+    }
+
+    const cell = found === REFUSED ? null : this.take(planned.width, planned.height, asked.gap);
+    if (!cell) {
+      p.refusedAt = frame;
+      return;
+    }
+
+    if (!drawPlanned(view, o, cell)) {
+      this.pages.release(cell);
+      p.refusedAt = frame;
+      return;
+    }
+
+    this.made++;
+    if (asked.stands) {
+      asked.last = p;
+    }
+
+    p.cell = cell;
+    p.index = this.held.length;
+    this.held.push(p);
+    const made = p.at;
+    if (exact) {
+      made[SHOWN] = planned.fx;
+      made[SHOWN + 1] = planned.fy;
+    } else {
+      const inverse = 1 / (planned.a * planned.d - planned.b * planned.c);
+      made[MADE] = planned.d * inverse;
+      made[MADE + 1] = -planned.b * inverse;
+      made[MADE + 2] = -planned.c * inverse;
+      made[MADE + 3] = planned.a * inverse;
+      made[SHOWN] = 1 / planned.larger;
+    }
+
+    const { left, top, width, height } = planned;
+    made[ORIGIN] = left;
+    made[ORIGIN + 1] = top;
+    const u = cell.x;
+    const v = cell.y;
     p.geometry = view.geometries.add({
       positions: Float32Array.of(0, 0, width, 0, width, height, 0, height),
       colors: Uint32Array.of(WHITE, WHITE, WHITE, WHITE),
-      texels: Float32Array.of(u0, v0, u1, v0, u1, v1, u0, v1),
+      texels: Float32Array.of(u, v, u + width, v, u + width, v + height, u, v + height),
       indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
       flat: true,
     });
-    p.usedAt = view.frames;
-    p.shown = 0;
-    this.made++;
-    return true;
   }
 
-  /** A clear cell of at least `width` by `height`: one let go of, or a new one; null for no room. */
-  private take(width: number, height: number): Cell | null {
-    const w = cellSide(width);
-    const h = cellSide(height);
-    const cell = this.room(w, h);
+  /**
+   * A cell of `width` by `height` for what comes round every `gap` frames: with no room left, in the
+   * place of pictures that spare half the layers for their room or less, as they come round more
+   * seldom or are larger. Not of any other: of a round of more than there is room for, each would
+   * else be let go of just before it is shown again.
+   */
+  private take(width: number, height: number, gap: number): Cell | null {
+    let cell = this.pages.take(width, height);
     if (cell) {
       return cell;
     }
 
-    // The least lately drawn go first, a quarter of those the last frame did not draw at a time.
-    const unused = this.held.filter((p) => p.usedAt < this.view.frames - 1);
-    if (unused.length === 0) {
-      return null;
+    const frame = this.view.frames;
+    if (this.unusedAt !== frame) {
+      this.unusedAt = frame;
+      this.unused = this.held.filter((p) => frame - p.usedAt > IDLE_FRAMES);
+      this.unused.sort((p, q) => cost(p, frame) - cost(q, frame));
     }
 
-    unused.sort((a, b) => a.usedAt - b.usedAt);
-    this.dropUnused(unused[unused.length >> 2].usedAt + 1);
-    return this.room(w, h);
-  }
-
-  private room(w: number, h: number): Cell | null {
-    const key = w * 4096 + h;
-    const cell = this.free.get(key)?.pop();
-    if (cell) {
-      cell.page.held++;
-      return cell;
+    const most = Math.max(gap, IDLE_FRAMES) * width * height * 2;
+    const unused = this.unused;
+    while (!cell && unused.length > 0 && cost(unused[unused.length - 1], frame) > most) {
+      this.remove(unused.pop() as Picture);
+      this.evicted++;
+      cell = this.pages.take(width, height);
     }
 
-    for (let i = 0; i < this.pages.length; i++) {
-      const page = this.pages[i];
-      for (let j = 0; j < page.shelves.length; j++) {
-        const shelf = page.shelves[j];
-        if (shelf.height === h && shelf.x + w <= PAGE) {
-          return this.cellOn(page, shelf, w);
-        }
-      }
-
-      if (page.top + h <= PAGE) {
-        const shelf = { y: page.top, height: h, x: 0 };
-        page.shelves.push(shelf);
-        page.top += h;
-        return this.cellOn(page, shelf, w);
-      }
-    }
-
-    if (this.heldBytes + PAGE * PAGE * 4 > this.budget) {
-      return null;
-    }
-
-    const handle = this.view.textures.addFilled(PAGE, PAGE, 0, Number.POSITIVE_INFINITY);
-    const page = { handle, shelves: [{ y: 0, height: h, x: 0 }], top: h, held: 0 };
-    this.pages.push(page);
-    return this.cellOn(page, page.shelves[0], w);
-  }
-
-  private cellOn(page: Page, shelf: Page["shelves"][0], width: number): Cell {
-    const cell = { page, x: shelf.x, y: shelf.y, width, height: shelf.height, used: false };
-    shelf.x += width;
-    page.held++;
     return cell;
   }
 
-  /** The pictures last drawn before frame `before` let go of, and the pages that leaves empty. */
-  private dropUnused(before: number): void {
-    const held = this.held;
-    let kept = 0;
-    for (let i = 0; i < held.length; i++) {
-      const p = held[i];
-      if (p.cell && p.usedAt < before) {
-        this.release(p);
-      }
-
-      if (p.cell) {
-        held[kept++] = p;
-      }
-    }
-
-    held.length = kept;
-    for (let i = this.pages.length - 1; i >= 0; i--) {
-      const page = this.pages[i];
-      if (page.held === 0) {
-        this.pages.splice(i, 1);
-        this.view.textures.remove(page.handle.id);
-        for (const [key, cells] of this.free) {
-          this.free.set(
-            key,
-            cells.filter((cell) => cell.page !== page),
-          );
+  /** What was not shown for long let go of. */
+  private dropUnused(): void {
+    const before = this.view.frames - UNUSED_FRAMES;
+    for (let i = 0; i < BUCKETS; i++) {
+      let p = this.buckets[i];
+      while (p !== null) {
+        const next: Picture | null = p.next;
+        if (p.usedAt < before) {
+          this.remove(p);
         }
+
+        p = next;
       }
     }
   }
 
-  /** `p`'s picture let go of, if it has one. */
-  private drop(p: Picture): void {
+  /** `p` let go of, with its cell. */
+  private remove(p: Picture): void {
+    const bucket = p.a & (BUCKETS - 1);
+    let q = this.buckets[bucket];
+    if (q === p) {
+      this.buckets[bucket] = p.next;
+    } else {
+      while (q !== null && q.next !== p) {
+        q = q.next;
+      }
+
+      if (q !== null) {
+        q.next = p.next;
+      }
+    }
+
     if (p.cell) {
-      this.release(p);
-      const i = this.held.indexOf(p);
-      this.held[i] = this.held[this.held.length - 1];
-      this.held.length--;
-    }
-  }
-
-  private release(p: Picture): void {
-    const cell = p.cell;
-    if (cell) {
-      const key = cell.width * 4096 + cell.height;
-      const cells = this.free.get(key);
-      if (cells) {
-        cells.push(cell);
-      } else {
-        this.free.set(key, [cell]);
-      }
-
-      cell.page.held--;
-      p.cell = null;
+      this.pages.release(p.cell);
       this.forget(p);
+      const last = this.held.pop() as Picture;
+      if (last !== p) {
+        last.index = p.index;
+        this.held[p.index] = last;
+      }
     }
   }
 
@@ -654,107 +595,17 @@ export class Pictures {
     }
 
     p.geometry = null;
+    p.cell = null;
   }
 }
 
-/** Whether a picture may be drawn of `o` and all in it, and turned, told into `found`. */
-function survey(o: DisplayObject, top: boolean): void {
-  if (!top && !o.visible) {
-    return;
-  }
-
-  if (
-    o.space !== null ||
-    o.scroll !== null ||
-    o.mask !== null ||
-    o.scale9Grid ||
-    o.opaqueBackground !== null ||
-    o.blendMode === "shader" ||
-    o instanceof VideoObject
-  ) {
-    found.drawable = false;
-    return;
-  }
-
-  found.text ||= o instanceof TextObject;
-  for (let i = 0; i < o.filters.length; i++) {
-    found.drawable &&= !readsElsewhere(o.filters[i]);
-    found.turnable &&= turns(o.filters[i]);
-  }
-
-  if (o instanceof Container) {
-    for (let i = 0; i < o.children.length && found.drawable; i++) {
-      survey(o.children[i], false);
-    }
-  }
+/** What keeping `p` costs for each time it is shown: its texels, for the frames between two. */
+function cost(p: Picture, frame: number): number {
+  const { width, height } = p.cell as Cell;
+  return Math.max(p.gap, frame - p.usedAt) * width * height;
 }
 
-/** `box` grown by what `o` draws through a b c d tx ty, its own filters left out, those in it in. */
-function reach(
-  o: DisplayObject,
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-  tx: number,
-  ty: number,
-  units: number,
-): void {
-  const container = o instanceof Container;
-  const own = container ? ownBounds(o, true) : paintBounds(o, true, true);
-  if (own) {
-    grow(own, a, b, c, d, tx, ty);
-  }
-
-  if (!container) {
-    return;
-  }
-
-  const children = (o as Container).children;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (!child.visible || child.clipDepth > 0 || child.maskOf) {
-      continue;
-    }
-
-    const m: Matrix = child.placed;
-    const pad = child.filters.length > 0 ? filtersPadding(child.filters, units) : 0;
-    const { left, top, right, bottom } = box;
-    if (pad > 0) {
-      box.left = Number.POSITIVE_INFINITY;
-      box.top = Number.POSITIVE_INFINITY;
-      box.right = Number.NEGATIVE_INFINITY;
-      box.bottom = Number.NEGATIVE_INFINITY;
-    }
-
-    reach(
-      child,
-      a * m.a + c * m.b,
-      b * m.a + d * m.b,
-      a * m.c + c * m.d,
-      b * m.c + d * m.d,
-      a * m.tx + c * m.ty + tx,
-      b * m.tx + d * m.ty + ty,
-      units,
-    );
-    if (pad > 0) {
-      box.left = Math.min(left, box.left - pad);
-      box.top = Math.min(top, box.top - pad);
-      box.right = Math.max(right, box.right + pad);
-      box.bottom = Math.max(bottom, box.bottom + pad);
-    }
-  }
-}
-
-function grow(r: Rect, a: number, b: number, c: number, d: number, tx: number, ty: number): void {
-  for (let i = 0; i < 4; i++) {
-    const x = i & 1 ? r.xMax : r.xMin;
-    const y = i & 2 ? r.yMax : r.yMin;
-    const px = a * x + c * y + tx;
-    const py = b * x + d * y + ty;
-    box.left = Math.min(box.left, px);
-    box.top = Math.min(box.top, py);
-    box.right = Math.max(box.right, px);
-    box.bottom = Math.max(box.bottom, py);
-  }
+/** How far `n` is past a whole number, to the nearest 64th. */
+function fraction(n: number): number {
+  return (Math.round(n * 64) & 63) / 64;
 }

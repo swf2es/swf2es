@@ -705,6 +705,11 @@ export class DisplayObject {
    * scene list a view last wrote, which only that view reads; null for none.
    */
   span: object | null = null;
+  /**
+   * What is in it, numbered (scene/insides.ts), where a view keeps pictures of parts; null for
+   * none, and once put into a container, as its flags may have been cleared elsewhere since.
+   */
+  inside: object | null = null;
   /** Its box on the stage as a script's hit tests by bounds last had it (box-hits.ts); null until one asks. */
   stageBox: StageBox | null = null;
   /** Last change other than visibility, which BitmapData.draw ignores on its source. */
