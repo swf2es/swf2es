@@ -131,6 +131,15 @@ test("a button's events and the focus's rectangle show at once, as in Flash Play
   const tab = (player: Player) => player.keyboard?.handle("down", { keyCode: 9, charCode: 9 });
   const focused = `b.tabEnabled = true; b.onSetFocus = function () { ${HEARD} };`;
   assert.ok((await redraws(focused, tab)) > 0);
+
+  const enter = (player: Player) => {
+    tab(player);
+    // What Tab itself draws is counted as `changes` is read.
+    const before = player.changes;
+    key(13, 13)(player);
+    assert.ok(player.changes > before);
+  };
+  await redraws(`${handler("onPress")} b.tabEnabled = true;`, enter);
 });
 
 test("AVM1's updateAfterEvent shows a clip's changes at once, and a listener's not", async () => {

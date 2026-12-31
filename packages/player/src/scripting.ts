@@ -184,7 +184,7 @@ export class Scripting {
   hostCalls = 0;
   /** Calls to an event's updateAfterEvent: a redraw asked for before the next frame. */
   updates = 0;
-  /** How often updateAfterEvent has asked for one in the AVM1 movies the Loaders hold. */
+  /** How often the AVM1 movies the Loaders hold have asked for one (Avm1.redraws). */
   redraws = 0;
   /** Mirrors can change while a TextLine removes its old children.
    * Shared elements need one counter across all their text blocks. */

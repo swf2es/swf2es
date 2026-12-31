@@ -34,7 +34,7 @@ import type { RepeatOptions } from "./repeat.js";
 export interface Drawing {
   /** The host's renderer for BitmapData.draw and printing. */
   drawer: Drawer | null;
-  /** How often a script's updateAfterEvent has asked for one. */
+  /** How often updateAfterEvent, or a key a button took, has asked for one. */
   redraws: number;
 }
 

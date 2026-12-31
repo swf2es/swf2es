@@ -461,6 +461,8 @@ second, their window read back after each input:
 | `updateAfterEvent` | at once in a clip's handler and `setInterval`, next frame in a `Mouse` or `Key` listener object | at once |
 | Roll over, press or release of a button | at once, after its handler | a `SimpleButton`'s new state at once, before its listeners |
 | The same of a clip with a button's handlers, or a sprite in `buttonMode` | at once, after its handler | next frame |
+| `on (keyPress)`, or Enter pressing what has the focus | at once, after its handler | |
+| The wheel scrolling a text field | at once | |
 | Tab's yellow rectangle | at once | at once |
 | `Stage.color` set | | next frame |
 | `startDrag` | next frame | next frame |

@@ -365,7 +365,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** How often a script's updateAfterEvent has asked for the stage to be drawn between frames. */
+  /** How often updateAfterEvent, or a key a button took, has had the stage drawn between frames. */
   get redraws(): number {
     return this.drawing.redraws;
   }
