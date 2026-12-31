@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readAirDescriptor, readZip, ZipError } from "@swf2es/format";
+import { readAirDescriptor, readAirPackage, readZip, ZipError } from "@swf2es/format";
 import { zip } from "../../zip-writer.ts";
 
 const DESCRIPTOR = `<?xml version="1.0" encoding="utf-8" ?>
@@ -43,6 +43,39 @@ test("a descriptor's id, and its first window's content, title and size", () => 
 });
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+test("a package's files by their paths under the application's directory, none above it", () => {
+  const files = (names: string[]) =>
+    readAirPackage(readZip(zip(names.map((name) => ({ name, data: name })))));
+  // An AIR package's root is the application's directory, whatever descriptors it has besides.
+  const air = files(["a-app.xml", "META-INF/AIR/application.xml", "bin/", "bin/Main.swf"]);
+  assert.equal(air.descriptor, "META-INF/AIR/application.xml");
+  assert.equal(air.xml, "META-INF/AIR/application.xml");
+  assert.deepEqual(
+    [...air.files.keys()],
+    ["a-app.xml", "META-INF/AIR/application.xml", "bin/Main.swf"],
+  );
+  assert.equal(air.files.get("bin/Main.swf")?.size, 12);
+
+  // A ZIP of a folder: the folder of its shallowest descriptor, and nothing beside it.
+  const folder = files(["readme.txt", "App/lib/x-app.xml", "App/My-App.XML", "App\\data\\a.txt"]);
+  assert.equal(folder.descriptor, "My-App.XML");
+  assert.deepEqual([...folder.files.keys()], ["lib/x-app.xml", "My-App.XML", "data/a.txt"]);
+
+  // Names that climb out are no files of it; ones that only seem to are where they lead.
+  const slips = files([
+    "App/a-app.xml",
+    "../evil.txt",
+    "App/../../evil.txt",
+    "App/../evil.txt",
+    "..\\evil.txt",
+    "/App/rooted.txt",
+    "App/x/../y.txt",
+  ]);
+  assert.deepEqual([...slips.files.keys()], ["a-app.xml", "rooted.txt", "y.txt"]);
+
+  assert.throws(() => files(["Main.swf", "data.xml"]), /no AIR application descriptor/);
+});
 
 test("a ZIP's files read stored and deflated, with their sizes and times", () => {
   const entries = readZip(
