@@ -3,8 +3,8 @@
  * sounds, buttons and filters, a DoABC's bytes, which codegen parses, and
  * the AVM1 action blocks, which it compiles; an ABC's declarations without
  * its code; and Pixel Bender's bytecode, which a script hands
- * flash.display.Shader. Also an AIR application's descriptor, and the ZIP
- * archives AIR packages are.
+ * flash.display.Shader. Also FLV files, read as they come; an AIR
+ * application's descriptor, and the ZIP archives AIR packages are.
  * The compiler and the player both use this package, so it must stay free of
  * DOM and node APIs.
  */
@@ -97,6 +97,14 @@ export {
 } from "./display.js";
 export { type FilterColor, readFilters, type SwfFilter } from "./filters.js";
 export {
+  type FlvFault,
+  type FlvHeader,
+  type FlvItem,
+  type FlvMark,
+  FlvReader,
+  type FlvUnknown,
+} from "./flv.js";
+export {
   type Font,
   type Font4,
   type FontInfo,
@@ -107,6 +115,16 @@ export {
   readFontAlignZones,
   readFontInfo,
 } from "./font.js";
+export type {
+  MediaPacket,
+  ScriptPacket,
+  SetupPacket,
+  SoundCodec,
+  SoundPacket,
+  Timed,
+  VideoCodec,
+  VideoPacket,
+} from "./packets.js";
 export {
   PBJ_RULES,
   PBJ_STRING,
@@ -157,6 +175,7 @@ export {
   readStartSound,
   type Sound,
   type SoundEnvelopePoint,
+  type SoundFormat,
   type SoundInfo,
   type SoundStreamBlock,
   type SoundStreamHead,

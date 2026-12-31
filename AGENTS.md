@@ -120,6 +120,9 @@ node tests/fuzz/video.ts [cases, 2000] [seed, 1]   # malformed video streams: th
                               # trap nor throw, decode the same frames alike, and a valid stream
                               # right after; and random timelines over such streams show what
                               # decoding every frame from the last key frame gives
+node tests/fuzz/flv.ts [cases, 2000] [seed, 1]   # malformed FLV files: their reader never throws,
+                              # takes no more memory than their bytes ask for, and gives the same
+                              # tags however they are cut and from any of them on
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
 node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
