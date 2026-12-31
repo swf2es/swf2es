@@ -1160,7 +1160,9 @@ time never goes back but for a seek.
 
 **Sound** goes through the mixer as any that arrives
 ([services](services.md)): one of the 32 channels, `soundTransform`,
-`SoundMixer`'s and `stopAll`. MP3, ADPCM, Nellymoser and PCM are decoded.
+`SoundMixer`'s and `stopAll`. MP3, ADPCM, Nellymoser and PCM are decoded, a part
+of a tag at a time and no further ahead than the device needs, as one tag may
+hold minutes of sound.
 
 **Pictures** are Sorenson H.263 and VP6, by embedded video's decoders, one
 decoded picture at a time. Late playback decodes the pictures it passes over,
@@ -1175,8 +1177,14 @@ past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.
 The file is kept as it came, so seeking back loads nothing. Without pictures, a
 seek goes to the sound at that time.
 
-**A stream ends** with the SWF that made it, or with the player: its download,
-sound and decoder stop, as with `close()` and `dispose()`.
+**A stream ends** with the player, with a SWF that `unloadAndStop` stops, or once
+its `NetStream` object is collected: its download, sound and decoder stop, as
+with `close()` and `dispose()`. As in Flash, a `Video` it is attached to keeps
+it, on the stage or not; its listeners, its `client` and its `NetConnection` do
+not. So a stream nothing refers to falls silent when the browser collects
+garbage, which it does in its own time, and those of a SWF that was unloaded or
+replaced do with that SWF. One that still listens for `ENTER_FRAME` lives on,
+and so do its streams, here as in Flash.
 
 What Flash does that is easy to miss:
 
@@ -1186,9 +1194,13 @@ What Flash does that is easy to miss:
 - A file cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
   cut elsewhere ends as a whole one.
 - Script data's handlers are `client`'s, the stream itself by default. One that
-  is missing or throws gives an `asyncError`.
+  is missing or throws gives an `asyncError`. Some names are never called, nor
+  missed, whatever their case: `play`, `pause`, `seek`, `close`, `send`,
+  `onStatus` and others (`NEVER_CALLED`, `script-tag.ts`), so a file cannot stop
+  the stream it plays in. `resume` and `dispose` are called.
 - An unheard `netStatus` of level "error" is an uncaught error, as an
-  ErrorEvent is.
+  ErrorEvent is. Only a dynamic object's `level` counts, not one a class
+  declares.
 - The picture shown is the one nearest to the time, so up to half a picture
   early.
 - `clear()` leaves the Video empty until the next picture. `close()` and the
@@ -1210,8 +1222,9 @@ What differs from Flash, on purpose or as not worth its cost:
   pictures whose first is seconds late or no key frame, or its extra
   `Buffer.Empty` for sound of an unknown codec.
 - Tags with times below 0 are played, where Flash ends at once.
-- In a page that is hidden the player stops, and with it a stream: up to two
-  seconds of its sound are heard first.
+- In a page that is hidden a timer plays the frames (`playback.ts` of
+  `@swf2es/web`), and a browser slows that to one a second: a stream's time and
+  sound go on, but its events come that seldom.
 - `appendBytes`, `play2`, `step`, `inBufferSeek`, publishing and peers are not
   supported yet, and say so. `play(null)` stops the stream.
 
