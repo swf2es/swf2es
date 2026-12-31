@@ -1328,24 +1328,20 @@ memory rather than on the GPU (#980) from 8.4 to 4.9 ms on Intel and from
 ### Clips without scripts, 2026-12-31
 
 `walk-bench.ts` on 50 rigs, before clips on a frame without a script were
-left out of the rounds of frame scripts and after, ten runs of each in turns,
-medians in µs:
+left out of the rounds of frame scripts (5fef37f30) and after, ten runs of
+each in turns, medians in µs:
 
 | Scene | Before | After |
 |---|---|---|
-| `--figures 300`, twelve playing clips each, none with a script, tick | 1,093 | 913 |
-| `--acting 300`, a script on the last frame of each clip, tick | 1,384 | 1,184 |
-| `--gotos 50 --figures 100`, the 50 gotos | 92 | 79 |
-| the same, tick | 437 | 371 |
-| `--orphans 300 --menu 50`, the menu built | 2,298 | 2,101 |
-| `--state 300`, the state shown with its clips there already | 203 | 213 |
-| the same, their scripts run | 1,414 | 1,384 |
-| `--rigs 400` alone, tick | 423 | 422 |
-
-A tick beside 300 orphans came out at 103 and 118, which is V8's: it
-happened to grow its young heap by 32 MB as the later build was timed. With
-that heap's size fixed (`--min-semi-space-size=64 --max-semi-space-size=64`)
-the two are 102 and 106, and over 3,000 frames a run 108 and 107.
+| `--figures 300`, twelve playing clips each, none with a script, tick | 1,073 | 942 |
+| `--acting 300`, a script on the last frame of each clip, tick | 1,378 | 1,177 |
+| `--gotos 50 --figures 100`, the 50 gotos | 90 | 80 |
+| the same, tick | 412 | 360 |
+| `--orphans 300 --menu 50`, the menu built | 2,301 | 2,322 |
+| `--orphans 300`, tick | 102 | 102 |
+| `--state 300`, the state shown with its clips there already | 205 | 199 |
+| the same, their scripts run | 1,434 | 1,396 |
+| `--rigs 400` alone, tick | 420 | 419 |
 
 ### Against Flash
 
