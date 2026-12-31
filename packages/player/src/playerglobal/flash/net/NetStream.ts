@@ -191,7 +191,8 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      const failure = s.rt.error("Error", 2095, "flash.net.NetStream", name) as As3<"Error">;
+      const owner = s.rt.traitsOf(self).errorName;
+      const failure = s.rt.error("Error", 2095, owner, name) as As3<"Error">;
       const cause = s.rt.isInstance(error, s.rt.classNamed("Error"))
         ? error
         : s.rt.construct(s.rt.classNamed("Error"), s.rt.toString(error));

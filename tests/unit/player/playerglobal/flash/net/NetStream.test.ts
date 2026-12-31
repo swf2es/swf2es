@@ -147,6 +147,7 @@ give("plain", {});
 after(25, function():void { ns.close(); give("wrong", { onMetaData: 5, onXMPData: null, onCuePoint: function(a:*, b:*):void { log("none"); }, onFoo: function(a:*, b:*, c:*, d:*, e:* = "more"):void { log("foo", a, b, c, d, e); }, onPlayStatus: function(info:Object):void { throw new Error("mine", 77); } }); });
 after(50, function():void { ns.close(); var nc:NetConnection = new NetConnection(); nc.connect(null); ns = new NetStream(nc); hook(ns); log("itself", ns.client === ns); ns.play("cues.flv"); });`,
   Itself: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc); hook(ns); ns.play("stops.flv");`,
+  Heir: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new Own(nc); hook(ns); ns.play("video.flv");`,
   Fast: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc);
 ns.client = {}; ns.addEventListener("asyncError", function(e:Event):void {}); ns.play("fast.flv");
 var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);`,
@@ -236,6 +237,9 @@ const source = (name: string): string => `package {
   }
 }
 import flash.net.*;
+class Own extends NetStream {
+  public function Own(nc:NetConnection) { super(nc); }
+}
 class Early extends NetStream {
   public var said:String;
   public function Early(nc:NetConnection) {
@@ -460,6 +464,16 @@ test("a file cannot stop the stream that is its own client, nor is that told", {
     "Buffer.Full",
     "Buffer.Empty",
   ]);
+});
+
+test("a call that fails names the stream's own class", { skip }, async () => {
+  const { lines } = await run("Heir", 10);
+  // As Flash Player 32 does: "FilePrivateNS:Name.Class", where the other errors have it so.
+  const [failed] = bare(lines).filter((line) => line.startsWith("asyncError"));
+  assert.match(
+    failed,
+    /^asyncError Error #2095: (\S+Own) was unable to invoke callback onMetaData\. .* onMetaData not found on \1 and /,
+  );
 });
 
 test("without a listener an asyncError is an uncaught error, and so is a status that is one", {
