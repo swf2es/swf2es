@@ -134,6 +134,35 @@ test("an ErrorEvent no listener hears is told as Flash words it, or prevented", 
   assert.deepEqual(told, ["Error: Error #2044: Unhandled ioError:. text=lost"]);
 });
 
+test("an unheard AsyncErrorEvent and a netStatus of level error are told as Flash Player words them", {
+  skip,
+}, async () => {
+  const { lines, told } = await play(
+    "UnheardStatus",
+    `public function UnheardStatus() {
+      var d:EventDispatcher = new EventDispatcher();
+      d.dispatchEvent(new AsyncErrorEvent("asyncError", false, false, "a call failed", new TypeError("why", 7)));
+      for each (var level:String in ["error", "status", "warning"]) {
+        d.dispatchEvent(new NetStatusEvent("netStatus", false, false, { level: level, code: "A.B" }));
+      }
+      d.dispatchEvent(new NetStatusEvent("netStatus"));
+      loaderInfo.uncaughtErrorEvents.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR,
+        function (e:UncaughtErrorEvent):void {
+          trace(e.error is NetStatusEvent, e.error.info.code, e.errorID);
+          e.preventDefault();
+        });
+      d.dispatchEvent(new NetStatusEvent("netStatus", false, false, { level: "error", code: "C.D" }));
+    }`,
+    1,
+  );
+
+  assert.deepEqual(lines, ["true C.D 0"]);
+  assert.deepEqual(told, [
+    "Error: Error #2044: Unhandled AsyncErrorEvent:. text=a call failed error=TypeError: why",
+    "Error: Error #2044: Unhandled NetStatusEvent:. level=error, code=A.B",
+  ]);
+});
+
 test("a load's IOErrorEvent no listener hears is an uncaught error", { skip }, async () => {
   const { lines, told } = await play(
     "UnheardLoad",

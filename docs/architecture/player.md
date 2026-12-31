@@ -623,8 +623,9 @@ is on the display list of, and so on to the main SWF's; a Loader on no
 list ends the path, and no display object hears it. A LoaderInfo's
 `uncaughtErrorEvents` and its Loader's are two dispatchers, each the
 current target as its owner. `error` is the value thrown, of any type.
-An ErrorEvent dispatched where no listener of its type, in either phase,
-is on its target or above it is such an error too: told as the dispatch
+An ErrorEvent, or a NetStatusEvent whose info's level is "error",
+dispatched where no listener of its type, in either phase, is on its
+target or above it is such an error too: told as the dispatch
 begins, the event for `error`, its target still null, to the SWF whose
 code dispatched it, the innermost on the stack. One the player
 dispatches between scripts is the SWF's that asked for what is being

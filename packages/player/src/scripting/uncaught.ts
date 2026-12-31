@@ -4,10 +4,11 @@
 // its uncaughtErrorEvents. For a loaded SWF it goes on, in the capture and
 // bubbling phases, to its Loader's, then to those of the LoaderInfo of the
 // SWF the Loader is on the display list of, and so on up to the main
-// SWF's; a Loader that is on no list is where it ends. An ErrorEvent
-// dispatched where no listener of its type hears it is told the same way,
-// as the SWF's whose code dispatched it, with the event for `error`. What
-// no listener prevents is the host's to report.
+// SWF's; a Loader that is on no list is where it ends. An ErrorEvent, or
+// a NetStatusEvent of level "error", dispatched where no listener of its
+// type hears it is told the same way, as the SWF's whose code dispatched
+// it, with the event for `error`. What no listener prevents is the host's
+// to report.
 
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../as3/types.js";
@@ -26,6 +27,7 @@ export class UncaughtErrors {
   /** Whether an UncaughtErrorEvent's listeners are running: what they throw is not told again. */
   private telling = false;
   private errorEvent: AsObject | null = null;
+  private statusEvent: AsObject | null = null;
   /** The SWF that asked for what the player is delivering (asCaller). */
   private asked: Library | null = null;
 
@@ -82,15 +84,27 @@ export class UncaughtErrors {
     this.s.tellHost(value);
   }
 
-  /** Whether `event` is an ErrorEvent, which must be heard. */
+  /** Whether `event` is one that must be heard: an ErrorEvent, or a NetStatusEvent that tells an error. */
   mustBeHeard(event: AsObject): boolean {
+    const { rt } = this.s;
     try {
-      this.errorEvent ??= this.s.rt.classNamed("flash.events::ErrorEvent");
+      this.errorEvent ??= rt.classNamed("flash.events::ErrorEvent");
+      this.statusEvent ??= rt.classNamed("flash.events::NetStatusEvent");
     } catch {
       return false;
     }
 
-    return this.s.rt.isInstanceOf(event, this.errorEvent.$it);
+    return (
+      rt.isInstanceOf(event, this.errorEvent.$it) ||
+      (rt.isInstanceOf(event, this.statusEvent.$it) && this.statusOf(event, "level") === "error")
+    );
+  }
+
+  /** What the info of `event`, a NetStatusEvent, says of `name`. */
+  private statusOf(event: AsObject, name: string): Value {
+    const { rt } = this.s;
+    const info = rt.prop(event as As3<"flash.events::NetStatusEvent">, "info");
+    return info && rt.getProperty(info, rt.publicName(name));
   }
 
   /**
@@ -112,7 +126,7 @@ export class UncaughtErrors {
   }
 
   /**
-   * Tell of `event`, an ErrorEvent no listener heard, as the SWF's whose
+   * Tell of `event`, which must be heard and no listener heard, as the SWF's whose
    * code is running, or, dispatched by the player, the one that asked for
    * what is being delivered.
    */
@@ -120,16 +134,27 @@ export class UncaughtErrors {
     if (this.tell(event, this.s.code.runningLibrary() ?? this.asked)) {
       // As Flash words it: "Error #2044: Unhandled ioError:. text=…".
       const rt = this.s.rt;
-      const errorEvent = event as As3<"flash.events::ErrorEvent">;
-      const text = rt.toString(rt.prop(errorEvent, "text"));
-      const type = rt.toString(rt.prop(errorEvent, "type"));
-      const error = rt.construct(
-        rt.classNamed("Error"),
-        `Error #2044: Unhandled ${type}:. text=${text}`,
-        2044,
-      );
-      this.s.tellHost(error);
+      const text = `Error #2044: Unhandled ${this.worded(event)}`;
+      this.s.tellHost(rt.construct(rt.classNamed("Error"), text, 2044));
     }
+  }
+
+  private worded(event: AsObject): string {
+    const { rt } = this.s;
+    if (rt.isInstance(event, rt.classNamed("flash.events::NetStatusEvent"))) {
+      const [level, code] = ["level", "code"].map((name) =>
+        rt.toString(this.statusOf(event, name)),
+      );
+      return `NetStatusEvent:. level=${level}, code=${code}`;
+    }
+
+    const text = rt.toString(rt.prop(event as As3<"flash.events::ErrorEvent">, "text"));
+    if (rt.isInstance(event, rt.classNamed("flash.events::AsyncErrorEvent"))) {
+      const error = rt.prop(event as As3<"flash.events::AsyncErrorEvent">, "error");
+      return `AsyncErrorEvent:. text=${text} error=${rt.toString(error)}`;
+    }
+
+    return `${rt.toString(rt.prop(event as As3<"flash.events::ErrorEvent">, "type"))}:. text=${text}`;
   }
 
   /** Dispatch the event for `error` as `library`'s SWF's; whether the host is to report it. */
