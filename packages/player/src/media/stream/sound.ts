@@ -6,7 +6,7 @@
 // there is none, or the browser holds it until a click, it is what the
 // player's clock says, and the device joins in where the sound is by then.
 import type { SoundPacket } from "@swf2es/format";
-import { decodeAdpcm, NELLYMOSER_SAMPLES, NellymoserDecoder } from "@swf2es/native/audio";
+import { NellymoserDecoder } from "@swf2es/native/audio";
 import { Mp3Decoder, mp3Available } from "@swf2es/native/mp3";
 import { LEAD, STEP, toDevice } from "../arriving-sound.js";
 import type { SoundMix, StreamingSound } from "../audio.js";
@@ -18,6 +18,7 @@ import {
   stopTimelineSound,
   type TimelineSound,
 } from "../sounds.js";
+import { decodeAdpcmPart, type Part, partsOf } from "./parts.js";
 
 /** The codecs decoded here. */
 const CODECS: ReadonlySet<string> = new Set(["pcm", "adpcm", "mp3", "nellymoser"]);
@@ -25,13 +26,13 @@ const CODECS: ReadonlySet<string> = new Set(["pcm", "adpcm", "mp3", "nellymoser"
 /** How near the end the device's position is it, in ms: its samples and the packets' are counted apart. */
 const EDGE = 1;
 
-/** Nellymoser's bytes a block. */
-const NELLYMOSER_BLOCK = 64;
+/** The most pieces the device is given at a time: LEAD has a hundred or so, but for a file of packets of a sample each. */
+const MOST = 1000;
 
 export const playsSound = (packet: SoundPacket): boolean => CODECS.has(packet.codec);
 
-/** A piece of the sound, whole to its decoder: a frame of MP3, or another codec's packet. */
-interface Piece {
+/** A piece of the sound, decoded at once: a frame of MP3, or part of another codec's packet. */
+interface Piece extends Part {
   codec: SoundPacket["codec"];
   /** The stream's time it is of, in ms. */
   time: number;
@@ -40,11 +41,8 @@ interface Piece {
   length: number;
   rate: number;
   channels: 1 | 2;
-  /** Its samples a channel. */
-  samples: number;
   /** 8 or 16 bits, of PCM. */
   size: 8 | 16;
-  data: Uint8Array;
 }
 
 export class StreamSound implements Arriving {
@@ -74,9 +72,12 @@ export class StreamSound implements Arriving {
   private fed: number | null = null;
   /** Whether the device ran for it once: it is not waited for again. */
   private ran = false;
-  private line: Line | null = null;
-  /** Decoded for the device, and not given to it yet. */
-  private readonly held: Float32Array[][] = [];
+  /**
+   * What decodes each codec for it, and brings each rate to its own: kept
+   * while it plays, as a file may change either with every packet.
+   */
+  private readonly decoders = new Map<Piece["codec"], Decode>();
+  private readonly converters = new Map<number, ReturnType<typeof toDevice>>();
   private mix: SoundMix = {
     volume: 1,
     leftToLeft: 1,
@@ -128,27 +129,12 @@ export class StreamSound implements Arriving {
       return;
     }
 
-    let { data } = packet;
     const { sampleSize: size, sampleRate: rate, channels } = format;
-
-    let samples = 0;
-    switch (packet.codec) {
-      case "pcm":
-        samples = Math.floor((data.length * 8) / (size * channels));
-        break;
-      case "nellymoser":
-        samples = Math.floor(data.length / NELLYMOSER_BLOCK) * NELLYMOSER_SAMPLES;
-        break;
-      case "adpcm": {
-        // Decoded here, as its length is not told before.
-        const pcm = decodeAdpcm(data, channels);
-        data = new Uint8Array(pcm.buffer);
-        samples = pcm.length / channels;
-        break;
-      }
+    let { time } = packet;
+    for (const part of partsOf(packet)) {
+      this.add({ ...part, codec: packet.codec, time, rate, channels, size });
+      time = this.last;
     }
-
-    this.add({ codec: packet.codec, time: packet.time, rate, channels, samples, size, data });
   }
 
   /** No more of it comes. */
@@ -244,12 +230,14 @@ export class StreamSound implements Arriving {
       this.position = this.heard();
     }
 
-    let last = pieces[0];
-    while (pieces.length > 0 && this.position >= pieces[0].start + pieces[0].length) {
-      last = pieces.shift() as Piece;
+    let heard = 0;
+    while (heard < pieces.length && this.position >= pieces[heard].start + pieces[heard].length) {
+      heard++;
     }
 
-    const time = (pieces[0] ?? last).time + this.position - (pieces[0] ?? last).start;
+    const { time: of, start } = pieces[Math.min(heard, pieces.length - 1)];
+    const time = of + this.position - start;
+    pieces.splice(0, heard);
     if (this.end - this.position <= (led === "device" ? EDGE : 0)) {
       pieces.length = 0;
       this.position = this.end;
@@ -266,15 +254,18 @@ export class StreamSound implements Arriving {
   private takeFrames(): void {
     const mp3 = this.mp3 as ArrivingMp3;
     const { tags } = this;
+    let begun = 0;
     for (const { at, data } of mp3.take()) {
       let time = this.last;
-      while (tags.length > 0 && tags[0].at <= at) {
-        time = (tags.shift() as { time: number }).time;
+      for (; begun < tags.length && tags[begun].at <= at; begun++) {
+        time = tags[begun].time;
       }
 
       const { rate, channels, samplesPerFrame: samples } = mp3;
-      this.add({ codec: "mp3", time, rate, channels, samples, size: 16, data });
+      this.add({ codec: "mp3", time, rate, channels, samples, size: 16, data, bit: 0, code: 0 });
     }
+
+    tags.splice(0, begun);
   }
 
   private add(piece: Omit<Piece, "start" | "length">): void {
@@ -289,8 +280,8 @@ export class StreamSound implements Arriving {
   private open(): void {
     const { audio } = this.h;
     this.fed = null;
-    this.line = null;
-    this.held.length = 0;
+    this.decoders.clear();
+    this.converters.clear();
     try {
       this.device = audio?.stream?.(this.mix, () => this.refill()) ?? null;
     } catch {
@@ -364,13 +355,18 @@ export class StreamSound implements Arriving {
     }
 
     try {
-      for (const piece of pieces) {
-        if (piece.start + piece.length > this.fed && piece.start < until) {
-          this.give(device, piece);
+      const held: Float32Array[][] = [];
+      for (let i = 0; i < pieces.length && pieces[i].start < until && held.length < MOST; i++) {
+        if (pieces[i].start + pieces[i].length > this.fed) {
+          held.push(this.decoded(pieces[i], this.fed));
+          this.fed = pieces[i].start + pieces[i].length;
         }
       }
 
-      this.flush(device);
+      if (held.length > 0) {
+        device.append(joined(held));
+      }
+
       if (this.complete && this.fed >= this.end) {
         device.finish();
       }
@@ -380,49 +376,45 @@ export class StreamSound implements Arriving {
     }
   }
 
-  /** `piece` decoded, from where the device is in it: held until flush(), with others like it. */
-  private give(device: StreamingSound, piece: Piece): void {
-    const kind = `${piece.codec} ${piece.rate} ${piece.channels}`;
-    if (!this.line || this.line.kind !== kind) {
-      this.flush(device);
-      this.line = { kind, decode: decoderOf(piece), convert: toDevice(piece.rate) };
+  /** `piece` as the device plays it, from `fed` on. */
+  private decoded(piece: Piece, fed: number): Float32Array[] {
+    const { codec, rate, start } = piece;
+    let decode = this.decoders.get(codec);
+    if (!decode) {
+      decode = decoderOf(codec);
+      this.decoders.set(codec, decode);
     }
 
-    const into = Math.max(0, (this.fed as number) - piece.start);
-    const from = Math.round((into * piece.rate) / 1000);
-    this.held.push(this.line.decode(piece).map((channel) => channel.subarray(from)));
-    this.fed = piece.start + piece.length;
-  }
-
-  /** The device given what is held, as one run: not a buffer a piece. */
-  private flush(device: StreamingSound): void {
-    const { held, line } = this;
-    if (held.length > 0 && line) {
-      const samples = held.reduce((sum, [left]) => sum + left.length, 0);
-      const run = [new Float32Array(samples), new Float32Array(samples)];
-      let at = 0;
-      for (const pcm of held) {
-        run.forEach((channel, i) => {
-          channel.set(pcm[i], at);
-        });
-        at += pcm[0].length;
-      }
-
-      held.length = 0;
-      device.append(line.convert(run));
+    let convert = this.converters.get(rate);
+    if (!convert) {
+      convert = toDevice(rate);
+      this.converters.set(rate, convert);
     }
+
+    const from = Math.round((Math.max(0, fed - start) * rate) / 1000);
+    return convert(decode(piece).map((channel) => channel.subarray(from)));
   }
 }
 
-/** How a run of pieces of one kind is decoded, one after another, and brought to the device's rate. */
-interface Line {
-  kind: string;
-  decode(piece: Piece): Float32Array[];
-  convert(pcm: Float32Array[]): Float32Array[];
+/** Decodes the pieces of a codec, one after another, to the samples of two channels. */
+type Decode = (piece: Piece) => Float32Array[];
+
+/** `runs` of two channels as one: the device is not given a buffer a piece. */
+function joined(runs: Float32Array[][]): Float32Array[] {
+  const samples = runs.reduce((sum, [left]) => sum + left.length, 0);
+  const all = [new Float32Array(samples), new Float32Array(samples)];
+  let at = 0;
+  for (const run of runs) {
+    all.forEach((channel, i) => {
+      channel.set(run[i], at);
+    });
+    at += run[0].length;
+  }
+
+  return all;
 }
 
-/** Decodes pieces like `piece`, one after another, to the samples of two channels. */
-function decoderOf({ codec }: Piece): (piece: Piece) => Float32Array[] {
+function decoderOf(codec: Piece["codec"]): Decode {
   switch (codec) {
     case "mp3": {
       const decoder = mp3Available() ? new Mp3Decoder() : null;
@@ -442,6 +434,11 @@ function decoderOf({ codec }: Piece): (piece: Piece) => Float32Array[] {
         return stereo(samples, 1, (i) => pcm[i] ?? 0);
       };
     }
+    case "adpcm":
+      return (piece) => {
+        const pcm = decodeAdpcmPart(piece, piece.channels);
+        return stereo(piece.samples, piece.channels, (i) => pcm[i] / 32768);
+      };
     default:
       return ({ data, samples, channels, size }) => {
         const view = new DataView(data.buffer, data.byteOffset, data.length);

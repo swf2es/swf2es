@@ -21,6 +21,8 @@ await prepareMp3();
 interface Played {
   /** What it was given, of the left channel and the right. */
   samples: number[][];
+  /** In how many runs. */
+  runs: number;
   heard: number;
   finished: boolean;
   stopped: boolean;
@@ -47,6 +49,7 @@ class Device {
       stream(mix) {
         const played: Played = {
           samples: [[], []],
+          runs: 0,
           heard: 0,
           finished: false,
           stopped: false,
@@ -68,6 +71,7 @@ class Device {
               throw new Error("broken");
             }
 
+            played.runs++;
             channels.forEach((channel, i) => {
               for (const sample of channel) {
                 played.samples[i].push(sample);
@@ -450,6 +454,45 @@ test("PCM, ADPCM and Nellymoser are decoded to two channels at the device's rate
   // 44.1 kHz by its tag, one block in each.
   const tags = [0, 64].map((at) => flvTag(8, [0x6e, ...nelly.subarray(at, at + 64)]));
   same(given(soundsOf(flv(tags))).samples[0], blocks, "Nellymoser");
+});
+
+test("of a tag of hours only what plays next is decoded", async () => {
+  // Nellymoser, PCM and ADPCM at 5.5 kHz: 5 minutes and more in each tag.
+  for (const flags of [0x52, 0x32, 0x12]) {
+    const body = new Uint8Array(4_000_000);
+    body[0] = flags;
+    const [start, last] = [0, 9000].map((time) => videoTag(time, numbered(1)));
+    const { stage, device } = await playing(flv([start, flvTag(8, body), last]));
+    stage.pass(60);
+    const first = lengthOf(device.last);
+    assert.ok(first > 2000 && first < 3000, `${first} ms given`);
+    stage.pass(5000);
+    const then = lengthOf(device.last) - device.last.heard;
+    assert.ok(then > 1500 && then < 3000, `${then} ms ahead`);
+    assert.ok(stage.stream.info.sound.bytes > 3_900_000);
+  }
+});
+
+test("sound whose rate changes with every packet is one run to the device, a bounded one a look", async () => {
+  const rates = [0x34, 0x38, 0x3c];
+  // A sample each, some 400 and 5,000 of them.
+  const file = (length: number) =>
+    flv([
+      ...Array.from({ length }, (_, i) => flvTag(8, [rates[i % 3], 192])),
+      videoTag(9000, numbered(1)),
+    ]);
+  const { stage, device } = await playing(file(400));
+  stage.pass(60);
+  assert.equal(device.last.runs, 1);
+  assert.ok(Math.abs(lengthOf(device.last) - 400 * 0.0529) < 1);
+  assert.ok(device.last.samples[0].slice(-200).some((sample) => sample > 0.2));
+
+  const long = await playing(file(12_000));
+  long.stage.pass(60);
+  const run = lengthOf(long.device.last);
+  assert.ok(run < 120, `${run} ms in the first`);
+  long.stage.pass(200);
+  assert.ok(lengthOf(long.device.last) > 5 * run, "the rest comes with the next looks");
 });
 
 test("a frame that is broken is as long and silent", () => {
