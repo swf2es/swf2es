@@ -145,9 +145,9 @@ async function until(evaluate: Evaluate, what: string, test: (run: Run) => boole
 const playing = (policy: string, run: PageRun) =>
   withPage(
     "runSwf",
-    async (evaluate, send) => {
-      await answer(evaluate, setup);
-      return run(evaluate, send);
+    async (...page) => {
+      await answer(page[0], setup);
+      return run(...page);
     },
     false,
     { args: [`--autoplay-policy=${policy}`], mounts: [["/streams/", streams]] },
