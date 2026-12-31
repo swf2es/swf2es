@@ -1172,9 +1172,42 @@ hold minutes of sound.
 decoded picture at a time. Late playback decodes the pictures it passes over,
 as the next builds on them, but no more than some 40 ms of work a look: the
 rest comes with the next, the last picture staying meanwhile. A codec that is
-not decoded (H.264, AAC, Screen Video, Speex) is played as Flash plays one it
-does not know, time and events without its pictures or sound, and named once on
-the console. So is a file that does not play, with why, as other loads are.
+not decoded (Screen Video, Speex) is played as Flash plays one it does not know,
+time and events without its pictures or sound, and named once on the console. So
+is a file that does not play, with why, as other loads are.
+
+**H.264 and AAC** are decoded by the browser's WebCodecs, or by classes with the
+same interface that a host gives (`MediaCodecs`, `media/codecs.ts`): the player
+has no decoder of its own for them. These decoders answer later, which only the
+files below know of; after the reader nothing knows that the file is an FLV.
+
+- *Pictures* (`late-pictures.ts`) are decoded ahead of the reader, from the
+  packets the download keeps, so that what is told of a stream is as with other
+  codecs: at most three decoded ones wait, besides the one shown. The first,
+  and a seek's, is waited for before anything plays, however long the decoder
+  takes; after that the time goes on, and a late picture is passed over.
+- *A decoder's `VideoFrame`* goes to WebGL as it is. There are few for a decoder,
+  which stands still until they are closed, so one is held only while its
+  picture is the newest of a stream that plays: what a paused, ended or closed
+  stream shows, or a `Video` keeps, is a canvas's copy (`frame-picture.ts`).
+  Without `OffscreenCanvas`, as in Node, each frame's pixels are copied as it
+  comes.
+- *What a script draws* with `BitmapData.draw` is the picture the stream shows at
+  its time, never one still being decoded: right after a seek the old one.
+- *A stepped player* (`realTime: null`) waits for the pictures due in the next
+  frame before it plays that (`Scripting.settled`), so that a run repeats.
+- *Sound* (`aac.ts`) is decoded half a second further ahead than the device is
+  given, and only while there is one.
+- *A decoder that fails* is made again from the last key frame, asked for one in
+  software; where that key frame fails again, from the next. One that never gives
+  a picture is given up after three failures. A packet of AAC that does not
+  decode is as much silence. Where there is no decoder, or none that works, the
+  stream plays on without the pictures or the sound, and the console says so once.
+
+WebCodecs is there on pages served over https and on localhost, in every current
+browser but Firefox for Android; Safari has its `AudioDecoder` from version 26.
+Which codecs it has is the browser's: a Firefox without the system's H.264 has
+none.
 
 **Seeks** go to the key frame at or after the time asked, in what has come:
 past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.
@@ -1222,6 +1255,16 @@ What differs from Flash, on purpose or as not worth its cost:
 - `BitmapData.draw` always draws a stream's picture, as it draws an image from
   any host. Flash throws SecurityError 2122 for one from another host without
   its leave, and 2123 for a Video whose stream is closed or has played nothing.
+- H.264's colours are the browser's, whose conversion to RGB is another than
+  Flash's: up to 2 of 255 apart for BT.601, up to 13 in blue for BT.709 in
+  Chrome's own, and up to 36 where a file says full range and no matrix, which
+  Flash takes for BT.709 and Chrome for BT.601. What the graphics card decodes
+  may differ again.
+- A damaged packet of AAC is silence, where Flash plays on with the next at once.
+- H.264 that has no setup data shows nothing, without the `Buffer.Full` and
+  `Buffer.Empty` that Flash then tells for ever.
+- In a browser, the CPU's drawer (`drawer: "cpu"`) leaves out H.264's pictures in
+  what holds a Video, as it does a camera's; a Video drawn itself is there.
 - Several streams' events at one look come in the order the streams were
   started, where Flash's come in the reverse of the order they were made.
 - Where Flash itself varies from run to run or file to file, such as whether

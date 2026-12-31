@@ -3027,7 +3027,7 @@ without its functions, and no `TextField.prototype`.
 
 A `NetStream` on `connect(null)`'s connection plays FLV files, by the core
 that AS3's plays them with ([bitmaps.md](architecture/bitmaps.md#netstream):
-the clock, codecs, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is
+the clock, codecs, H.264 and AAC among them, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is
 what ActionScript 1 and 2 have of their own, as Flash Player 32's projector
 does it.
 
