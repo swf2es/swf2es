@@ -209,8 +209,10 @@ export class MovieClip extends Container {
    * again (scriptAgain). A round's skipping (scriptWork) relies on it.
    */
   scriptedFrame = 0;
-  /** Whether its frame is one a goto set as it takes children off, its script held back (passFrame). */
+  /** Whether its frame is one a goto set as it takes children off (passFrame). */
   private passing = false;
+  /** Whether that goto goes back, which has no script of its run till it has landed (passFrame). */
+  private rewinding = false;
   /**
    * Whether its frame's script, registered while frame scripts ran and
    * not there as they began, waits for the scripts registered so, which
@@ -401,8 +403,20 @@ export class MovieClip extends Container {
     scriptWork.changes++;
   }
 
+  /**
+   * Whether its frame has a script no round has been by. One a goto passes
+   * over has one due, with a script or not, where the frame left had.
+   */
+  private get scriptDue(): boolean {
+    return this.scriptedFrame !== this.frame && (this.passing || this.scripts.has(this.frame));
+  }
+
   /** Due again: the next round runs its frame's script, though it ran on this frame. */
   scriptAgain(): void {
+    if (this.rewinding) {
+      return;
+    }
+
     this.scriptedFrame = 0;
     scriptWork.changes++;
     if (!this.scriptsDue) {
@@ -625,15 +639,23 @@ export class MovieClip extends Container {
   }
 
   /**
-   * On `frame` as a goto takes children off there, its script not due yet:
-   * a listener of one of them that sends another clip somewhere runs a
-   * cycle of frame scripts, which finds no script of a frame passed by, and
-   * not the landing frame's before its children are placed (`goto-listeners`).
+   * On `frame` as a goto takes children off there. A listener of one of
+   * them that sends another clip somewhere runs a cycle of frame scripts,
+   * which finds none of a frame passed by due, nor the landing frame's
+   * before its children are placed (`goto-listeners`), but where the clip
+   * had one due as it left: that is then the script of the frame it passes,
+   * and none is due after it (`goto-passes-due`). Going back, the landing
+   * frame's waits for its children all the same.
    */
-  private passFrame(frame: number): void {
+  private passFrame(frame: number, rewind: boolean): void {
+    const due = !rewind && this.scriptDue;
     this.currentFrame = frame;
-    this.scriptedFrame = frame;
+    if (!due) {
+      this.scriptedFrame = frame;
+    }
+
     this.passing = true;
+    this.rewinding = rewind;
   }
 
   /**
@@ -669,7 +691,6 @@ export class MovieClip extends Container {
     const from = this.past ? count : this.currentFrame;
     const rewind = target < from;
     const avm1 = this.library.avm1;
-    const due = this.scriptedFrame !== this.currentFrame && this.scripts.has(this.currentFrame);
 
     // A goto past the last frame reads its definitions without queueing its frame actions (adl).
     if (target !== from) {
@@ -704,7 +725,7 @@ export class MovieClip extends Container {
           // the one it is in, as if played there (`playhead-events`).
           if (!rewind) {
             if (!avm1) {
-              this.passFrame(f - 1);
+              this.passFrame(f - 1, false);
             }
 
             this.removeAtDepth(store.args[c]);
@@ -785,7 +806,7 @@ export class MovieClip extends Container {
       // It is on the frame already as what goes is told REMOVED, where going forward it still is
       // on the one before.
       if (!avm1) {
-        this.passFrame(target);
+        this.passFrame(target, true);
       }
 
       for (const child of [...this.children]) {
@@ -832,9 +853,11 @@ export class MovieClip extends Container {
     }
 
     // On the frame before its children are made: one constructed now sees it there, as in Flash.
+    const due = this.scriptDue;
     this.currentFrame = Math.min(target, last);
-    if (this.passing) {
-      this.passing = false;
+    this.passing = false;
+    if (this.rewinding) {
+      this.rewinding = false;
       this.scriptAgain();
     }
 

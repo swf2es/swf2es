@@ -269,10 +269,11 @@ export function frameScriptRegistered(
     return;
   }
 
-  // A clip due with no script as the walk began runs none in it; one a frame script
-  // took the script from since runs the new one.
-  if (!had && clip.scriptedFrame !== frame && s.takenScripts.get(clip) !== frame) {
+  // Due whether the walk has been by it or not, as a goto of its may find it (passFrame), but not
+  // in the walk: that runs a new one only where the clip had one due, or a frame script took it.
+  if (clip.scriptedFrame === frame || (!had && s.takenScripts.get(clip) !== frame)) {
     clip.scriptHeld = true;
+    clip.scriptAgain();
   }
 
   s.lateScripts.push(clip);

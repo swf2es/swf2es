@@ -2942,6 +2942,42 @@ export const timelineCases: PlayerCase[] = [
     maxOutliers: 0,
     root: true,
   },
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `goto-passes-due-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, "Part", [[]]],
+            [
+              2,
+              "Kid",
+              [
+                [named(1, 1, "first"), named(2, 1, "second")],
+                [],
+                [],
+                [],
+                [w.remove(1)],
+                [w.remove(2)],
+                [],
+                [],
+              ],
+            ],
+            [3, null, [[], []]],
+            [4, "Actor", [[], []]],
+          ],
+          [[named(1, 3, "other")]],
+          version,
+        ),
+      script: "GotoPassesDue",
+      frames: version === 9 ? 450 : 860,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
   {
     name: "goto-twice-9",
     swf: (abc) =>

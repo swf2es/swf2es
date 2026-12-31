@@ -307,7 +307,13 @@ shows (`late-scripts`, `late-queue`, the corpus's
 `frame_script_cleanup*` and `frame_script_construct`). A goto's cycle,
 and a button's early frame, take those registered before them, due in
 their own walk, which runs them in its order, and run those registered
-in it after it, before their `EXIT_FRAME`. Before version 10, a goto
+in it after it, before their `EXIT_FRAME`. A goto that takes children off
+on its way may have such a cycle inside it, run by a listener of theirs.
+It finds the clip with a script due where the frame it left had one due,
+entered and not yet run or registered since, and runs that of the frame
+the clip is passing over; none is due after it, not even the last's of a
+goto past it, till the clip lands (`goto-passes-due`). A goto back has its
+frame's script wait till its children are placed. Before version 10, a goto
 that a script asks for, to another frame with a script, puts the clip
 among them too as it happens, once for each goto, of which a frame
 script's own is but the last it asked for (`goto-twice-9`): the frame that
