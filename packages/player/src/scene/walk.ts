@@ -5,17 +5,23 @@
 // asks of each kind of object is in the modules beside it.
 import { type ColorTransform, IDENTITY, type Matrix } from "@swf2es/format";
 import {
+  ADD,
+  ALPHA,
   BLEND,
   BLEND_NAMES,
   blendsDirect,
   CLAMP,
+  ERASE,
   FILL_SHADER,
+  type GeometryHandle,
   KERNEL,
   type KeepHandle,
   LAYER,
+  MULTIPLY,
   NO_WHOLE,
   NORMAL,
   RADIAL_FILL,
+  SCREEN,
   SHADED,
   SMOOTH,
   WHOLE_ALIASED,
@@ -26,7 +32,13 @@ import { BitmapObject } from "../display/bitmapobject.js";
 import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
+import {
+  backgrounds,
+  blendsBelow,
+  CLEAN,
+  type DisplayObject,
+  LOCAL_MATRIX,
+} from "../display/displayobject.js";
 import { drawnFocal, leastEntry, transformsStops } from "../display/gradients.js";
 import { sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, ShapeObject } from "../display/shapeobject.js";
@@ -47,6 +59,7 @@ import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { drawBackground, drawBackgroundsBelow } from "./opaque.js";
 import { paintSampler } from "./paints.js";
+import type { Cell, Picture, Pictures } from "./pictures.js";
 import { readsElsewhere } from "./pixel-corners.js";
 import { drawPlane } from "./plane-pass.js";
 import { type PartPaint, unsupported } from "./shapes.js";
@@ -360,16 +373,39 @@ function walkDrawn(
   // A clip cached as a bitmap blends what it holds in a mode with its bitmap, not with what is
   // below it, as Flash draws them into the bitmap: drawn as a layer of its own where it holds
   // one, as a filtered one is, its colour still on each fill, as adl colours them.
+  // So is what a blended object's picture is drawn of, as the object's own layer holds it.
   const isolated =
     mode === NORMAL &&
     !hidden &&
     !filtering &&
     !alphaMask &&
-    !root &&
+    (!root || view.picturing) &&
     !plane &&
     childful &&
-    o.cachedAsBitmap &&
+    (o.cachedAsBitmap || root) &&
     o.blendsWithin > (blendsBelow(o.blendMode) ? 1 : 0);
+  // A picture of it drawn before, where that stands for it (Pictures), in place of its layer and of
+  // all in it, which has no flag to clear.
+  let waiting = false;
+  const pictures = view.pictures;
+  if (pictures !== null && !view.drawRoot && (mode !== NORMAL || filtering) && !hidden) {
+    if ((mode === ERASE || mode === ALPHA || mode >= KERNEL) && !view.scene.inLayer) {
+      pictures.opaque = false;
+    } else if (!plane && !o.mask && !slice && !view.inAlphaMask && !backgrounds.given) {
+      const within = pictures.within;
+      const picture = pictures.find(o, view.places, at + 6);
+      if (picture) {
+        if (!picture.empty) {
+          drawPicture(view, pictures, picture, o, mode, color, filtering !== null);
+        }
+
+        return;
+      }
+
+      waiting = pictures.within > within;
+    }
+  }
+
   if (mode !== NORMAL || filtering || alphaMask || isolated) {
     if (mode === LAYER || filtering) {
       layerRow = color ? view.rows.add(1, 0, 0, 1, 0, 0, color) : -1;
@@ -1013,6 +1049,48 @@ function walkDrawn(
 
   if (cut && !filtering) {
     view.masks.popMask(view.scene);
+  }
+
+  if (waiting && pictures !== null) {
+    pictures.within--;
+  }
+}
+
+/**
+ * `o`'s picture `p` drawn in blend mode `mode`, in `color`: a quad among the fills beside it, its
+ * mode GL's own where that computes it onto an opaque stage; else a layer of the quad alone, which
+ * is drawn straight onto a copy of what is below (DirectBlends.blendDirect).
+ */
+function drawPicture(
+  view: RenderView,
+  pictures: Pictures,
+  p: Picture,
+  o: DisplayObject,
+  mode: number,
+  color: ColorTransform | null,
+  filtered: boolean,
+): void {
+  const { scene, moved } = view;
+  pictures.place(p, moved);
+  pictures.shown++;
+  const row = view.rows.addPlaced(moved, 0, color);
+  const geometry = (p.geometry as GeometryHandle).id;
+  const texture = (p.cell as Cell).page.handle.id;
+  view.geometries.use(geometry);
+  view.textures.use(texture);
+  const sampler = p.exact || !view.smoothing ? CLAMP : SMOOTH | CLAMP;
+  if (mode === NORMAL || mode === LAYER) {
+    scene.draw(geometry, row, NORMAL, texture, sampler);
+  } else if (
+    (mode === ADD || mode === SCREEN || mode === MULTIPLY) &&
+    pictures.opaque &&
+    !scene.inLayer
+  ) {
+    scene.draw(geometry, row, mode, texture, sampler);
+  } else {
+    scene.layerBegin(-1, -1, NO_WHOLE, false, !filtered && !cached(o));
+    scene.draw(geometry, row, NORMAL, texture, sampler);
+    scene.layerEnd(mode, -1);
   }
 }
 

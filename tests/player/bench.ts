@@ -366,10 +366,15 @@
 //     [--frames N] [--idle K] [--drawer gpu|cpu|auto [--threads N]]
 //     [--swap] [--gpu] [--antialias] [--allocs [--profile FILE]] [--counts] [--census] [--pace MS]
 //     [--hover] [--json] [--write-swf FILE] [--cpu-profile FILE] [--pipelined] [--snapshot FILE]
-//     [--checkout DIR] [--no-multi-draw]
+//     [--checkout DIR] [--no-multi-draw] [--pictures] [--warm-up N]
 //   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
 //     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
 //     [--bitmap-resolution display] [--drawer gpu|cpu|auto [--threads N]] [--pipelined]
+//     [--pictures]
+//
+// --pictures keeps pictures of the filtered and blended parts that stand (RenderViewOptions'
+// keepPictures), and reports how many and their pages' MB; they are drawn over the first frames,
+// so --warm-up N leaves out more of those than the 10 left out of the numbers otherwise.
 //
 // --no-multi-draw hides WEBGL_multi_draw from the renderer, which then draws
 // as it does in a browser without it, as Firefox is; with --swf too.
@@ -562,7 +567,7 @@ if (args.includes("--hover") && scripted === 0) {
   process.exit(2);
 }
 
-const WARMUP = 10;
+const WARMUP = option("warm-up", 10);
 const WIDTH = 800;
 const HEIGHT = 600;
 const TWIPS = 20;
@@ -2912,6 +2917,7 @@ async function playFile(path: string): Promise<void> {
         ? "display"
         : "stage",
     pipelined: args.includes("--pipelined"),
+    pictures: args.includes("--pictures"),
   });
   if (played.error) {
     console.error(played.error);
@@ -3258,6 +3264,7 @@ const result = await benchPlayer(swf, frames, {
   idleRenders,
   toggle: toggleBranches > 0 ? 0 : toggle > 0 ? toggle : toggleStatic > 0 ? 0 : -1,
   antialias: args.includes("--antialias"),
+  pictures: args.includes("--pictures"),
   toggleEvery,
   allocs: args.includes("--allocs"),
   profilePath: profile,

@@ -50,6 +50,7 @@ import { Masks } from "./masks.js";
 import { Boxes, drawBackgroundsAlone } from "./opaque.js";
 import { Paints } from "./paints.js";
 import { Parts } from "./parts.js";
+import { Pictures } from "./pictures.js";
 import { UNIT_PLACE } from "./plane-pass.js";
 import { Planes } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
@@ -130,7 +131,21 @@ export interface RenderViewOptions {
    * alone.
    */
   bitmapResolutionBudget?: number;
+  /**
+   * Whether a filtered or blended object that holds what it held is drawn
+   * once into a picture, which is then moved, turned, scaled and coloured
+   * in its place while its inside stands, rather than drawn again each
+   * frame as Flash does: many times faster for a crowd of such parts, and
+   * not to Flash's pixel, its edges a little softer where it turns or lies
+   * between pixels (scene/pictures.ts). False by default. WebGL's alone.
+   */
+  keepPictures?: boolean;
+  /** The most bytes of texture those pictures take together: by default 128 MB. */
+  keepPicturesBudget?: number;
 }
+
+/** keepPicturesBudget by default. */
+const PICTURES_BUDGET = 128 << 20;
 
 /** The bytes of texture stores shown at display resolution may take by default (bitmapResolutionBudget). */
 function displayBudget(): number {
@@ -366,6 +381,10 @@ export class RenderView implements Drawer {
   private walkedTop: DisplayObject | null = null;
   /** @internal The stores shown at display resolution, under RenderViewOptions' `bitmapResolution`; null without. */
   readonly displayBitmaps: DisplayBitmaps | null;
+  /** @internal Whether the draw under way is of an object's picture (Pictures). */
+  picturing = false;
+  /** @internal The pictures kept of parts that stand, under RenderViewOptions' `keepPictures`; null without. */
+  readonly pictures: Pictures | null;
   /**
    * The filters' units a pixel of what they run on, where not the scale: a
    * 3D object's bitmap's texels, and 1 in a draw into a bitmap at a texel a
@@ -471,6 +490,10 @@ export class RenderView implements Drawer {
             options.bitmapResolutionBudget ?? displayBudget(),
           )
         : null;
+    this.pictures =
+      options.keepPictures && !options.backend
+        ? new Pictures(this, options.keepPicturesBudget ?? PICTURES_BUDGET)
+        : null;
     this.background = options.background ?? 0xffffff;
     this.transparent = options.transparent ?? false;
     this.attributes = {
@@ -482,7 +505,9 @@ export class RenderView implements Drawer {
       stencil: true,
     };
     this.ownCanvas = !options.backend && !options.canvas;
-    this.backend = options.backend ?? WebGLBackend.onCanvas(options.canvas, this.attributes);
+    this.backend =
+      options.backend ??
+      WebGLBackend.onCanvas(options.canvas, this.attributes, this.pictures !== null);
     this.webgl = this.backend instanceof WebGLBackend ? this.backend : null;
     // A backend made here and left behind would keep its listeners on the canvas and its context.
     try {
@@ -603,6 +628,7 @@ export class RenderView implements Drawer {
 
   /** What names the context's objects let go of, as its owners make them again on the next draw. */
   private forgetContext(): void {
+    this.pictures?.clear();
     this.paints.choice?.cache.clear();
     this.drawnRoot = null;
     this.spans.drop();
@@ -633,7 +659,7 @@ export class RenderView implements Drawer {
     this.paints.readAllBack();
     const old = this.webgl;
     const attributes = { ...this.attributes, alpha };
-    const backend = WebGLBackend.onCanvas(undefined, attributes);
+    const backend = WebGLBackend.onCanvas(undefined, attributes, this.pictures !== null);
     this.attributes = attributes;
     old.destroy();
     this.backend = this.webgl = backend;
@@ -926,6 +952,7 @@ export class RenderView implements Drawer {
 
     allowResets(false);
     this.checking = 0;
+    this.pictures?.begin(this.transparent);
     try {
       this.walkFrom(root);
     } finally {
@@ -962,6 +989,18 @@ export class RenderView implements Drawer {
       const presented = state?.boundFramebuffer;
       try {
         this.displayBitmaps.frame();
+      } finally {
+        if (presented !== undefined) {
+          state?.bindFramebuffer(presented);
+        }
+      }
+    }
+
+    if (this.pictures) {
+      const state = this.webgl?.state;
+      const presented = state?.boundFramebuffer;
+      try {
+        this.pictures.make();
       } finally {
         if (presented !== undefined) {
           state?.bindFramebuffer(presented);
@@ -1181,6 +1220,12 @@ export class RenderView implements Drawer {
   /** The bytes of texture the stores shown at the display's resolution take, and how many they are, which a page may check. */
   get displayBitmapBytes(): number {
     return this.displayBitmaps?.heldBytes ?? 0;
+  }
+
+  /** The bytes of texture the pictures kept of parts take, how many they are, and how many were drawn. */
+  get pictureCounts(): { bytes: number; held: number; made: number; shown: number } | null {
+    const p = this.pictures;
+    return p && { bytes: p.heldBytes, held: p.heldCount, made: p.made, shown: p.shown };
   }
 
   get displayBitmapCount(): number {
