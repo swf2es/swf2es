@@ -2,7 +2,9 @@
 // headless Chrome, with a real AudioContext: played to its end, its time
 // and pictures in step with what is heard; and where the browser holds the
 // sound back until a click, played on without it, the sound then heard at
-// its place. So in AS3, and played to its end in ActionScript 2.
+// its place. So in AS3, and played to its end in ActionScript 2; in Flash's
+// own codecs, and in H.264 and AAC, which the browser decodes, with a page
+// that has no WebCodecs, and the colours it makes of H.264.
 //
 //   node tests/web/net-stream.ts
 import assert from "node:assert/strict";
@@ -10,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { flv, flvTag } from "../flv-writer.ts";
+import { aacTags, h264Tags, type Yuv } from "../h264-writer.ts";
 import { bare } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
 import { compiler } from "../player/scripts.ts";
@@ -20,7 +23,7 @@ import * as w from "../swf-writer.ts";
 const PICTURE = 100;
 /** How long the pictures and the sound of the file go on. */
 const LENGTH = 3000;
-/** When beeps.mp3, decoded, is loud, in ms (tests/player/sounds/README.md). */
+/** When beeps.mp3 and beeps.aac, decoded, are loud, in ms (tests/player/sounds/README.md). */
 const BEEPS = [
   [800, 1100],
   [1800, 2100],
@@ -48,16 +51,26 @@ const pictures = Array.from({ length: LENGTH / PICTURE }, (_, n) => {
 });
 const streams = fileURLToPath(new URL("out/net-stream/streams/", import.meta.url));
 mkdirSync(streams, { recursive: true });
-writeFileSync(
-  `${streams}step.flv`,
-  flv([...pictures, ...beeps()].sort((a, b) => a.time - b.time).map(({ tag }) => tag)),
-);
+const aac = new Uint8Array(readFileSync(new URL("../player/sounds/beeps.aac", import.meta.url)));
+for (const [name, tags] of [
+  ["step", [...pictures, ...beeps()]],
+  // Two of every three pictures are shown before the one decoded ahead of them.
+  ["h264", [...h264Tags({ count: LENGTH / PICTURE, frame: PICTURE, between: 2 }), ...aacTags(aac)]],
+] as const) {
+  writeFileSync(
+    `${streams}${name}.flv`,
+    flv([...tags].sort((a, b) => a.time - b.time).map(({ tag }) => tag)),
+  );
+}
 
-const abc = compiler(fileURLToPath(new URL("out/net-stream/", import.meta.url)))(
-  "StreamInStep",
-  readFileSync(new URL("scripts/StreamInStep.as", import.meta.url), "utf8"),
-);
-const as3 = bare(abc, 1, "StreamInStep");
+const compile = compiler(fileURLToPath(new URL("out/net-stream/", import.meta.url)));
+const scripted = (name: string): Uint8Array =>
+  bare(
+    compile(name, readFileSync(new URL(`scripts/${name}.as`, import.meta.url), "utf8")),
+    1,
+    name,
+  );
+const as3 = scripted("StreamInStep");
 /** The same as scripts/StreamInStep.as in ActionScript 2. */
 const as2 = w.swf({
   version: 8,
@@ -79,7 +92,7 @@ const as2 = w.swf({
            shown.draw(_root);
            trace("frame " + stream.time + " " + (shown.getPixel(8, 8) & 255));
          };
-         stream.play("/streams/step.flv");`,
+         stream.play("/streams/" + _root.file);`,
         8,
       )(flashAssembler())
         .end()
@@ -97,6 +110,8 @@ interface Run {
   frames: Frame[];
   /** The stream's NetStatusEvents, each with the frames before it. */
   statuses: [string, number][];
+  /** What StreamColours tells: each file's colours. */
+  colours: number[][];
   events: string[];
   said: string[];
   /** The page's time the context began to run at; null if it does not. */
@@ -105,7 +120,7 @@ interface Run {
 
 /** Run in the page: the SWF in an element, whose sound the page listens to as it leaves. */
 const setup = `
-const run = { frames: [], statuses: [], events: [], said: [], ran: null };
+const run = { frames: [], statuses: [], colours: [], events: [], said: [], ran: null };
 let analyser = null;
 const connect = AudioNode.prototype.connect;
 AudioNode.prototype.connect = function (to, ...rest) {
@@ -126,7 +141,10 @@ const loudness = () => {
   return samples.reduce((loudest, sample) => Math.max(loudest, Math.abs(sample)), 0);
 };
 globalThis.streamRun = run;
-globalThis.streamStart = async (bytes) => {
+globalThis.streamStart = async (bytes, file, without) => {
+  for (const name of without) {
+    delete globalThis[name];
+  }
   const web = await import("@swf2es/web");
   web.configure({
     logger: {
@@ -134,6 +152,8 @@ globalThis.streamStart = async (bytes) => {
         const [what, ...rest] = line.split(" ");
         if (what === "frame") {
           run.frames.push([performance.now(), ...rest.map(Number), loudness()]);
+        } else if (what === "colours") {
+          run.colours.push(rest[0].split(",").map(Number));
         } else {
           run.statuses.push([rest[0].replace("NetStream.", ""), run.frames.length]);
         }
@@ -143,6 +163,7 @@ globalThis.streamStart = async (bytes) => {
     },
   });
   const element = document.createElement("swf2es-player");
+  element.setAttribute("flashvars", "file=" + file);
   for (const type of ["audioblocked", "audiounblocked"]) {
     element.addEventListener(type, () => run.events.push(type));
   }
@@ -186,7 +207,9 @@ const playing = (policy: string, run: PageRun) =>
     { args: [`--autoplay-policy=${policy}`], mounts: [["/streams/", streams]] },
   );
 
-const start = (swf: Uint8Array): string => `streamStart(${JSON.stringify([...swf])})`;
+/** Plays `swf` with files, in a page without some of the browser's classes. */
+const start = (swf: Uint8Array, files: string, without: string[] = []): string =>
+  `streamStart(${JSON.stringify([...swf])}, "${files}", ${JSON.stringify(without)})`;
 
 const ended = ({ statuses }: Run) => statuses.some(([code]) => code === "Buffer.Empty");
 
@@ -235,12 +258,14 @@ const codes = [
   "Play.Stop",
   "Buffer.Empty",
 ];
-for (const [name, swf] of [
-  ["AS3", as3],
-  ["ActionScript 2", as2],
+for (const [name, swf, file] of [
+  ["AS3", as3, "step"],
+  ["ActionScript 2", as2, "step"],
+  ["AS3", as3, "h264"],
+  ["ActionScript 2", as2, "h264"],
 ] as const) {
   const run = await playing("no-user-gesture-required", async (evaluate) => {
-    await answer(evaluate, start(swf));
+    await answer(evaluate, start(swf, `${file}.flv`));
     return until(evaluate, "the stream's end", ended);
   });
   const stopped = run.statuses.findIndex(([code]) => code === "Play.Stop");
@@ -254,11 +279,13 @@ for (const [name, swf] of [
   heard(run, 0);
   const [, time] = run.frames[run.statuses[stopped][1] - 1];
   assert.ok(time > 2.9 && time < 3.1, `ended at ${time}`);
-  console.log(`ok NetStream: ${name} plays a file to its end, time and pictures as it is heard`);
+  console.log(
+    `ok NetStream: ${name} plays ${file}.flv to its end, time and pictures as it is heard`,
+  );
 }
 
 const held = await playing("document-user-activation-required", async (evaluate, send) => {
-  const [left, top] = await answer<[number, number]>(evaluate, start(as3));
+  const [left, top] = await answer<[number, number]>(evaluate, start(as3, "step.flv"));
   const blocked = await until(evaluate, "the sound held", (r) =>
     r.frames.some(([, time]) => time > 1.2),
   );
@@ -279,3 +306,87 @@ assert.ok(joined && joined[1] < 1.7, `let go at ${joined?.[1]}`);
 // The device takes a moment to open.
 heard(held, joined[1] * 1000 + 200);
 console.log("ok NetStream: sound the browser holds joins at its place once a click lets it");
+
+const WEBCODECS = ["VideoDecoder", "EncodedVideoChunk", "AudioDecoder", "EncodedAudioChunk"];
+for (const file of ["step", "h264"]) {
+  const run = await playing("no-user-gesture-required", async (evaluate) => {
+    await answer(evaluate, start(as3, `${file}.flv`, WEBCODECS));
+    return until(evaluate, "the stream's end", ended);
+  });
+  if (file === "step") {
+    assert.deepEqual(run.said, []);
+    inStep(run);
+    heard(run, 0);
+    continue;
+  }
+
+  assert.deepEqual(
+    run.statuses.map(([code]) => code),
+    codes.filter((code) => code !== "Video.DimensionChange"),
+  );
+  assert.equal(run.said.length, 2, run.said.join("\n"));
+  assert.match(
+    run.said.join("\n"),
+    /H\.264, and its pictures are not shown: there is no WebCodecs/,
+  );
+  assert.match(run.said.join("\n"), /AAC, and its sound is not heard: there is no WebCodecs/);
+  assert.ok(run.frames.every(([, , blue, loudness]) => blue === 0 && loudness === 0));
+  const [stopped] = run.statuses.filter(([code]) => code === "Play.Stop");
+  const [, time] = run.frames[stopped[1] - 1];
+  assert.ok(time > 2.9 && time < 3.1, `ended at ${time}`);
+}
+
+console.log(
+  "ok NetStream: a page without WebCodecs plays H.264 and AAC unseen and unheard, and the rest",
+);
+
+/** How much of red and of blue is in Y. */
+const WEIGHTS = { 709: [0.2126, 0.0722], 601: [0.299, 0.114] } as const;
+const COLOURS = [0xffffff, 0x000000, 0xff0000, 0x00ff00, 0x0000ff, 0xe0ac69, 0x336699, 0x808080];
+const channels = (rgb: number) => [rgb >> 16, (rgb >> 8) & 255, rgb & 255];
+
+/**
+ * What a file says of its colours, how Flash Player 32 turns them into RGB,
+ * to 2.5, and how far from that a browser may be: Chrome's software cannot
+ * weigh blue by as much as BT.709 does, and has 242 for its 255.
+ */
+const FILES = [
+  { name: "none", told: {}, by: 709, full: false, apart: 15 },
+  { name: "bt709", told: { matrix: 1 }, by: 709, full: false, apart: 15 },
+  { name: "bt601", told: { matrix: 6 }, by: 601, full: false, apart: 4 },
+  { name: "bt601-full", told: { matrix: 6, full: true }, by: 601, full: true, apart: 4 },
+] as const;
+const coded = FILES.map(({ name, told, by, full }) => {
+  const [red, blue] = WEIGHTS[by];
+  const [black, bright, wide] = full ? [0, 255, 255] : [16, 219, 224];
+  const yuv = COLOURS.map((rgb): Yuv => {
+    const [r, g, b] = channels(rgb).map((channel) => channel / 255);
+    const y = red * r + (1 - red - blue) * g + blue * b;
+    const chroma = [(b - y) / (2 - 2 * blue), (r - y) / (2 - 2 * red)];
+    const [u, v] = chroma.map((c) => Math.max(0, Math.min(255, Math.round(128 + wide * c))));
+    return [Math.round(black + bright * y), u, v];
+  });
+  const paint = (_: number, column: number) => yuv[column];
+  const tags = h264Tags({
+    width: COLOURS.length * 16,
+    height: 16,
+    count: 2,
+    key: 1,
+    paint,
+    ...told,
+  });
+  writeFileSync(`${streams}${name}.flv`, flv(tags.map(({ tag }) => tag)));
+  return `${name}.flv`;
+});
+const { colours } = await playing("no-user-gesture-required", async (evaluate) => {
+  await answer(evaluate, start(scripted("StreamColours"), coded.join()));
+  return until(evaluate, "the colours", (run) => run.colours.length === FILES.length);
+});
+FILES.forEach(({ name, apart }, i) => {
+  colours[i].forEach((got, k) => {
+    const wanted = channels(COLOURS[k]);
+    const by = Math.max(...channels(got).map((channel, c) => Math.abs(channel - wanted[c])));
+    assert.ok(by <= apart, `${name}: ${got.toString(16)} for ${COLOURS[k].toString(16)}`);
+  });
+});
+console.log("ok NetStream: H.264's colours are by the matrix that Flash takes");
