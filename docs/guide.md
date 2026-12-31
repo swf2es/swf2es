@@ -670,7 +670,8 @@ The desktop app allows sound immediately.
 These attributes let a SWF request fullscreen from a click or key handler;
 Esc exits. AIR applications loaded with `loadAir()` need the gesture but not
 these attributes; standalone SWFs promoted to AIR still honour them.
-The SWF receives `FullScreenEvent` on entry and exit.
+The SWF receives `FullScreenEvent` on entry and exit, an AVM1 one its
+`Stage` listeners' `onFullScreen`.
 
 A page can also call `movie.requestFullscreen()` from a user gesture.
 Custom desktop hosts can supply `configure({ fullScreen })` instead.

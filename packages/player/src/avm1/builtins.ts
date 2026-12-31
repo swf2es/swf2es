@@ -93,7 +93,7 @@ export class Builtins {
     g.define("Key", this.keyFace, avm1.DONT_ENUM);
     this.mouseFace = mouseObject(realm, input, version);
     g.define("Mouse", this.mouseFace, avm1.DONT_ENUM);
-    this.stageFace = stageObject(realm, stage);
+    this.stageFace = stageObject(realm, stage, version, movie.screen);
     g.define("Stage", this.stageFace, avm1.DONT_ENUM);
     this.selectionFace = selectionObject(realm, movie, version);
     g.define("Selection", this.selectionFace, avm1.DONT_ENUM);

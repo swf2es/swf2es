@@ -419,7 +419,7 @@ export interface ScreenCapabilities {
  * that asks is answered at once, as Flash answers it: the stage is in full
  * screen when its setter returns, or the setter throws. What happens
  * without a script, the user's Esc or a request the system then turns
- * down, the host tells the player (Scripting.fullScreen.hostChanged).
+ * down, the host tells the player (StageLayout.fullScreen.hostChanged).
  * Without a host, displayState stays "normal".
  */
 export interface FullScreenHost {

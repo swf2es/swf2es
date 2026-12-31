@@ -1,12 +1,11 @@
 // The stage of an AVM1 movie that plays by itself, laid out in an element of
 // another size as Flash Player 32 lays it out in its window: Stage's scale
-// mode, alignment, size and onResize, and what a SWF loaded into level 0
-// brings.
+// mode, alignment, size and onResize, what a SWF loaded into level 0
+// brings, and full screen, the browser's on a click and an embedder's.
 import assert from "node:assert/strict";
 import { withPage } from "../player/chrome.ts";
 
-const { value, exception } = await withPage("runSwf", (evaluate) =>
-  evaluate<string>(`(async () => {
+const LAID_OUT = `(async () => {
     const {blankSwf, configure, scripting} = await import("@swf2es/web");
     configure({cache:false, loadingScreen:false});
     const wait = new Map();
@@ -139,8 +138,119 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     check(drawn() === "300-350", "a script's setting stays " + shown);
     p.remove();
     return "ok";
-  })()`),
+  })()`;
+
+/** A movie whose clicks take full screen and leave it, playing by the page's own frames. */
+const FULL_SCREEN = `(async () => {
+    const {configure, scripting} = await import("@swf2es/web");
+    configure({cache:false, loadingScreen:false, fullScreen: window.ownScreen});
+    window.told = [];
+    window.player = document.createElement("swf2es-player");
+    player.style.cssText = "position:fixed;left:0;top:0;width:200px;height:100px;z-index:1000";
+    document.body.append(player);
+    await player.load({width: 100, height: 100, actionScript: 2, version: 9});
+    const movie = scripting(player, "avm1");
+    const {Stage, Mouse, Key} = movie.global;
+    window.stage = Stage;
+    window.made = () => movie.create("Object");
+    Stage.scaleMode = "noScale";
+    const listener = movie.create("Object");
+    listener.onFullScreen = movie.fn(full => { told.push(full + " " + Stage.displayState); });
+    listener.onMouseUp = movie.fn(() => {
+      Stage.displayState = Stage.displayState === "normal" ? "fullScreen" : "normal";
+      told.push("click " + Stage.displayState);
+    });
+    Stage.addListener(listener);
+    Mouse.addListener(listener);
+    return true;
+  })()`;
+
+await withPage("runSwf", async (evaluate, send, fresh) => {
+  const ask = async <T>(expression: string): Promise<T> => {
+    const { value, exception } = await evaluate<T>(expression);
+    assert.equal(exception, null, exception ?? "browser exception");
+    return value as T;
+  };
+  const until = async (what: string, expression: string) => {
+    for (let i = 0; i < 100; i++) {
+      if (await ask<boolean>(expression)) {
+        return;
+      }
+
+      await new Promise((done) => setTimeout(done, 50));
+    }
+
+    assert.fail(`never: ${what}, told ${JSON.stringify(await ask("told"))}`);
+  };
+  const click = async () => {
+    const at = { x: 50, y: 50, button: "left", clickCount: 1 };
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at, button: "none" });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+    await until("the click", 'told.some(line => line.startsWith("click"))');
+  };
+  const told = () => ask<string[]>("told.splice(0)");
+
+  assert.equal(await ask(LAID_OUT), "ok");
+  await fresh();
+
+  // As the plug-in: not without the page's word for it, and only on a click.
+  await ask(FULL_SCREEN);
+  await click();
+  assert.deepEqual(await told(), ["click normal"]);
+  await ask('player.setAttribute("allowfullscreen", "true"); true');
+  await click();
+  assert.deepEqual(await told(), ["true fullScreen", "click fullScreen"]);
+  await until("full screen", "document.fullscreenElement === player");
+  await until("noScale's stage as wide as the page", "stage.width === innerWidth");
+  // Its source rect, 50 by 100 of the stage, fitted to the screen.
+  await ask(
+    "stage.fullScreenSourceRect = Object.assign(made(), {x: 0, y: 0, width: 50, height: 100}); true",
+  );
+  await until(
+    "the source rect on the screen",
+    `(() => {
+    const {width, height} = player.shadowRoot.querySelector("canvas").getBoundingClientRect();
+    return Math.round(height) === innerHeight && Math.round(width) === Math.round(innerHeight / 2);
+  })()`,
+  );
+
+  await ask("stage.fullScreenSourceRect = null; true");
+  await until("the whole stage on the screen", "stage.width === innerWidth");
+
+  // The browser leaves, as on the user's Esc.
+  await ask("document.exitFullscreen().then(() => true)");
+  await until("the way out told", "told.length > 0");
+  assert.deepEqual(await told(), ["false normal"]);
+  await until("the element's stage again", "stage.width === 200");
+  await ask('stage.displayState = "fullScreen"; true');
+  assert.equal(await ask("stage.displayState"), "normal");
+  assert.deepEqual(await told(), []);
+
+  // A click in and a click out.
+  await click();
+  await until("full screen again", "document.fullscreenElement === player");
+  await told();
+  await click();
+  assert.deepEqual(await told(), ["false normal", "click normal"]);
+  await until("the page again", "document.fullscreenElement === null");
+  await fresh();
+
+  // An embedder's own window: at any time, with no attribute.
+  await ask(`window.asked = [];
+    window.ownScreen = {
+      set: full => { asked.push(full); },
+      onChange: listener => { window.changed = listener; return () => {}; },
+    };
+    true`);
+  await ask(FULL_SCREEN);
+  await ask('stage.displayState = "fullScreen"; true');
+  assert.deepEqual(await told(), ["true fullScreen"]);
+  await ask("changed(false); true");
+  assert.deepEqual(await told(), ["false normal"]);
+  await ask('stage.displayState = "FULLSCREEN"; player.remove(); true');
+  assert.deepEqual(await ask("asked"), [true, true, false]);
+});
+console.log(
+  "an AVM1 movie's own stage: scaled, aligned, resized, replaced and in full screen as in Flash Player",
 );
-assert.equal(exception, null, exception ?? "browser exception");
-assert.equal(value, "ok");
-console.log("an AVM1 movie's own stage: scaled, aligned, resized and replaced as in Flash Player");

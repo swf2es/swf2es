@@ -2,7 +2,9 @@
 // sets, and what the host that shows it lays it out by. One an AS3 SWF
 // loads has that SWF's (scripting/avm1-movies.ts).
 import { picturesFlushed } from "../display/picture.js";
+import type { FullScreenHost } from "../hosts.js";
 import { type StageLayout, type StageScaleMode, stageAlignment } from "../stage.js";
+import { Avm1FullScreen } from "./full-screen.js";
 import type { StageHost } from "./globals/Stage.js";
 
 export class MainStage implements StageHost, StageLayout {
@@ -10,6 +12,7 @@ export class MainStage implements StageHost, StageLayout {
   stageAlign = "";
   showMenu = true;
   onStageLayout: (() => void) | null = null;
+  readonly fullScreen: Avm1FullScreen;
   /** A script's setting takes precedence over the embedding's defaults. */
   private scaleModeSet = false;
   private alignSet = false;
@@ -19,7 +22,12 @@ export class MainStage implements StageHost, StageLayout {
     public stageHeight: number,
     /** Told as noScale's stage has another size: Stage.onResize. */
     private readonly resized: () => void,
-  ) {}
+    host: FullScreenHost | null = null,
+    /** Told of full screen taken and left: Stage.onFullScreen. */
+    told: (fullScreen: boolean) => void = () => {},
+  ) {
+    this.fullScreen = new Avm1FullScreen(host, () => this.onStageLayout?.(), told);
+  }
 
   setStageDefaults(scaleMode: StageScaleMode, align: string): void {
     if (!this.scaleModeSet) {

@@ -663,7 +663,7 @@
   "avm1/sound_props_swf6": {"matched":68,"lines":68,"traced":68,"error":null},
   "avm1/sound_setters": {"matched":44,"lines":44,"traced":44,"error":null},
   "avm1/sparse_array_truncation_non_canonical_keys": {"matched":43,"lines":43,"traced":43,"error":null},
-  "avm1/stage_display_state": {"matched":1,"lines":16,"traced":12,"error":null},
+  "avm1/stage_display_state": {"matched":16,"lines":16,"traced":16,"error":null},
   "avm1/stage_object_children": {"matched":84,"lines":84,"traced":84,"error":null},
   "avm1/stage_object_enumerate": {"matched":4,"lines":4,"traced":4,"error":null},
   "avm1/stage_object_properties": {"matched":242,"lines":242,"traced":242,"error":null},

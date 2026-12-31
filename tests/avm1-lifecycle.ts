@@ -126,6 +126,21 @@ onEnterFrame = function () {
 stop();`);
 }
 
+/** Full screen left on its third frame, taken on its fifth and left on its seventh. */
+export function fullScreenMovie(): Uint8Array {
+  return movie(`${prelude}
+var listener = {};
+listener.onFullScreen = function (full) { log("onFullScreen " + full + " " + Stage.displayState); };
+Stage.addListener(listener);
+onEnterFrame = function () {
+  ef++;
+  if (ef == 1) { log("loaded " + Stage.displayState); }
+  if (ef == 3 || ef == 7) { Stage.displayState = "normal"; log("set " + Stage.displayState); }
+  if (ef == 5) { Stage.displayState = "fullScreen"; log("set " + Stage.displayState); }
+};
+stop();`);
+}
+
 /**
  * SharedObjects: x, its default path's, written and flushed; y the same
  * and z at "/" written and left to be written as the movie goes.

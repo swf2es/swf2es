@@ -75,7 +75,7 @@ import {
   walkCensus,
 } from "./census.ts";
 import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
-import { corpusAnswer, corpusFiles, corpusNavigate } from "./corpus-host.ts";
+import { corpusAnswer, corpusFiles, corpusNavigate, corpusScreen } from "./corpus-host.ts";
 import { type GlObjects, watchGlObjects } from "./gl-objects.ts";
 import {
   avm1Options,
@@ -743,7 +743,7 @@ async function avm1For(
     allowNetworking,
     storage,
     warnings: debugLog,
-    ...(corpusHost ? { fileHost: corpusFiles() } : {}),
+    ...(corpusHost ? { fileHost: corpusFiles(), fullScreen: corpusScreen } : {}),
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
     navigate:
       logFetch && allowNetworking === "all"

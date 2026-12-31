@@ -387,7 +387,7 @@ Electron.
 `allowed` is the embedding's allowFullScreen and
 allowFullScreenInteractive, `request` goes full screen or refuses, and
 `exit` leaves; the host tells of what no script asked for, the user's Esc
-say, with `Scripting.fullScreen.hostChanged`. `scripting/full-screen.ts`
+say, with `StageLayout.fullScreen.hostChanged`. `scripting/full-screen.ts`
 keeps the state as adl (AIR 51.3) has it: the stage is in full screen, and
 its `FullScreenEvent.FULL_SCREEN` dispatched, before the setter returns,
 from a timer as from a click; nothing is dispatched for a state the stage
@@ -415,8 +415,13 @@ scale mode and alignment, the rest the stage's colour; in noScale the
 stage is the rect's size. A rect with no area is reported but draws as
 the one before it. adl dispatches two more RESIZEs that change no size as
 it leaves full screen in noScale; the player none. Without a host, as in
-node, the stage stays `"normal"` and nothing throws. AVM1's
-`Stage.displayState` is not there yet.
+node, the stage stays `"normal"` and nothing throws.
+
+What asks the host and keeps the state and the source rect is one class
+for both VMs, `StageFullScreen` (`full-screen.ts`), which each has a kind
+of: an AVM1 movie that plays by itself its `mainStage`'s
+(`avm1/full-screen.ts`), one an AS3 SWF loads that SWF's own. AVM1's
+`Stage.displayState` is in [avm1.md](../avm1.md#stage-dimensions).
 
 ## Screen capabilities
 

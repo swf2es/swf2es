@@ -200,6 +200,7 @@ export class Avm1Movies {
         set showMenu(show: boolean) {
           s.showDefaultContextMenu = show;
         },
+        fullScreen: s.fullScreen,
       };
     }
 
@@ -210,6 +211,13 @@ export class Avm1Movies {
   stageResized(): void {
     for (const movie of [...this.playing.values()]) {
       movie.vm.stageResized();
+    }
+  }
+
+  /** The stage in full screen, or no longer: each loaded movie's Stage.onFullScreen. */
+  fullScreenChanged(fullScreen: boolean): void {
+    for (const movie of [...this.playing.values()]) {
+      movie.vm.fullScreenChanged(fullScreen);
     }
   }
 

@@ -2196,6 +2196,23 @@ stage the SWF's size back (Flash Player 32, its projector in full
 screen). Without a host to lay it out, as in node, noScale's stage is the
 SWF's size too.
 
+`Stage.displayState` is `"normal"` or `"fullScreen"`, set in any case. It
+asks the host as AS3's does (see [Full
+screen](architecture/services.md#full-screen)), but a name of neither and a
+request the host refuses change nothing, without an error. Before the
+setter returns, `onFullScreen` goes to Stage's listeners, with whether the
+stage is in full screen; the user's Esc sends it too. In noScale
+`onResize` comes on the way in before it, where the host's box has changed
+by then, and after it, and on the way out after it alone. A movie an AS3
+SWF loaded takes that SWF's stage, whose `FullScreenEvent` goes first, and
+reads the interactive kind as `"fullScreen"` too.
+`fullScreenSourceRect`, `fullScreenWidth` and `fullScreenHeight` work from
+SWF 9; before it they are names with no value, which a script may set. The
+rectangle reads back as an object of `xMin`, `xMax`, `yMin` and `yMax`
+with no prototype, whose far sides are wrong in Flash Player 32 and right
+here. All of it was measured in Flash Player 32's projector, which lets
+any script in at any time.
+
 A SWF loaded into level 0 brings its stage size and its frame rate, in
 any way of loading it and as often as one is; `onLoadStart` finds the new
 size already. An image brings its size. Scale mode, alignment and quality stay. The stage's colour
@@ -3131,9 +3148,8 @@ AVM1, so nothing is expected from it.
 - **Display.** In a SWF 8, a move with a list of filters takes a clip's
   `scrollRect` and `opaqueBackground` away in Flash Player 32, and leaves
   them here; two clips of one character that swapped depths keep their
-  names through a rewind there, and take their places' here. AVM1 does
-  not expose `Stage.displayState`, nor MovieClip's
-  undocumented `beginMeshFill`. What a clip reads of a matrix it got
+  names through a rewind there, and take their places' here. MovieClip's
+  undocumented `beginMeshFill` is not there. What a clip reads of a matrix it got
   whole differs in small ways: the angle Flash works out is up to 0.0004
   degrees from the true one, which is what is read here; and a main
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its

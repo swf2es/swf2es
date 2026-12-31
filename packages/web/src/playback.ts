@@ -547,7 +547,7 @@ export class Playback {
     const mode = stage?.stageScaleMode ?? look.scale;
     const align = stage?.stageAlign ?? look.salign;
     // In full screen with a fullScreenSourceRect, that part of the stage alone is shown.
-    const rect = scripting?.fullScreen.rect ?? null;
+    const rect = stage?.fullScreen.rect ?? null;
     // Live noScale makes the stage the box's size, or the source rect's; every other mode keeps the SWF's.
     const noScale = !!stage && mode === "noScale";
     const stageWidth = noScale ? (rect?.width ?? this.box.clientWidth) : this.player.width;

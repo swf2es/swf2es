@@ -12,6 +12,7 @@ import type {
   Drawer,
   ExternalInterfaceHost,
   FetchHost,
+  FullScreenHost,
   JpegXrDecode,
   ModuleCache,
   OpenPage,
@@ -71,6 +72,8 @@ export interface Avm1Options extends RepeatOptions {
   deviceFonts?: DeviceFontProvider;
   /** Where System.setClipboard's text goes: the browser's clipboard by default, null for none. */
   clipboard?: ClipboardHost | null;
+  /** The host's full screen, which Stage.displayState asks for; none by default, and it stays "normal". */
+  fullScreen?: FullScreenHost | null;
   /** Without a host, Camera.get() and Microphone.get() return null. */
   capture?: CaptureHost | null;
   /** A movie loaded by AS3 shares its player's device list. */
