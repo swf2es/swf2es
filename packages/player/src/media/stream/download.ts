@@ -32,6 +32,7 @@ export class Download {
   ): Promise<void> {
     let told = false;
     const progress: FetchProgress = {
+      piecesOnly: true,
       open: ({ status, local }, total) => {
         told = true;
         this.status = status;

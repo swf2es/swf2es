@@ -58,6 +58,7 @@ test("a file that is still coming calls onMetaData before its buffer is full", a
   const file = streamFile({ video: 5000 });
   assert.equal(stage.pass(200).take(), "", "nothing before the head");
   assert.deepEqual([stage.stream.bytesLoaded, stage.stream.bytesTotal], [0, 0xffffffff]);
+  assert.ok(answer.piecesOnly, "a long file is held once");
 
   answer.open(file.length);
   answer.data(file.subarray(0, file.length / 2));

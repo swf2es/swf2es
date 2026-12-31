@@ -21,6 +21,8 @@ const settled = async (times = 3): Promise<void> => {
 export interface Answer {
   readonly url: string;
   readonly signal: AbortSignal;
+  /** Whether the stream wants no more of the body than its pieces. */
+  readonly piecesOnly: boolean;
   /** Its head, then its body in pieces. */
   open(total: number, status?: number): void;
   data(bytes: Uint8Array): void;
@@ -111,6 +113,7 @@ export class Stage {
       this.answers.push({
         url,
         signal,
+        piecesOnly: !!progress.piecesOnly,
         open: (total, status = 200) => {
           head = { status, headers: [] };
           progress.open(head, total);
