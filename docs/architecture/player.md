@@ -366,17 +366,22 @@ anyway and fail if it finds anything to do.
 A round walks only where a script may be due. A clip is due from when it
 moves until its frame's script ran (`scriptedFrame`), though it is back
 on the frame it left before its scripts ran, as Flash has it
-(`script-again`); one that becomes due marks itself and everything a
-round walks to reach it (`markScriptsDue`): its parents, the buttons it
-is a state of (a state a button does not show has no parent), and its
-orphan entry, up to a clip or button marked already. A child put under a
+(`script-again`); one that becomes due where a round would do something
+for it (`wantsRound`) marks itself and everything a round walks to reach
+it (`markScriptsDue`): its parents, the buttons it is a state of (a state
+a button does not show has no parent), and its orphan entry, up to a clip
+or button marked already. On a frame without a script a round would only
+note that it had been by, which nothing asks later: a script given to the
+frame since is due either way. So a clip that plays on without scripts
+marks nothing, and costs the rounds nothing. A child put under a
 container carries its mark up, and so does a state given to a button, or
 a button made to run its states' first scripts. A round passes by an
 orphan, a root or a clip not marked with all it holds, and leaves the
-mark on what it walks only where a clip due is at or under it, as one
-whose script is yet to run must be found by a round inside its own. Its
-queue is the whole walk's but for the clips not due as it walks, which
-would run nothing there unless a script made them due before their turn:
+mark on what it walks only where a clip with a script due is at or under
+it, as one whose script is yet to run must be found by a round inside its
+own. Its queue is the whole walk's but for the clips not due as it walks
+or due with no script to run, which would run nothing there unless a
+script made them due before their turn:
 a goto does, but from version 10 its cycle runs their script at once, and
 before it the script runs after the walk, which passes the clip by
 (`lateGoto`). So a game that loads older asset SWFs pays for the clips that
@@ -393,8 +398,10 @@ scripts due, no longer walks them all for each: in `walk-bench.ts
 --orphans 300 --menu 50` a menu went from 56 to 1.5 ms, and a tick from
 550 to 350 µs; with `--orphans 1000 --menu 200`, from about 560 to 5.2
 ms. The checked build walks every round both ways, and fails unless the
-walk of what is marked lists the clips due in the whole walk's order and
-each of the others runs nothing in its turn.
+walk of what is marked lists the clips due in the whole walk's order,
+those it leaves out want no round, and each of them runs nothing in its
+turn; `due-scripts.test.ts` runs random scripts both ways, and counts the
+clips the rounds go by where most have no script (`framesMarked`).
 
 The walk that finds the clips to advance goes by marks too
 (`advanceDue`, display/advance.ts), as most clips' advance does nothing:

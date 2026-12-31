@@ -89,7 +89,11 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
       }
 
       s.lostScripts.length = 0;
-      s.takenScripts.clear();
+      for (const o of s.takenScripts) {
+        o.scriptTaken = 0;
+      }
+
+      s.takenScripts.length = 0;
       s.lateRuns.clear();
       s.lateTotal = 0;
     }
@@ -271,7 +275,7 @@ export function frameScriptRegistered(
 
   // Due whether the walk has been by it or not, as a goto of its may find it (passFrame), but not
   // in the walk: that runs a new one only where the clip had one due, or a frame script took it.
-  if (clip.scriptedFrame === frame || (!had && s.takenScripts.get(clip) !== frame)) {
+  if (clip.scriptedFrame === frame || (!had && clip.scriptTaken !== frame)) {
     clip.scriptHeld = true;
     clip.scriptAgain();
   }
@@ -283,7 +287,8 @@ export function frameScriptRegistered(
 /** The script of the frame a clip is on taken away: while frame scripts run, the walk goes by it still. */
 export function frameScriptTaken(s: Scripting, clip: MovieClip): void {
   if (s.scriptDepth > 0) {
-    s.takenScripts.set(clip, clip.currentFrame);
+    clip.scriptTaken = clip.currentFrame;
+    s.takenScripts.push(clip);
   }
 }
 
@@ -468,9 +473,12 @@ function queueAll(
 /**
  * The clips of queueAll's order that are due as it walks: what is marked
  * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
- * with all it holds. What it walks keeps its mark only with such a clip at
- * or under it, as their scripts are yet to run, and a round inside this
- * one's must find them. `peeked` as queueAll's.
+ * with all it holds, though it be on a frame without a script that no
+ * round has been by (MovieClip.wantsRound). What it walks keeps its mark
+ * only with a script due at or under it, as those are yet to run, and a
+ * round inside this one's must find them: a clip that plays on after a
+ * frame with a script is not walked again till the next. `peeked` as
+ * queueAll's.
  */
 function queueDue(
   s: Scripting,
@@ -479,14 +487,18 @@ function queueDue(
   peeked: Set<DisplayObject> | null,
 ): number {
   let count = 0;
-  // A clip's own, before what it holds, as queueAll has them: whether it is due.
+  // A clip's own, before what it holds, as queueAll has them: whether a round inside this one's is
+  // to find it too.
   const clip = (o: MovieClip) => {
-    const due = o.scriptedFrame !== o.currentFrame;
-    if (due && o.object) {
+    if (o.scriptedFrame === o.currentFrame) {
+      return false;
+    }
+
+    if (o.object) {
       queue[count++] = o;
     }
 
-    return due;
+    return o.wantsRound;
   };
   // Whether a clip at or under `o` is due, walked if marked.
   const visit = (o: DisplayObject): boolean => {
@@ -563,11 +575,12 @@ function queueDue(
 
 /**
  * The checked build's round: queueDue's queue, which must be queueAll's
- * but for the clips not due as they walk, and that queue run, each of
- * those left out shown to have no script to run in its turn, so that the
- * round is the one a walk of all would be. queueDue walks first, settling
- * the marks as the unchecked round does, before queueAll's walk, which
- * reads none.
+ * but for the clips not due as they walk and for some on a frame without
+ * a script, which want no round (MovieClip.wantsRound), and that queue
+ * run, each of those left out shown to have no script to run in its turn,
+ * so that the round is the one a walk of all would be. queueDue walks
+ * first, settling the marks as the unchecked round does, before queueAll's
+ * walk, which reads none.
  */
 function checkedRound(
   s: Scripting,
@@ -593,14 +606,17 @@ function checkedRound(
   let j = 0;
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    kept[i] = o.scriptedFrame !== o.currentFrame;
-    if (kept[i] && queue[j++] !== o) {
-      throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
+    const due = o.scriptedFrame !== o.currentFrame;
+    kept[i] = due && j < count && queue[j] === o;
+    if (kept[i]) {
+      j++;
+    } else if (due && o.wantsRound) {
+      throw new Error(`a round of frame scripts left out a clip due at ${j}`);
     }
   }
 
   if (j !== count) {
-    throw new Error(`a round of frame scripts walked ${count} clips due, not ${j}`);
+    throw new Error(`a round of frame scripts walked ${count} clips due out of order at ${j}`);
   }
 
   queue.fill(null, 0, count);

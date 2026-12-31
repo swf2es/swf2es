@@ -270,8 +270,8 @@ export class Scripting {
   readonly woken: MovieClip[] = [];
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
-  /** @internal The frame of each clip a frame script took the frame's script from, cleared the same way. */
-  readonly takenScripts = new Map<MovieClip, number>();
+  /** @internal The clips whose frame had its script taken (MovieClip.scriptTaken), cleared as the passes end. */
+  readonly takenScripts: MovieClip[] = [];
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when

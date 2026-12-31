@@ -63,6 +63,8 @@ const crossCutting: Record<string, string> = {
     "flash.utils.describeType, which playerglobal has in AS3: as3/playerglobal/src/flash/utils/describeType.as",
   "scripting/avm1-loads.test.ts":
     "AVM1 SWFs as Loaders' content: loads.ts, load-content.ts and avm1-movies.ts",
+  "scripting/due-scripts.test.ts":
+    "which clips the rounds of frame scripts go by, counted and under random scripts: frame-scripts.ts, frame.ts, lifecycle.ts and movieclip.ts",
   "scripting/evicted-domains.test.ts":
     "loads into domains the compiler let go of: loads.ts, load-progress.ts and code.ts",
   "scripting/load-images.test.ts":

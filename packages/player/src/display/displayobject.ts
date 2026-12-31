@@ -592,9 +592,10 @@ export class DisplayObject {
   kind = OTHER;
   /**
    * Whether a frame script may be due at or under it, on the walk of a
-   * round of frame scripts: a clip's frame not yet scripted, or one under
-   * it, as markScriptsDue marks them. A round walks only what is marked,
-   * and takes the marks of what it walks off but for the clips still due.
+   * round of frame scripts: a clip's on a frame with a script not yet run
+   * (MovieClip.wantsRound), or one's under it, as markScriptsDue marks them.
+   * A round walks only what is marked, and takes the marks of what it walks
+   * off but for the clips still due.
    */
   scriptsDue = false;
   /**
