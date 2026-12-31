@@ -40,6 +40,8 @@ add a conformance case for the difference.
 - **SWF File Format Specification, version 19**: the container, tags and
   `DoABC`, for the `format` package.
   [PDF](https://open-flash.github.io/mirrors/swf-spec-19.pdf).
+- **Adobe Flash Video File Format Specification, version 10.1**: FLV in
+  its annex E, and MP4 as Flash has it (F4V), for the `format` package.
 - **ECMAScript 3**, which AS3 builds on:
   [PDF](https://open-flash.github.io/mirrors/ecma-262-3.pdf).
 - **WebSockets**: the [WHATWG standard](https://websockets.spec.whatwg.org/)

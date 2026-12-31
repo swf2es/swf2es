@@ -6,12 +6,16 @@ import { readString } from "./display.js";
 import { SwfReader, type Tag } from "./swf.js";
 import { StartSound2 } from "./tags.js";
 
-export interface Sound {
-  id: number;
-  format: number;
+/** A sound's samples, as the byte says that SWF and FLV files have for them. */
+export interface SoundFormat {
   sampleRate: number;
   sampleSize: 8 | 16;
   channels: 1 | 2;
+}
+
+export interface Sound extends SoundFormat {
+  id: number;
+  format: number;
   sampleCount: number;
   /** For MP3, the signed sample offset at the front of SoundData. */
   seekSamples: number;
@@ -20,22 +24,25 @@ export interface Sound {
 
 const RATES = [5512.5, 11025, 22050, 44100];
 
+/** The byte that says a sound's format, by its number, and its samples: SWF's tags and FLV's sound tags have it alike. */
+export function soundFlags(flags: number): SoundFormat & { format: number } {
+  return {
+    format: flags >> 4,
+    sampleRate: RATES[(flags >> 2) & 3],
+    sampleSize: (flags & 2) === 0 ? 8 : 16,
+    channels: (flags & 1) === 0 ? 1 : 2,
+  };
+}
+
 export function readSound(bytes: Uint8Array, tag: Tag): Sound {
   const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
   const id = r.u16();
-  const flags = r.u8();
-  const format = flags >> 4;
-  const sampleRate = RATES[(flags >> 2) & 3];
-  const sampleSize = (flags & 2) === 0 ? 8 : 16;
-  const channels = (flags & 1) === 0 ? 1 : 2;
+  const flags = soundFlags(r.u8());
   const sampleCount = r.u32();
-  const seekSamples = format === 2 ? r.s16() : 0;
+  const seekSamples = flags.format === 2 ? r.s16() : 0;
   return {
     id,
-    format,
-    sampleRate,
-    sampleSize,
-    channels,
+    ...flags,
     sampleCount,
     seekSamples,
     data: bytes.subarray(r.pos, tag.offset + tag.length),
@@ -105,11 +112,8 @@ export function readStartSound(bytes: Uint8Array, tag: Tag): StartSound {
 }
 
 /** SoundStreamHead or SoundStreamHead2: the format of a timeline's SoundStreamBlocks. */
-export interface SoundStreamHead {
+export interface SoundStreamHead extends SoundFormat {
   format: number;
-  sampleRate: number;
-  sampleSize: 8 | 16;
-  channels: 1 | 2;
   /** The samples each frame's block holds, on average. */
   samplesPerBlock: number;
 }
@@ -118,15 +122,9 @@ export function readSoundStreamHead(bytes: Uint8Array, tag: Tag): SoundStreamHea
   const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
   // The playback format is only a hint; the stream's own follows it.
   r.u8();
-  const flags = r.u8();
+  const flags = soundFlags(r.u8());
   // An MP3's LatencySeek comes last, and is left: Flash Player 32 plays alike whatever it says.
-  return {
-    format: flags >> 4,
-    sampleRate: RATES[(flags >> 2) & 3],
-    sampleSize: (flags & 2) === 0 ? 8 : 16,
-    channels: (flags & 1) === 0 ? 1 : 2,
-    samplesPerBlock: r.u16(),
-  };
+  return { ...flags, samplesPerBlock: r.u16() };
 }
 
 /** A SoundStreamBlock's samples: for MP3, the frames after its sample count and seek. */

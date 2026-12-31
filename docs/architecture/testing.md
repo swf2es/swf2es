@@ -420,6 +420,12 @@ cut short or garbage alone. `readPbj` must refuse each with PbjError
 whatever it reads over a few pixels, any parameters and images, writing
 only its output.
 
+`tests/fuzz/flv.ts` does it for the reader of FLV files, which come from
+a server a piece at a time: files of random tags, broken in the same ways or
+with sizes forged. The reader must not throw, must take memory only for bytes
+that came, and must give the same tags however the file is cut, each with
+the file's own bytes, and what follows any of them when it starts there.
+
 `tests/fuzz/domains.ts` gives two instances the same ABCs, child domains
 and findings in a seeded random order, and lets one of them also drop,
 evict, revive (in place, or by a new instance's load, as a stepped revival

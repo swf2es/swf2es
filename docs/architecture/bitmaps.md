@@ -1091,6 +1091,39 @@ before it converts them, which the decoders do not: some dark pixels of a
 video with alpha are up to 12 of 255 brighter there. AVM1's `attachVideo` with a `NetStream`
 empties a stream's Video in Flash and does nothing here.
 
+## FLV files
+
+`FlvReader` (`packages/format/src/flv.ts`) reads an FLV as it comes from the
+network, in pieces of any size. Nothing plays one yet: `NetStream` is to
+([roadmap.md](../roadmap.md)), and an MP4 reader is to give it the same
+packets, whose types are therefore in a file of their own (`packets.ts`).
+
+- **Packets** are frames of video, pieces of sound and script data, in the
+  file's order, each with its time in ms and its place in the file. A frame's
+  bytes are without what FLV puts before them: what
+  `@swf2es/native/video` takes, and `@swf2es/native/audio`, and WebCodecs for
+  H.264 and AAC. What H.264 and AAC decoders have to know first comes as a
+  packet of its own, in the form that MP4 has too.
+- **Codecs** go by name, those that nothing here decodes too: Screen Video,
+  Speex, G.711. A sound's rate and channels are its decoder's, where FLV's
+  flags say others for some codecs, and are left out for AAC, whose setup
+  alone knows them.
+- **Script data** stays AMF0: AS3 and AVM1 make objects of their own of it.
+- **Broken files.** The reader never throws. It tells that the bytes are no
+  FLV (`refused`), that they end inside a tag (`cut`), that the size before
+  a tag is not the last tag's or that a tag is of another stream than 0 (a
+  `fault` before it, and the tag all the same), and gives a tag it cannot
+  read as `unknown`: an encrypted one, one of a type or kind FLV does not have, one
+  too short. Times stand as the file has them. The player is to do with each
+  what Flash does.
+- **Memory.** A tag whole in one piece is a view of that piece, any other is
+  put together once, in room that grows with the bytes that came: 64 KB at
+  first, whatever length the tag says.
+- **Seeking.** The reader keeps nothing it gave, and no index: each video
+  packet says whether it is a key frame, when it is due and where it starts,
+  of which the player can make one. A reader may start at any tag, without
+  the file's header, as `appendBytes` goes on after a seek.
+
 ## Pixel Bender
 
 A `Shader` holds a `ShaderData`, which reads a Pixel Bender kernel from
