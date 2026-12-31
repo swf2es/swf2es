@@ -1757,3 +1757,34 @@ say("a"); loader.loadClip("image.png", 0);`,
   assert.equal(played.player.frameRate, rate);
   played.player.destroy();
 });
+
+test("a SWF whose end never came plays without the tag it ends inside, and the movie plays on", async () => {
+  // Flash Player 32's projector: the child's cut DoAction never runs, its onLoadInit comes, and
+  // what loads after it does too.
+  const whole = movie(`trace("whole " + this._name);`);
+  const played = await play(
+    `var listener = { onLoadInit: function (clip) { trace("init " + clip._name); } };
+    _global.load = function (name, url) {
+      var loader = new MovieClipLoader();
+      _root["loader" + name] = loader;
+      loader.addListener(listener);
+      loader.loadClip(url, _root.createEmptyMovieClip(name, _root.getNextHighestDepth()));
+    };
+    load("a", "cut.swf");
+    load("b", "whole.swf");
+    _root.onEnterFrame = function () {
+      delete this.onEnterFrame;
+      load("c", "whole.swf");
+    };`,
+    {
+      fetch: files({ "cut.swf": whole.slice(0, whole.length - 12), "whole.swf": whole }),
+    },
+  );
+  for (let i = 0; i < 4; i++) {
+    await played.avm1.settled();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), ["whole b", "init b", "init a", "whole c", "init c"]);
+  assert.equal(played.avm1.halted, false);
+});
