@@ -7,6 +7,7 @@ import type { Library } from "../../display/timeline.js";
 import { VideoObject } from "../../display/videoobject.js";
 import type { SoundMix } from "../audio.js";
 import type { VideoSource } from "../video.js";
+import { keepsPicture } from "./pictures.js";
 import { NetStream, type StreamHost, type StreamListener } from "./stream.js";
 
 /** What the streams of a player ask of it. */
@@ -44,6 +45,7 @@ export class Streams {
     const { host } = this;
     const stream = new NetStream(
       {
+        swfVersion: host.swfVersion,
         sounds: host.sounds,
         live: host.live,
         now: () => host.now(),
@@ -113,19 +115,20 @@ export class Streams {
 
   /**
    * `video` shows `source`, the stream's of `object`, or nothing: a stream
-   * has one Video at a time, and the one before shows nothing. With
+   * has one Video at a time, and the one before shows it no more. With
    * `object` a Video keeps what scripts have of its stream alive, on the
    * stage or not, as AS3's does.
    */
   attach(video: VideoObject, source: VideoSource | null, object: object | null): void {
+    const keeps = keepsPicture(this.host.swfVersion);
     for (const ref of source?.views ?? []) {
       const other = ref.deref();
       if (other instanceof VideoObject && other !== video) {
-        other.source = null;
+        other.play(null, keeps);
       }
     }
 
-    video.source = source;
+    video.play(source, keeps);
     video.playedBy = object;
   }
 

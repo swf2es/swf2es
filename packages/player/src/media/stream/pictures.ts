@@ -28,6 +28,13 @@ const isDecoded = (codec: VideoPacket["codec"]): codec is Decoded =>
 
 export const playsVideo = (packet: VideoPacket): boolean => isDecoded(packet.codec);
 
+/**
+ * Whether a Video keeps its last picture until another comes, as its stream
+ * is taken off, another takes its place or that plays another file. From
+ * SWF 15 on nothing is shown then, in AS3 and in AVM1 (Flash Player 32).
+ */
+export const keepsPicture = (swfVersion: number): boolean => swfVersion < 15;
+
 /** A picture as a decoder gives it, whose pixels are the source's until the next one. */
 interface Picture {
   width: number;
@@ -140,11 +147,11 @@ export class Pictures {
     this.fresh = true;
   }
 
-  /** Another file plays: nothing is shown until its first picture. */
-  clear(): void {
+  /** Another file plays: until its first picture nothing is shown, or the last one still if it is `kept`. */
+  clear(kept: boolean): void {
     this.letGo();
-    this.source.declared = null;
-    if (this.source.picture) {
+    this.source.outdate();
+    if (this.source.picture && !kept) {
       this.source.publish(null);
     }
   }

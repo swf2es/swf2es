@@ -34,11 +34,11 @@ export function videoNatives(s: Scripting): avm2.Natives {
     }
 
     get videoWidth(): number {
-      return this.$display.source?.width ?? 0;
+      return this.$display.pictureSize.width;
     }
 
     get videoHeight(): number {
-      return this.$display.source?.height ?? 0;
+      return this.$display.pictureSize.height;
     }
 
     get deblocking(): number {
@@ -71,7 +71,7 @@ export function videoNatives(s: Scripting): avm2.Natives {
       attachCamera(this.$display, null);
       const object = (stream ?? null) as avm2.AsObject | null;
       const source = (object && streamOf(object)?.source) || null;
-      // A camera taken off leaves its last picture; a stream none.
+      // A camera taken off leaves its last picture.
       if (source || this.$display.attached === before) {
         s.streams.attach(this.$display, source, source && object);
       }

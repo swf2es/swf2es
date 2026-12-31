@@ -4,14 +4,21 @@ import { CONTENT, DisplayObject, PIXELS } from "./displayobject.js";
 import type { Places } from "./places.js";
 import type { VideoCharacter } from "./timeline.js";
 
+const NO_SIZE = { width: 0, height: 0 };
+
 /** Video's display box is independent of the attached frame's dimensions. */
 export class VideoObject extends DisplayObject {
   boxWidth = 320;
   boxHeight = 240;
   private smooth = false;
   private camera: VideoSource | null = null;
+  /** The last picture of what was attached before, which shows until there is another, where that is kept. */
+  private still: VideoSource | null = null;
+  /** The size of the last picture of a stream's it showed, which scripts see until another is attached. */
+  private lastSize: { readonly width: number; readonly height: number } | null = null;
   /** What scripts have of the stream attached, which lives as long as this shows it; null for none. */
   playedBy: object | null = null;
+  /** The attached source's picture that clear() took away, or a frame of its stream came over. */
   private clearedVersion = -1;
   /** The stream whose frames its places pick, by their ratio; null for a box without any. */
   private stream: VideoCharacter | null = null;
@@ -23,7 +30,7 @@ export class VideoObject extends DisplayObject {
   private smoothable = false;
   /** framesPlayed as it was placed, or went back to an earlier frame. */
   private startedAt = 0;
-  /** Whether an AVM1 script cleared it, until its next frame. */
+  /** Whether its stream's frame is not shown, until the next one: an AVM1 script cleared it, or a NetStream was taken off. */
   private blank = false;
 
   /** A timeline's video, of the stream `character`, whose size is its box. */
@@ -78,19 +85,33 @@ export class VideoObject extends DisplayObject {
     return this.smoothing && (this.smoothable || !this.stream || this.camera !== null);
   }
 
-  /** The camera's picture a script attached, live or the last one kept; null for none. */
+  /** What a script attached, live or the last picture kept of it; null for none. */
   get attached(): VideoSource | null {
     return this.camera;
   }
 
-  /** What it shows: what is attached, else its stream's frame, decoded as it is asked for. */
+  /** Whether the picture of what is attached is the one to show. */
+  private get live(): boolean {
+    const { camera } = this;
+    return !!camera?.picture && camera.version !== this.clearedVersion;
+  }
+
+  /**
+   * What it shows: the picture of what is attached, or, until that has one,
+   * the last one kept or its stream's frame, decoded as it is asked for.
+   */
   get source(): VideoSource | null {
-    return this.camera ?? (this.stream && embeddedVideo(this.stream).sourceOf(this));
+    if (this.live || !(this.still || this.stream)) {
+      return this.camera;
+    }
+
+    return this.still ?? (this.stream && embeddedVideo(this.stream).sourceOf(this));
   }
 
   set source(source: VideoSource | null) {
     this.camera?.views.delete(this.ref);
     this.camera = source;
+    this.still = null;
     this.playedBy = null;
     source?.views.add(this.ref);
 
@@ -107,12 +128,42 @@ export class VideoObject extends DisplayObject {
     this.invalidate(CONTENT);
   }
 
-  get picture(): VideoSource["picture"] {
-    if (this.camera) {
-      return this.camera.version !== this.clearedVersion ? this.camera.picture : null;
+  /**
+   * The pictures of the NetStream's `source` shown from now on, null for
+   * none. Of what was attached the last picture stays until the first one
+   * of `source` where it `keeps` it (keepsPicture); else nothing is shown
+   * till then, but for a frame of its own stream that no picture was shown
+   * over.
+   */
+  play(source: VideoSource | null, keeps: boolean): void {
+    const { camera, live } = this;
+    if (camera?.picture) {
+      const { width, height } = camera.picture;
+      this.lastSize = { width, height };
     }
 
-    return this.blank ? null : (this.source?.picture ?? null);
+    const still = keeps ? (live ? (camera as VideoSource).snapshot() : this.still) : null;
+    this.source = source;
+    this.still = still;
+    this.blank ||= live && !keeps && this.stream !== null;
+  }
+
+  get picture(): VideoSource["picture"] {
+    if (this.live) {
+      return (this.camera as VideoSource).picture;
+    }
+
+    return (
+      this.still?.picture ?? (this.blank || !this.stream ? null : (this.source?.picture ?? null))
+    );
+  }
+
+  /**
+   * Its picture's size as scripts see it: that of what is attached, though
+   * it has no picture yet, else of the last one it showed, shown still or not.
+   */
+  get pictureSize(): { readonly width: number; readonly height: number } {
+    return this.camera ?? this.lastSize ?? this.source ?? NO_SIZE;
   }
 
   /** Its place's ratio picks the frame of its stream. */
@@ -137,6 +188,10 @@ export class VideoObject extends DisplayObject {
     this.frameDeblocking = this.startedAt === played ? 0 : stream.deblocking;
     this.frame = frame;
     this.blank = false;
+    this.lastSize = null;
+    // What is attached shows again with its next picture.
+    this.still = null;
+    this.clearedVersion = this.camera?.version ?? -1;
     this.pixelsChanged(false);
     embeddedVideo(stream).follow(this);
   }
@@ -172,12 +227,9 @@ export class VideoObject extends DisplayObject {
    * away until the next one.
    */
   clear(frames = false): void {
-    if (this.camera) {
-      this.clearedVersion = this.camera.version;
-    } else {
-      this.blank = frames && this.stream !== null;
-    }
-
+    this.blank = this.stream !== null && (frames || this.camera !== null);
+    this.clearedVersion = this.camera?.version ?? -1;
+    this.still = null;
     this.invalidate(CONTENT);
   }
 }

@@ -10,6 +10,8 @@ import {
   type StreamsHost,
 } from "../../../../../packages/player/dist/media/stream/streams.js";
 import { VideoSource } from "../../../../../packages/player/dist/media/video.js";
+import { streamFile } from "../../../../stream-media.ts";
+import { Stage } from "./stage.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -126,7 +128,7 @@ test("a stream whose object scripts have no more ends, playing or paused", async
 });
 
 test("a stream shows in the Video it was attached to last", () => {
-  const streams = streamsOf({});
+  const streams = streamsOf({ swfVersion: 32 });
   const source = new VideoSource();
   const [first, second] = [new VideoObject(), new VideoObject()];
   const object = {};
@@ -143,4 +145,33 @@ test("a stream shows in the Video it was attached to last", () => {
   streams.attach(first, source, object);
   first.source = new VideoSource();
   assert.equal(first.playedBy, null);
+});
+
+test("up to SWF 14 a file's picture stays until the next one's first, without its size", async () => {
+  for (const swfVersion of [8, 14, 15]) {
+    const keepsPicture = swfVersion < 15;
+    const stage = new Stage({ swfVersion });
+    const { source } = stage.stream;
+    const video = new VideoObject();
+    stage.streams.attach(video, source, null);
+    const seen = () => [stage.picture, `${source.width}x${source.height}`, video.picture !== null];
+    await stage.play(streamFile({ video: 1000 }));
+    stage.pass(400);
+    assert.deepEqual(seen(), [4, "16x16", true]);
+
+    stage.stream.play("http://example.test/next.flv");
+    stage.pass(40);
+    assert.deepEqual(seen(), keepsPicture ? [4, "0x0", true] : [-1, "0x0", false]);
+    await stage.answers[1].end({
+      bytes: streamFile({ video: 1000, width: 32, meta: { width: 24, height: 16 } }),
+    });
+    stage.take();
+    stage.pass(20);
+    assert.deepEqual(seen(), [0, "32x16", true]);
+    assert.match(stage.take(), /DimensionChange/);
+
+    // Its object is known to nobody else, and a Video shows it no more.
+    stage.streams.attach(video, null, null);
+    assert.equal(video.picture !== null, keepsPicture);
+  }
 });

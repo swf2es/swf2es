@@ -61,7 +61,11 @@ export class Stage {
   onTime: (ms: number) => void = () => {};
   readonly sounds: SoundHost;
 
-  constructor({ audio = null, live = false }: { audio?: AudioHost | null; live?: boolean } = {}) {
+  constructor({
+    audio = null,
+    live = false,
+    swfVersion = 32,
+  }: { audio?: AudioHost | null; live?: boolean; swfVersion?: number } = {}) {
     const clock = () => this.now;
     this.sounds = {
       audio,
@@ -86,6 +90,7 @@ export class Stage {
         return this.now;
       },
       live,
+      swfVersion,
       fetch: (url, signal, progress) => this.fetch(url, signal, progress),
       track: () => {},
       warn: (message) => this.warnings.push(message),

@@ -24,7 +24,7 @@ import type { SoundHost } from "../sounds.js";
 import type { VideoSource } from "../video.js";
 import { Download } from "./download.js";
 import type { Feed, Place } from "./feed.js";
-import { Pictures, playsVideo, prepareVideo } from "./pictures.js";
+import { keepsPicture, Pictures, playsVideo, prepareVideo } from "./pictures.js";
 import { handlerOf, sizeOf } from "./script-tag.js";
 import { playsSound, StreamSound } from "./sound.js";
 
@@ -39,6 +39,8 @@ export interface StreamHost {
   fetch(url: string, signal: AbortSignal, progress: FetchProgress): Promise<FetchResult>;
   /** What the player waits for before a frame where it is stepped by hand. */
   track(task: Promise<void>): void;
+  /** The version of the SWF the player plays, which decides how long a picture stays (keepsPicture). */
+  readonly swfVersion: number;
   /** `stream` has something to do from now on: to be looked at until it rests. */
   wake(stream: NetStream): void;
   warn(message: string): void;
@@ -195,7 +197,7 @@ export class NetStream {
     // Nothing more is told of the one before.
     this.queue = [];
     this.leave();
-    this.pictures.clear();
+    this.pictures.clear(keepsPicture(this.host.swfVersion));
     this.firstShown = Number.NaN;
     this.video = null;
     this.audio = null;
@@ -237,7 +239,7 @@ export class NetStream {
   /** close(), and the last picture goes as well. */
   dispose(): void {
     this.close();
-    this.pictures.clear();
+    this.pictures.clear(false);
   }
 
   /** Closed with nothing more told, not of the file's codecs either: its SWF or its player is gone, or AVM1's close(). */
@@ -741,10 +743,7 @@ export class NetStream {
         break;
       case "script":
         this.scripts.push(packet);
-        if (!this.source.picture) {
-          this.source.declared = sizeOf(packet.data) ?? this.source.declared;
-        }
-
+        this.source.declared = sizeOf(packet.data) ?? this.source.declared;
         break;
     }
   }

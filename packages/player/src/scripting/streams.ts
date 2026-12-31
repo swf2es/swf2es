@@ -5,6 +5,9 @@ import type { Scripting } from "../scripting.js";
 
 export function streamsHostOf(s: Scripting): StreamsHost {
   return {
+    get swfVersion() {
+      return s.rt.swfVersion;
+    },
     get sounds() {
       return soundHostOf(s);
     },
