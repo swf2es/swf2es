@@ -499,6 +499,7 @@ export class NetStream {
 
     this.state = "dead";
     this.target = null;
+    this.host.warn(download.warning);
     if (download.isError) {
       this.status("Play.Stop");
       this.status("Buffer.Flush");

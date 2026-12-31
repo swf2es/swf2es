@@ -1168,7 +1168,7 @@ as the next builds on them, but no more than some 40 ms of work a look: the
 rest comes with the next, the last picture staying meanwhile. A codec that is
 not decoded (H.264, AAC, Screen Video, Speex) is played as Flash plays one it
 does not know, time and events without its pictures or sound, and named once on
-the console.
+the console. So is a file that does not play, with why, as other loads are.
 
 **Seeks** go to the key frame at or after the time asked, in what has come:
 past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.

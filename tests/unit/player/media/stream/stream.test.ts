@@ -555,28 +555,52 @@ test("what is no FLV, or never comes, is not found", async () => {
   const text = new TextEncoder().encode("<html>The page is not here</html>");
   const file = streamFile({ video: 100 });
   const header = flvHeader();
-  const cases: [name: string, result: Partial<FetchResult>, told: string][] = [
-    ["text", { bytes: text }, "Play.StreamNotFound"],
-    ["nothing over HTTP", { bytes: new Uint8Array(0) }, "Play.StreamNotFound"],
-    ["nothing from disk", { bytes: new Uint8Array(0), status: 0, local: true }, ""],
-    ["a header cut short, from disk", { bytes: header.subarray(0, 5), local: true }, ""],
+  const none = "it is no FLV file";
+  // What it tells, and why by the host's log, if it does not play.
+  const cases: [name: string, result: Partial<FetchResult>, told: string, why?: string][] = [
+    ["text", { bytes: text }, "Play.StreamNotFound", none],
+    ["nothing over HTTP", { bytes: new Uint8Array(0) }, "Play.StreamNotFound", none],
+    ["nothing from disk", { bytes: new Uint8Array(0), status: 0, local: true }, "", none],
+    ["a header cut short, from disk", { bytes: header.subarray(0, 5), local: true }, "", none],
     ["the header alone", { bytes: flv([]) }, "start"],
-    ["no file", { bytes: null, status: 0, local: true }, "Play.StreamNotFound"],
-    ["404 with a page", { bytes: text, status: 404 }, "Play.StreamNotFound stop flush"],
-    ["404 and a word", { bytes: text.subarray(0, 2), status: 404 }, "stop flush"],
-    ["500 and a word", { bytes: text.subarray(0, 2), status: 500 }, "stop flush"],
+    [
+      "no file",
+      { bytes: null, status: 0, local: true },
+      "Play.StreamNotFound",
+      "no answer came, or not all of it",
+    ],
+    [
+      "404 with a page",
+      { bytes: text, status: 404 },
+      "Play.StreamNotFound stop flush",
+      "the server answered 404",
+    ],
+    [
+      "404 and a word",
+      { bytes: text.subarray(0, 2), status: 404 },
+      "stop flush",
+      "the server answered 404",
+    ],
+    [
+      "500 and a word",
+      { bytes: text.subarray(0, 2), status: 500 },
+      "stop flush",
+      "the server answered 500",
+    ],
     [
       "404 with a video",
       { bytes: file, status: 404 },
       "start flush onMetaData full stop complete full empty",
     ],
   ];
-  for (const [name, result, told] of cases) {
+  for (const [name, result, told, why] of cases) {
     const stage = new Stage();
     stage.stream.play("http://example.test/a.flv");
     await stage.answers[0].end(result);
     assert.equal(stage.pass(500).take(), told, name);
     assert.equal(stage.awake, false, name);
+    const warnings = why ? [`swf2es: http://example.test/a.flv did not load: ${why}`] : [];
+    assert.deepEqual(stage.warnings, warnings, name);
   }
 
   const missing = new Stage();

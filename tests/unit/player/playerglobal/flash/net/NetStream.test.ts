@@ -42,6 +42,8 @@ const cue = (time: number, name: string, ...values: Parameters<typeof scriptTag>
 const FILES: Record<string, Uint8Array> = {
   "both.flv": streamFile({ video: 1000, sound: 1100 }),
   "video.flv": streamFile({ video: 1000 }),
+  // A picture every 30 ms, where a frame of the SWF is 50.
+  "fast.flv": streamFile({ video: 900, frame: 30, key: 300 }),
   "sound.flv": streamFile({ sound: 1000 }),
   "long.flv": streamFile({ video: 9000, sound: 9000, width: 32, height: 16 }),
   "cues.flv": streamFile({
@@ -125,6 +127,9 @@ var give:Function = function(name:String, c:Object):void { ns = open(); if (c) {
 give("plain", {});
 after(25, function():void { ns.close(); give("wrong", { onMetaData: 5, onXMPData: null, onCuePoint: function(a:*, b:*):void { log("none"); }, onFoo: function(a:*, b:*, c:*, d:*, e:* = "more"):void { log("foo", a, b, c, d, e); }, onPlayStatus: function(info:Object):void { throw new Error("mine", 77); } }); });
 after(50, function():void { ns.close(); var nc:NetConnection = new NetConnection(); nc.connect(null); ns = new NetStream(nc); hook(ns); log("itself", ns.client === ns); ns.play("cues.flv"); });`,
+  Fast: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc);
+ns.client = {}; ns.addEventListener("asyncError", function(e:Event):void {}); ns.play("fast.flv");
+var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);`,
   Unheard: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc); ns.play("video.flv");
 var none:NetStream = new NetStream(nc); none.play("none.flv");`,
   Refusals: `var nc:NetConnection = new NetConnection();
@@ -246,14 +251,19 @@ interface Run {
 }
 
 /** Plays the script `name` for `ticks` frames of 50 ms. */
-async function run(name: string, ticks: number, audio: AudioHost | null = null): Promise<Run> {
+async function run(
+  name: string,
+  ticks: number,
+  audio: AudioHost | null = null,
+  realTime: (() => number) | null = null,
+): Promise<Run> {
   const lines: string[] = [];
   const warnings: string[] = [];
   const uncaught: string[] = [];
   const requests: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
-    realTime: null,
+    realTime,
     debugger: true,
     audio,
     url: "http://example.test/app.swf",
@@ -466,6 +476,29 @@ test("a stream shows in one Video, whose size is its file's, and close() leaves 
   );
 });
 
+test("a picture that comes between frames asks for no redraw", { skip }, async () => {
+  let now = 0;
+  const { player } = await run("Fast", 1, null, () => now);
+  const source = () =>
+    (player.root as MovieClip).children
+      .map((child) => (child as VideoObject).source)
+      .find((source) => source);
+  let between = 0;
+  for (let i = 0; i < 80; i++) {
+    const [version, changes] = [source()?.version, player.changes];
+    // The files' bytes come by promises.
+    await new Promise((done) => setImmediate(done));
+    now += 10;
+    const played = player.advance(10);
+    assert.equal(player.changes, changes + played);
+    if (played === 0 && source()?.version !== version) {
+      between++;
+    }
+  }
+
+  assert.ok(between > 5, `${between} pictures between frames`);
+});
+
 test("info tells the file, its metadata and what is read ahead", { skip }, async () => {
   const { lines, uncaught } = await run("Info", 35);
   assert.deepEqual(uncaught, []);
@@ -559,8 +592,16 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
       "Play.StreamNotFound error",
     ],
   );
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /H\.264, not supported yet/);
+  const lost = "did not load:";
+  assert.deepEqual(
+    warnings.sort().map((line) => line.replace(/ is in H\.264, not supported yet: .*/, " H.264")),
+    [
+      "swf2es: a NetStream's file H.264",
+      `swf2es: a NetStream's file without a name ${lost} no answer came, or not all of it`,
+      `swf2es: http://example.test/none.flv ${lost} the server answered 404`,
+      `swf2es: http://example.test/page.html ${lost} it is no FLV file`,
+    ],
+  );
   assert.deepEqual(
     requests,
     ["none.flv", "page.html", "h264.flv"].map((name) => `http://example.test/${name}`),

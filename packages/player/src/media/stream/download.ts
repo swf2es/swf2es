@@ -1,6 +1,7 @@
 // The file a stream plays, as the host brings it: its bytes go to the feed
 // as they come, and are kept until the stream plays another.
 import type { FetchProgress, FetchResult } from "../../hosts.js";
+import { loadWarning, noAnswer } from "../../load-warning.js";
 import { Feed } from "./feed.js";
 
 /** What bytesTotal says before a file's length is known. */
@@ -89,6 +90,18 @@ export class Download {
   /** Whether the server's answer told an error, whatever came with it. */
   get isError(): boolean {
     return this.status >= 400;
+  }
+
+  /** What the host's log is told of one that does not play. */
+  get warning(): string {
+    let why = "it is no FLV file";
+    if (this.isError) {
+      why = noAnswer(this.status);
+    } else if (this.failed) {
+      why = noAnswer(0);
+    }
+
+    return loadWarning(this.url || "a NetStream's file without a name", why);
   }
 
   private add(bytes: Uint8Array): void {
