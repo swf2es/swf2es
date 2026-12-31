@@ -462,15 +462,28 @@ function queueAll(
     visit(display);
   }
 
-  for (let i = 0; i < s.given.length; i++) {
-    visit(topOf(s.given[i]));
-  }
-
+  visitGiven(s, visit);
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
   }
 
   return count;
+}
+
+/** Visit what holds the clips of Scripting.given, each once, however many of them it holds. */
+function visitGiven(s: Scripting, visit: (o: DisplayObject) => void): void {
+  if (s.given.length === 0) {
+    return;
+  }
+
+  const tops = new Set<DisplayObject>();
+  for (let i = 0; i < s.given.length; i++) {
+    tops.add(topOf(s.given[i]));
+  }
+
+  for (const top of tops) {
+    visit(top);
+  }
 }
 
 /**
@@ -576,10 +589,7 @@ function queueDue(
     visit(display);
   }
 
-  for (let i = 0; i < s.given.length; i++) {
-    visit(topOf(s.given[i]));
-  }
-
+  visitGiven(s, visit);
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
   }

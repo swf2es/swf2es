@@ -266,7 +266,8 @@ export class Scripting {
   /**
    * Such clips given a script for their frame outside frame scripts since
    * the last pass of those, whose rounds visit what holds them after the
-   * stage, as Flash does.
+   * stage. Flash does where the stage had a script due first; it seems to
+   * take them before the stage where they were given theirs before that.
    * @internal
    */
   readonly given: MovieClip[] = [];

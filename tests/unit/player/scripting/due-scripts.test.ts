@@ -80,7 +80,11 @@ async function played() {
     (call("parts", figureName) as avm2.AsObject).$a as avm2.AsObject[];
   const main = rt.classNamed("Main", scripting.mainDomain);
   // Not in the declarations of @swf2es/player.
-  const gone = scripting as unknown as { framesMarked: number; given: MovieClip[] };
+  const gone = scripting as unknown as {
+    framesMarked: number;
+    given: MovieClip[];
+    scriptQueues: (MovieClip | null)[][];
+  };
   /** The frames the rounds went by in `ticks` frames, and the scripts that ran in them. */
   const play = (ticks: number) => {
     const marked = gone.framesMarked;
@@ -102,6 +106,8 @@ async function played() {
     display: (part: avm2.AsObject) => part.$display as MovieClip,
     lifecycle: scripting.lifecycle,
     given: gone.given,
+    /** The most clips a round has listed. */
+    listed: () => Math.max(...gone.scriptQueues.map((queue) => queue.length)),
   };
 }
 
@@ -160,6 +166,22 @@ test("a clip off the display list too long to play runs a script it is given, an
   assert.equal(play(1).ran, 1 + 1);
   assert.equal(given.length, 0);
   assert.equal(play(1).ran, 1);
+});
+
+test("clips off the display list too long to play, given scripts, are each listed once a round", {
+  skip,
+}, async () => {
+  const { play, call, display, lifecycle, listed } = await played();
+  const orphans = (call("orphans", 200) as avm2.AsObject).$a as avm2.AsObject[];
+  play(130);
+  assert.equal(lifecycle.stopped(display(orphans[0])), true);
+  const before = listed();
+  for (const orphan of orphans) {
+    call("give", orphan, false);
+  }
+
+  assert.equal(play(1).ran, 1 + orphans.length);
+  assert.ok(listed() <= before + orphans.length, `${listed()} listed`);
 });
 
 test("whether a clip has stopped is told of one in two buttons each in the other's state", {

@@ -46,6 +46,19 @@ package
 			return new Acted();
 		}
 
+		/** `count` clips in one that is put nowhere. */
+		public function orphans(count:int):Array
+		{
+			const holder:Sprite = new Sprite();
+			const list:Array = [];
+			for (var i:int = 0; i < count; i++)
+			{
+				list.push(holder.addChild(new Acted()));
+			}
+
+			return list;
+		}
+
 		/** A clip in a state of one of two buttons, each of which is in the other's. */
 		public function crossed():MovieClip
 		{
