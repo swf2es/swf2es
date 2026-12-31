@@ -1210,8 +1210,8 @@ What Flash does that is easy to miss:
 - `clear()` leaves the Video empty until the next picture. `close()` and the
   end leave the last picture. Up to SWF 14 so do `attachNetStream(null)`,
   another stream that shows nothing yet and `play()` of another file; from SWF
-  15 on they leave the Video empty. The version is the root SWF's
-  (`keepsPicture`, `pictures.ts`).
+  15 on they leave the Video empty. The version is the root SWF's, but an AVM1
+  movie's own inside an AS3 one (`keepsPicture`, `pictures.ts`).
 - `videoWidth` of a Video that no stream is attached to is that of the last
   picture it showed.
 

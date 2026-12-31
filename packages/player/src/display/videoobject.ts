@@ -142,7 +142,12 @@ export class VideoObject extends DisplayObject {
       this.lastSize = { width, height };
     }
 
-    const still = keeps ? (live ? (camera as VideoSource).snapshot() : this.still) : null;
+    let still: VideoSource | null = null;
+    // A source that has a picture already, the same one again too, shows that.
+    if (keeps && !source?.picture) {
+      still = live ? (camera as VideoSource).snapshot() : this.still;
+    }
+
     this.source = source;
     this.still = still;
     this.blank ||= live && !keeps && this.stream !== null;
@@ -197,6 +202,11 @@ export class VideoObject extends DisplayObject {
   }
 
   override pixelsChanged(disposed: boolean): void {
+    if (this.live) {
+      // What is attached has its first picture: the last one before it is done with.
+      this.still = null;
+    }
+
     let hidden: DisplayObject | null = null;
     for (let object: DisplayObject | null = this; object; object = object.parent) {
       if (object.maskOf || object.clipDepth > 0 || disposed) {

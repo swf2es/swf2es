@@ -9,7 +9,10 @@ import {
   Streams,
   type StreamsHost,
 } from "../../../../../packages/player/dist/media/stream/streams.js";
-import { VideoSource } from "../../../../../packages/player/dist/media/video.js";
+import {
+  type DecodedPicture,
+  VideoSource,
+} from "../../../../../packages/player/dist/media/video.js";
 import { streamFile } from "../../../../stream-media.ts";
 import { Stage } from "./stage.ts";
 
@@ -145,6 +148,43 @@ test("a stream shows in the Video it was attached to last", () => {
   streams.attach(first, source, object);
   first.source = new VideoSource();
   assert.equal(first.playedBy, null);
+});
+
+test("a Video has the picture before only until the next stream's first", () => {
+  const streams = streamsOf({ swfVersion: 8 });
+  const video = new VideoObject();
+  const picture = (shade: number) => ({
+    width: 1,
+    height: 1,
+    pixels: new Uint8Array(4).fill(shade),
+  });
+  const seen = () => (video.picture as DecodedPicture | null)?.pixels[0];
+  const [first, second] = [new VideoSource(), new VideoSource()];
+  const { snapshot } = first;
+  let taken = 0;
+  first.snapshot = function (this: VideoSource) {
+    taken++;
+    return snapshot.call(this);
+  };
+
+  streams.attach(video, first, null);
+  first.publish(picture(1));
+  streams.attach(video, first, null);
+  assert.deepEqual([seen(), taken], [1, 0], "the same again");
+  streams.attach(video, second, null);
+  streams.attach(video, second, null);
+  assert.deepEqual([seen(), taken], [1, 1]);
+  second.publish(picture(2));
+  assert.equal(seen(), 2);
+  second.publish(null);
+  assert.equal(seen(), undefined);
+
+  // One that has a picture as it is attached is shown at once.
+  second.publish(picture(3));
+  streams.attach(video, first, null);
+  assert.deepEqual([seen(), taken], [1, 1]);
+  first.publish(null);
+  assert.equal(seen(), undefined);
 });
 
 test("up to SWF 14 a file's picture stays until the next one's first, without its size", async () => {
