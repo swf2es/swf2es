@@ -99,7 +99,8 @@ export function netStreamClass(set: Builtins, movie: Avm1): avm1.Avm1Function {
     method(name, flags, () => {});
   }
 
-  method("play", 0, ({ stream, plays, checkPolicyFile }, [file]) => {
+  method("play", 0, (state, [file]) => {
+    const { plays, checkPolicyFile } = state;
     // A name alone is played: whatever else is given is passed over, a String object too.
     if (typeof file !== "string" || !plays) {
       return;
@@ -110,7 +111,7 @@ export function netStreamClass(set: Builtins, movie: Avm1): avm1.Avm1Function {
       movie.net.policyFile(resolve(url, "/crossdomain.xml"));
     }
 
-    stream.play(url);
+    streams.play(state, url);
   });
   method("pause", 0, ({ stream }, [pause]) => {
     switch (pause) {

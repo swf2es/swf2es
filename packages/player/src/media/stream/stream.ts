@@ -375,6 +375,11 @@ export class NetStream {
     };
   }
 
+  /** Whether it has played nothing yet, or was closed. */
+  get idle(): boolean {
+    return this.state === "idle";
+  }
+
   /** Whether nothing happens until it is asked for something: it need not be looked at. */
   get resting(): boolean {
     if (this.target !== null || this.rest || this.unplayable || this.state === "opening") {

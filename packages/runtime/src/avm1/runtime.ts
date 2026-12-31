@@ -584,7 +584,7 @@ function operations(version: number): Operations {
         const p = name >= 0 && name < object.elems.length ? object.elems[name] : undefined;
         if (p !== undefined && p.get === null && (p.flags & (READ_ONLY | VERSION_BITS)) === 0) {
           p.value = value;
-          hold(p, value);
+          hold(object, p, value);
           return;
         }
       }

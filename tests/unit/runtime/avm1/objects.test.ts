@@ -223,27 +223,41 @@ test("where an array keeps its elements changes nothing a script sees", () => {
 });
 
 test("a tracked object knows when no property has it, one of an object that is gone counted out", () => {
-  const [tracked, clip, other, list] = [new Avm1Object(), new Avm1Object(), array(), array()];
-  trackHolders(tracked);
+  const [clip, other, more] = [new Avm1Object(), new Avm1Object(), new Avm1Object()];
+  const [tracked, second] = [new Avm1Object(), new Avm1Object()];
+  const all = () => true;
+  trackHolders(tracked, rt.shared);
+  trackHolders(second, rt.shared);
   assert.equal(dropped(tracked), false, "never stored");
 
   set(clip, "o", tracked);
-  set(other, 0, tracked);
-  set(other, 0, null);
+  set(other, "p", tracked);
+  set(other, "p", null);
   assert.equal(dropped(tracked), false);
-  letGo(list, tracked);
-  letGo(other, tracked);
-  assert.equal(dropped(tracked), false, "they have it not");
-  letGo(clip, tracked);
-  assert.equal(dropped(tracked), true);
+  assert.equal(letGo(other, all), false, "it has it not");
+  assert.equal(dropped(tracked), false);
+  set(clip, "s", second);
+  assert.equal(
+    letGo(clip, (o) => o === tracked),
+    true,
+  );
+  assert.deepEqual([dropped(tracked), dropped(second)], [true, false], "one of two");
 
   // Stored again, in the same property too.
   set(clip, "o", tracked);
   assert.equal(dropped(tracked), false);
-  set(list, 3, tracked);
-  letGo(clip, tracked);
-  assert.equal(dropped(tracked), false);
-  letGo(list, tracked);
+  set(more, "o", tracked);
+  letGo(clip, all);
+  assert.deepEqual([dropped(tracked), dropped(second)], [false, true]);
+  letGo(more, all);
   assert.equal(dropped(tracked), true);
-  letGo(clip, new Avm1Object());
+
+  // An array's elements hold it as properties do, however they are set.
+  const list = array();
+  call(list, "push", tracked);
+  assert.equal(dropped(tracked), false);
+  call(list, "pop");
+  assert.equal(dropped(tracked), true);
+  rt.realm.newArray([1, tracked], 8);
+  assert.equal(dropped(tracked), false);
 });

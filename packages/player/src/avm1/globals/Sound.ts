@@ -133,7 +133,7 @@ export function soundClass(realm: avm1.Realm, host: SoundClassHost): Obj {
         offset: 0,
         position: 0,
       });
-      avm1.trackHolders(self);
+      avm1.trackHolders(self, realm.shared);
       return self;
     },
     () => undefined,

@@ -1997,9 +1997,10 @@ Player 32). A Sound that a script stored and that is in no property any
 more, each set to something else or deleted, hears no `onSoundComplete`:
 Flash counts references and has freed it, so that a movie that keeps its
 Sounds by name may replace one as it plays, its handler not stopping the
-new one. The runtime notes for a Sound alone which properties it was
-stored in (`trackHolders`), and one whose holder is itself out of reach,
-which Flash frees too, is still told. Other
+new one. The runtime notes for a Sound and a NetConnection alone what they
+were stored in (`holders.ts`; ["Streams"](#streams) tells what counts), and
+one whose holder is itself out of reach, which Flash frees too, is still told.
+Other
 sounds play on and complete (adl): the parent's Sound on the clip a load
 fills, through the load, a failed one, the unload and the clip's removal;
 one on a clip of a movie's own that it removes, or that unloadMovie
@@ -3072,21 +3073,38 @@ connection lets it:
 - Flash counts the references to a `NetConnection`, and with the last one its
   streams are closed. So a stream in `_global` stops as the clip whose
   variable had its connection is unloaded. Here the properties that hold a
-  connection are followed (`trackHolders`, `letGo`): set to something else,
-  deleted, or gone with their clip.
-- One in a cycle, a closure or an array that lives on keeps its streams
-  playing past the clip's unload, in Flash and here.
+  connection are followed (`holders.ts` in the runtime, which `Sound` uses
+  too): set to something else, deleted, or gone with their clip.
+- A function's variables and parameters hold a connection only once the
+  function made another function, or ran a `with`: Flash then keeps them all,
+  for good. What it has in a register is never held. A function
+  holds the `this` of the one it was made in too, if DefineFunction made that,
+  as up to SWF 6.
+- `setInterval`'s and `setTimeout`'s arguments hold one until the timer is
+  over, `watch`'s user data until the name is watched with another, even once
+  unwatched.
+- One in a cycle or an array that lives on keeps its streams playing past the
+  clip's unload, in Flash and here.
+- A stream that played nothing as its connection went, or was closed, can still
+  play.
 - `close()` of the connection leaves its streams playing.
-- An AS3 Loader's `unloadAndStop`, a script that ran too long and the
-  player's `destroy` end every stream of the movie.
+- A movie whose own script ran too long has its actions disabled, but its
+  streams play on. An AS3 Loader's `unloadAndStop`, an AS3 script that ran too
+  long and the player's `destroy` end them.
 
 What differs from Flash:
 
 - A connection that was never stored, only had in a local variable of a
   function, is gone in Flash as the function returns, and its stream with it.
   Here it plays on, as that cannot be told from a function still running.
-- One in a plain object that only the unloaded clip had goes with that object,
-  when the browser collects it, not at once.
+- Where Flash closes a stream at once because what held its connection is itself
+  gone, it plays on here for as long as a script has the stream: a connection
+  in a plain object that only the unloaded clip had, one in the variables of a
+  function whose inner function never left it, and one passed to a function
+  that reads its `arguments`.
+- Streams go by the real clock, the timers by the time the host gives
+  `advance`. If the host stops calling it, a stream's `time` jumps ahead as it
+  goes on, and an interval fires once.
 - A Video whose stream is taken off as it plays shows the picture it had. Flash
   shows the next one, which it has decoded already.
 

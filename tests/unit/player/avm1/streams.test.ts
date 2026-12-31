@@ -156,6 +156,97 @@ var after = function(f) { frame = 0; onEnterFrame = function() { frame++; if (fr
   }
 });
 
+test("a function's variables hold a connection once a function or a with was made in it", async () => {
+  // Each as Flash Player 32 has it in SWF 6 to 9, `open` a clip's method that has the connection
+  // on the clip too. The clip goes at the seventh frame; `then` runs at the 15th.
+  const START = `createEmptyMovieClip("m", 1); one = function() { return 1; };
+var after = function(f, g) { frame = 0; onEnterFrame = function() { frame++; if (frame == 7) { f(); } if (frame == 15) { g(); } }; };
+use = function(c) { start(c); }; useKept = function(c) { start(c); kept = function() {}; };
+start = function(c) { ns = new NetStream(c); ns.play("long.flv"); };
+`;
+  const own = "var c = connect(); this.nc = c; start(c);";
+  const nc = "this.nc = connect(); start(this.nc);";
+  const cases: [stops: [number, number], open: string, then?: string, versions?: number[]][] = [
+    [[1, 1], own],
+    [[0, 0], `${own} ns.onStatus = function() {};`],
+    [[0, 0], `kept = function() {}; ${own}`],
+    [[0, 0], `${own} this.f = function() { return c; };`],
+    [[0, 0], `${own} kept = function() {};`, "delete kept;"],
+    [[0, 1], `${own} kept = function() { c = null; };`, "kept();"],
+    [[0, 0], "var c; kept = function() { c = connect(); }; kept(); this.nc = c; start(c);"],
+    // From SWF 7 these variables are in registers, which nothing keeps.
+    [[0, 0], `with (_root) { x = 1; } ${own}`, "", [6]],
+    [[0, 0], `${own} with (_root) { x = 1; }`, "", [6]],
+    [[1, 1], `${own} with (_root) { x = 1; }`, "", [8]],
+    [[1, 1], "this.nc = connect(); use(this.nc);"],
+    [[0, 0], "this.nc = connect(); useKept(this.nc);"],
+    // A function holds the `this` of the DefineFunction it was made in, as up to SWF 6, too.
+    [[1, 1], `${nc} this.nc.f = function() { this.x = 1; }; this.nc.f();`],
+    [[0, 0], `${nc} this.nc.f = function() { kept = function() {}; }; this.nc.f();`, "", [6]],
+    [[1, 1], `${nc} this.nc.f = function() { kept = function() {}; }; this.nc.f();`, "", [8]],
+    [[0, 1], `${nc} i = setInterval(one, 99999, this.nc);`, "clearInterval(i);"],
+    [[0, 1], `${nc} setTimeout(one, 720, this.nc);`],
+    [[1, 1], `${nc} setInterval(this.nc, "no", 99999);`],
+    [[0, 0], `${nc} o = {}; o.watch("a", one, this.nc);`, `o.unwatch("a");`],
+    [[0, 1], `${nc} o = {}; o.watch("a", one, this.nc);`, `o.watch("a", one, 1);`],
+  ];
+  for (const [stops, open, then = "", versions = [6, 8]] of cases) {
+    for (const version of versions) {
+      const { audio, log } = device();
+      const played = await run(
+        `${START}m.open = function() { ${open} }; m.open(); after(function() { m.removeMovieClip(); }, function() { ${then} });`,
+        { audio, version },
+      );
+      // At the look after the clip went.
+      await played.tick(9);
+      const first = counts(log)[1];
+      await played.tick(17);
+      const [started, last] = counts(log);
+      assert.deepEqual([started, first, last], [1, ...stops], `${version}: ${open} ${then}`);
+      played.player.destroy();
+    }
+  }
+});
+
+test("a stream that played nothing as its connection went plays without it", async () => {
+  const START = `after = function(f, g) { frame = 0; onEnterFrame = function() { frame++; if (frame == 5) { f(); } if (frame == 10) { g(); } }; };
+c = connect(); ns = new NetStream(c); createEmptyMovieClip("m", 1); go = function() { ns.play("long.flv"); };
+`;
+  const cases: [started: number, stopped: number, source: string][] = [
+    [1, 0, "after(function() { c = null; }, go);"],
+    [1, 0, "m.nc = c; c = null; after(function() { m.removeMovieClip(); }, go);"],
+    [2, 1, "go(); after(function() { ns.close(); c = null; }, go);"],
+    // What plays as it goes is closed, whatever it was about to play.
+    [1, 1, 'go(); after(function() { c = null; ns.play("both.flv"); }, null);'],
+  ];
+  for (const [started, stopped, source] of cases) {
+    const { audio, log } = device();
+    const played = await run(START + source, { audio });
+    await played.tick(24);
+    assert.deepEqual(counts(log), [started, stopped], source);
+    played.player.destroy();
+  }
+});
+
+test("streams play on past a limit that disables the movie's actions", async () => {
+  const { audio, log } = device();
+  const played = await run(
+    `ns = open(""); v.attachVideo(ns); ns.play("long.flv"); more = function() { more(); };
+frame = 0; onEnterFrame = function() { frame++; trace(frame); if (frame == 6) { more(); } };`,
+    { audio, placed: [w.videoStream(1, 32, 16), w.place({ character: 1, depth: 1, name: "v" })] },
+  );
+  await played.tick(8);
+  const lines = take(played);
+  assert.equal(lines.at(-1), "6");
+  const video = played.player.root.children[0] as VideoObject;
+  const shown = video.attached?.version ?? 0;
+  await played.tick(20);
+  assert.deepEqual(take(played), []);
+  assert.deepEqual(counts(log), [1, 0]);
+  assert.ok(video.attached && video.attached.version > shown + 5);
+  played.player.destroy();
+});
+
 /** What nothing refers to, collected: V8 may want more than one go at it, each in a turn of its own. */
 async function collected(): Promise<void> {
   for (let i = 0; i < 4; i++) {

@@ -44,6 +44,8 @@ export class Avm1Streams {
   private readonly byStream = new WeakMap<NetStream, WeakRef<State>>();
   /** Where the stream attached to each clip sounds. */
   private readonly clips = new WeakMap<MovieClip, Place>();
+  /** The NetConnections made, null before the first: most movies have none. */
+  private connections: WeakSet<Obj> | null = null;
   /** When the connections are asked for next. */
   private asks = 0;
   /** Whether this look told a script anything. */
@@ -97,9 +99,24 @@ export class Avm1Streams {
     return true;
   }
 
+  /**
+   * NetStream.play: the last reference to a connection closes what plays
+   * then, so that a stream which played nothing as it went plays without it
+   * (Flash Player 32).
+   */
+  play(state: State, url: string): void {
+    if (state.stream.idle && state.connection && avm1.dropped(state.connection)) {
+      state.connection = null;
+    }
+
+    state.stream.play(url);
+  }
+
   /** `connection` was made: from now on it is known whether scripts have it. It may take another's place. */
   connected(connection: Obj): void {
-    avm1.trackHolders(connection);
+    avm1.trackHolders(connection, this.movie.rt.shared);
+    this.connections ??= new WeakSet();
+    this.connections.add(connection);
     this.asks = 0;
   }
 
@@ -139,20 +156,12 @@ export class Avm1Streams {
     }
   }
 
-  /** `d` is unloaded, and its variables with it. */
+  /** `d` is unloaded, and its variables with it: the connections among them are asked for at once. */
   unloaded(d: DisplayObject): void {
-    if (this.all.size === 0 || d.avm1 === null) {
-      return;
+    const { connections } = this;
+    if (connections !== null && d.avm1 !== null && avm1.letGo(d.avm1, (o) => connections.has(o))) {
+      this.asks = 0;
     }
-
-    for (const stream of this.all) {
-      const connection = this.byStream.get(stream)?.deref()?.connection;
-      if (connection) {
-        avm1.letGo(d.avm1, connection);
-      }
-    }
-
-    this.asks = 0;
   }
 
   /** The movie stops: every stream ends, its fetch, its sound and its decoder with it. */
