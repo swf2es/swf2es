@@ -12,23 +12,34 @@ export class Streams {
   /** They and those that rest but hold a decoder, as while paused, each with the SWF that made it. */
   private readonly owners = new Map<NetStream, Library | null>();
 
+  /** `now`: the player's clock. `failed` hears of an error of one stream, which stops neither the others nor the player. */
+  constructor(
+    private readonly now: () => number,
+    private readonly failed: (error: unknown) => void,
+  ) {}
+
   /** `stream`, of `owner`'s scripts, is to be looked at until it rests. */
   wake(stream: NetStream, owner: Library | null): void {
     this.awake.add(stream);
     this.owners.set(stream, owner);
   }
 
-  /** Each has its look, at `now` by the player's clock. */
-  look(now: () => number): void {
+  /** Each has its look. */
+  look(): void {
     if (this.awake.size === 0) {
       return;
     }
 
-    const time = now();
+    const now = this.now();
     for (const stream of [...this.awake]) {
       // One before it may have ended it, by unloading its SWF.
       if (this.awake.has(stream)) {
-        stream.look(time);
+        try {
+          stream.look(now);
+        } catch (error) {
+          this.failed(error);
+        }
+
         if (stream.resting) {
           this.awake.delete(stream);
           if (!stream.holding) {

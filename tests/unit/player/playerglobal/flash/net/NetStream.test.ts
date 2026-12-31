@@ -38,6 +38,9 @@ const cue = (time: number, name: string, ...values: Parameters<typeof scriptTag>
   tag: scriptTag(time, name, ...values),
 });
 
+/** 100,000 arrays of AMF0, each the one before's only element. */
+const ARRAYS = Array.from({ length: 500_000 }, (_, i) => [0x0a, 0, 0, 0, 1][i % 5]);
+
 /** What a stream may ask for. */
 const FILES: Record<string, Uint8Array> = {
   "both.flv": streamFile({ video: 1000, sound: 1100 }),
@@ -62,6 +65,12 @@ const FILES: Record<string, Uint8Array> = {
     // An object whose second value is cut.
     flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
     videoTag(0, numbered(1)),
+  ]),
+  // An array in an array, and so on, deeper than any stack.
+  "deep.flv": flv([
+    flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), ...ARRAYS]),
+    videoTag(0, numbered(1)),
+    scriptTag(0, "onFoo", 1),
   ]),
   "page.html": new TextEncoder().encode("<html>Not here</html>"),
 };
@@ -164,7 +173,8 @@ log(ns.info.resourceName, ns.info.metaData); ns.play("both.flv");
 after(10, function():void { var i:NetStreamInfo = ns.info; log(i.resourceName, i.metaData.width, i.audioBufferByteLength, i.videoBufferByteLength > 0, i.audioBufferLength.toFixed(1), i.videoBufferLength.toFixed(1), i.playbackBytesPerSecond > 0, i.droppedFrames, i.isLive, i is NetStreamInfo); log(ns.videoCodec, ns.audioCodec, ns.bytesLoaded, ns.bytesTotal, ns.decodedFrames); });
 after(30, function():void { ns.close(); log(ns.info.resourceName, ns.info.metaData, ns.videoCodec, ns.audioCodec); });`,
   Data: `var ns:NetStream = open(["onMetaData", "onXMPData", "onCuePoint", "onFoo", "onStatus", "onOdd"]); ns.play("cues.flv");
-after(25, function():void { ns.play("broken.flv"); });`,
+after(25, function():void { ns.play("broken.flv"); });
+after(30, function():void { ns.play("deep.flv"); });`,
   Frames: `var ns:NetStream = open(); addEventListener("exitFrame", function(e:Event):void { log("exit"); });
 ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Start") { ns.pause(); log("after pause"); ns.resume(); } });
 after(3, function():void { log("play"); ns.play("both.flv"); log("played"); });
@@ -537,6 +547,8 @@ test("script tags come at their time with their values, onStatus not, a broken o
       told[1].replace(/^\d+ /, ""),
       'onFoo [1,"two",null,true]',
       "onOdd []",
+      "onOdd []",
+      "onFoo [1]",
     ],
   );
   assert.match(told[1], /^\d+ onCuePoint \[\{.*"name":"a".*\}\]$/);

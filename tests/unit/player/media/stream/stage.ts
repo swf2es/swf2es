@@ -46,7 +46,17 @@ export class Stage {
   readonly infos: Record<string, unknown>[] = [];
   readonly warnings: string[] = [];
   readonly answers: Answer[] = [];
-  readonly streams = new Streams();
+  /** Whether the streams asked for the time, as they do where one of them is awake. */
+  private asked = false;
+  readonly streams = new Streams(
+    () => {
+      this.asked = true;
+      return this.now;
+    },
+    (error) => {
+      throw error;
+    },
+  );
   readonly stream: NetStream;
   /** Called with each event, in its handler. */
   on: (event: string) => void = () => {};
@@ -130,7 +140,7 @@ export class Stage {
       const before = this.now;
       this.now = Math.min(end, before + every);
       this.onTime(this.now - before);
-      this.streams.look(() => this.now);
+      this.streams.look();
     }
 
     return this;
@@ -149,11 +159,8 @@ export class Stage {
 
   /** Whether the stream is still looked at. */
   get awake(): boolean {
-    let looked = false;
-    this.streams.look(() => {
-      looked = true;
-      return this.now;
-    });
-    return looked;
+    this.asked = false;
+    this.streams.look();
+    return this.asked;
   }
 }

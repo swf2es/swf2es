@@ -148,9 +148,8 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         args.push(reader.value());
       }
     } catch (error) {
-      if (error instanceof Error) {
-        throw error;
-      }
+      // One nested too deep to be read is broken too; an error of the player's own is thrown on.
+      s.rt.caught(error);
     }
 
     return args;

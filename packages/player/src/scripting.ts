@@ -173,7 +173,10 @@ export class Scripting {
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
   /** The NetStreams that play, looked at between frames. */
-  readonly streams = new Streams();
+  readonly streams = new Streams(
+    () => this.timers.current(),
+    (error) => this.reportUncaught(error),
+  );
   /** The system's clipboard as scripts see it, and when they may read or write it. */
   readonly clipboard: Clipboard;
   /** flash.system's workers: this VM's own, and those it started on the host's threads. */
@@ -840,7 +843,7 @@ export class Scripting {
 
   /** Between frames: each NetStream goes on to now, and tells its events. */
   lookAtStreams(): void {
-    this.streams.look(() => this.timers.current());
+    this.streams.look();
   }
 
   /**
