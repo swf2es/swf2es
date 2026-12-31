@@ -552,6 +552,8 @@ export class Pictures {
       indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
       flat: true,
     });
+    // As long as its picture, which is shown again after any while (forget).
+    view.geometries.idleFor(p.geometry.id, Number.POSITIVE_INFINITY);
   }
 
   /**
