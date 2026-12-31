@@ -69,6 +69,8 @@ export const FILL_TEXTURES = 8;
  */
 export const FILL_SLOT = 24;
 export const SNAP_BIT = 1 << 28;
+/** Set where the draw is added to what is below (SceneList.draw's ADD), in programs told of such. */
+export const ADDED_BIT = 1 << 29;
 
 /** The texture unit a mesh's texture is bound to, and textures are uploaded on; the rows are on 0. */
 export const TEXTURE_UNIT = 1;
@@ -94,6 +96,11 @@ export const TABLE_UNIT = MERGED_UNIT + 1;
  * stage's pixel (TARGET_TEXEL).
  */
 const STAGE_TEXEL = 16;
+/**
+ * The bit of vSlot past that one, in programs with `added` alone: the fill is added to what is
+ * below, premultiplied and with no alpha of its own, under the blending of the fills beside it.
+ */
+const ADDED_FILL = 32;
 if (FILL_TEXTURES >= STAGE_TEXEL) {
   throw new Error("the fill textures' slots run into vSlot's stage texel bit");
 }
@@ -127,6 +134,7 @@ export const fillVertex = (
   merged = multi,
   stage = false,
   radial = false,
+  added = false,
 ) => `#version 300 es
 ${multi ? "#extension GL_ANGLE_multi_draw : require" : ""}
 precision highp float;
@@ -149,6 +157,7 @@ void main(void) {
   int draw = ${merged ? `aDraw >= 0 ? texelFetch(uMergedRows, ivec2(aDraw & ${MERGED_LINE - 1}, aDraw >> ${Math.log2(MERGED_LINE)}), 0).r : ` : ""}${multi ? `texelFetch(uRunTable, ivec2((uRunBase + gl_DrawID) & ${RUN_MOST - 1}, (uRunBase + gl_DrawID) >> ${Math.log2(RUN_MOST)}), 0).r` : "uRow"};
   int row = draw & ${(1 << FILL_SLOT) - 1};
   vSlot = (draw >> ${FILL_SLOT}) & 15;
+${added ? `  vSlot |= (draw & ${ADDED_BIT}) != 0 ? ${ADDED_FILL} : 0;` : ""}
   ivec2 at = ivec2((row & ${ROWS_A_LINE - 1}) * ${ROW_TEXELS}, row >> ${Math.log2(ROWS_A_LINE)});
   vec4 m = texelFetch(uRows, at, 0);
   vec4 t = texelFetch(uRows, at + ivec2(1, 0), 0);
@@ -262,7 +271,7 @@ const radialAt = `    if (vRadial.x > 0.0) {
  * own as Flash finds it (radialFillFragment). With `stage`, the stage fill
  * program's (stageFillFragment).
  */
-const fillFragmentOf = (stage: boolean, radial: boolean) => `#version 300 es
+const fillFragmentOf = (stage: boolean, radial: boolean, added = false) => `#version 300 es
 precision highp float;
 in vec4 vColor;
 in vec2 vTexel;
@@ -287,7 +296,9 @@ ${
   }
 
   switch (vSlot & ${STAGE_TEXEL - 1}) {`
-    : "  switch (vSlot) {"
+    : added
+      ? `  switch (vSlot & ${ADDED_FILL - 1}) {`
+      : "  switch (vSlot) {"
 }
 ${slotTexel}
   }
@@ -299,7 +310,7 @@ ${radial ? radialPlace : ""}
 
 void main(void) {
   vec4 straight = vColor;
-  if (${stage ? `(vSlot & ${STAGE_TEXEL - 1})` : "vSlot"} != 0) {
+  if (${stage ? `(vSlot & ${STAGE_TEXEL - 1})` : added ? `(vSlot & ${ADDED_FILL - 1})` : "vSlot"} != 0) {
     vec2 at = vTexel;
 ${radial ? radialAt : ""}
     vec4 t = texel(at);
@@ -312,7 +323,7 @@ ${radial ? radialAt : ""}
   }
 
   vec4 c = clamp(straight * vMul + vAdd, 0.0, 1.0);
-  finalColor = vec4(c.rgb * c.a, c.a);
+  finalColor = vec4(c.rgb * c.a, ${added ? `vSlot >= ${ADDED_FILL} ? 0.0 : c.a` : "c.a"});
 }
 `;
 
@@ -331,6 +342,10 @@ export const fillFragment = fillFragmentOf(false, false);
  * gradient's texel at the fragment's place.
  */
 export const radialFillFragment = fillFragmentOf(false, true);
+
+/** fillFragment and radialFillFragment for a backend that takes added draws (ADDED_BIT). */
+export const addedFillFragment = fillFragmentOf(false, false, true);
+export const radialAddedFillFragment = fillFragmentOf(false, true, true);
 
 /**
  * The stage fill program's, for a fill some of whose texels are the

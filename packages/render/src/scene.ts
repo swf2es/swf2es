@@ -291,7 +291,16 @@ export class SceneList {
     this.open.length = 0;
   }
 
-  /** A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. */
+  /** Whether what is drawn now is drawn in a layer, not onto the target itself. */
+  get inLayer(): boolean {
+    return this.open.length > 0;
+  }
+
+  /**
+   * A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. Onto a
+   * target opaque throughout, a flat one (GeometryData.flat) may be drawn in ADD, MULTIPLY or
+   * SCREEN too, by GL's blending alone (readsBelow): ADD among NORMAL's, in one run.
+   */
   draw(geometry: number, row: number, blend: number, texture = -1, sampler = 0): void {
     this.push(DRAW, geometry, row, blend, texture, sampler);
   }
