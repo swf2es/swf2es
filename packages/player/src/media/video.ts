@@ -33,6 +33,17 @@ export class VideoSource {
   private cpu: BitmapStore | null = null;
   private cpuVersion = -1;
   readonly views = new Set<WeakRef<VideoView>>();
+  /** The size its file told, which it has until its first picture; null for none. */
+  declared: { width: number; height: number } | null = null;
+
+  /** Its size as scripts see it, 0 for none yet. */
+  get width(): number {
+    return (this.current ?? this.declared)?.width ?? 0;
+  }
+
+  get height(): number {
+    return (this.current ?? this.declared)?.height ?? 0;
+  }
 
   get picture(): VideoPicture | DecodedPicture | null {
     return this.current;

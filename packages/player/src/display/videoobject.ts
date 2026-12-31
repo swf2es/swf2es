@@ -10,6 +10,8 @@ export class VideoObject extends DisplayObject {
   boxHeight = 240;
   private smooth = false;
   private camera: VideoSource | null = null;
+  /** What scripts have of the stream attached, which lives as long as this shows it; null for none. */
+  playedBy: object | null = null;
   private clearedVersion = -1;
   /** The stream whose frames its places pick, by their ratio; null for a box without any. */
   private stream: VideoCharacter | null = null;
@@ -89,6 +91,7 @@ export class VideoObject extends DisplayObject {
   set source(source: VideoSource | null) {
     this.camera?.views.delete(this.ref);
     this.camera = source;
+    this.playedBy = null;
     source?.views.add(this.ref);
 
     // Only placements with an image can need redrawing when another sets smoothing.

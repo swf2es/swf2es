@@ -1,12 +1,14 @@
-// The player's cases of video in the SWF itself (cases.ts): DefineVideoStream
-// and VideoFrame. The streams are videos/'s (videos/README.md). In `lit`,
-// frame n lights macroblock n of 80 by 48 pixels, but for the key frames,
+// The player's cases of video (cases.ts): in the SWF itself, DefineVideoStream
+// and VideoFrame, and in FLV files a NetStream plays. The streams are
+// videos/'s (videos/README.md). In `lit`, frame n lights macroblock n of 80 by 48 pixels, but for the key frames,
 // 0 and 5, which light all up to their own: what is lit tells which frames
 // were decoded.
+import { flv } from "../../flv-writer.ts";
+import { scriptTag, videoTag } from "../../stream-media.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import { type VideoFile, videoClip, videoFile, videoTags } from "../videos.ts";
-import { as1, type PlayerCase, square } from "./common.ts";
+import { as1, bare, type PlayerCase, square } from "./common.ts";
 
 const LIT = videoFile("lit");
 const SORENSON = videoFile("sorenson");
@@ -534,7 +536,32 @@ const LIMITED = 12;
 /** And of those drawn larger, smoothed: here the stage has several samples a pixel, in Flash one. */
 const ENLARGED = 14;
 
+/** A Sorenson stream as an FLV whose picture i comes at `times[i]` ms; 0 and 5 are its key frames. */
+const streamed = ({ frames }: VideoFile, times: number[]): Uint8Array =>
+  flv([
+    scriptTag(0, "onMetaData", { duration: 10 }),
+    ...times.map((time, i) => videoTag(time, frames[i], { key: i === 0 || i === 5 })),
+  ]);
+/** Picture 4 is there from 0.8 s to 4 s, where a key frame is. */
+const HELD = [0, 40, 80, 120, 800, 4000, 4040, 4080, 9000];
+
 export const videoCases: PlayerCase[] = [
+  {
+    name: "streamed-video",
+    build: (compile) => bare(compile("StreamedVideo"), 1, "StreamedVideo", 560, 160),
+    files: {
+      "stream-held.flv": streamed(LIT, HELD),
+      "stream-short.flv": streamed(
+        LIT,
+        upTo(12).map((i) => i * 40),
+      ),
+      "stream-coded.flv": streamed(SORENSON, HELD),
+    },
+    frames: 40,
+    capture: [39],
+    tolerance: ENLARGED,
+    maxOutliers: 0,
+  },
   {
     name: "embedded-video",
     build: scriptedVideos,

@@ -25,7 +25,8 @@ const responses = new Map<number, (response: NetworkResponse) => void>();
  * Those told of as they come: who hears of it, and its body so far, held
  * at twice its size at most: in one buffer of the length told (up to a
  * bound until more comes), or as its pieces, joined once at the end, where
- * none was told or more came, as player's responseBytes holds it.
+ * none was told or more came, as player's responseBytes holds it; not at
+ * all where the pieces are all that is asked for.
  */
 interface Stream {
   progress: NetworkProgress;
@@ -51,13 +52,19 @@ ipcRenderer.on("net:open", (_event, id: number, head: Omit<NetworkResponse, "byt
   const stream = streams.get(id);
   if (stream) {
     stream.declared = Number(total) || 0;
-    stream.buffer = stream.declared > 0 ? new Uint8Array(Math.min(stream.declared, CAP)) : null;
+    const gathers = stream.declared > 0 && !stream.progress.piecesOnly;
+    stream.buffer = gathers ? new Uint8Array(Math.min(stream.declared, CAP)) : null;
     stream.progress.open(head, Number(total));
   }
 });
 ipcRenderer.on("net:data", (_event, id: number, chunk: Uint8Array) => {
   const stream = streams.get(id);
   if (!stream) {
+    return;
+  }
+
+  if (stream.progress.piecesOnly) {
+    stream.progress.data(chunk);
     return;
   }
 

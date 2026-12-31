@@ -156,8 +156,8 @@
   SharedObject that `avm1/shared_object#reload` starts from. Flash Player 32
   writes those files byte for byte in UTC, the zone a date's offset is
   written in, so these tests play in UTC. The frames
-  Flash drew are the oracle's matter (above), and a test needing audio,
-  video or a default font is ignored, as the collector marks it. A test's
+  Flash drew are the oracle's matter (above), and a test needing audio
+  or a default font is ignored, as the collector marks it. A test's
   `input.json`, the mouse, keys and text Ruffle's runner plays into it, is
   played as Ruffle plays it (`tests/player/replay.ts`): after each frame,
   the events up to the next `Wait`. A key's press sends its events and

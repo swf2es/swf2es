@@ -277,6 +277,9 @@ node tests/web/cdn.ts               # that folder served as a CDN serves it, fro
 node tests/web/jpegxr.ts            # large JPEG XR images decoded on Web Workers as the SWF plays on,
                               # and by the page where a policy refuses them or they fail, in Chrome
                               # (part of pnpm test)
+node tests/web/net-stream.ts        # an FLV with sound a NetStream plays in the web element: time,
+                              # pictures and what is heard in step, and the same where the browser
+                              # holds the sound until a click (part of pnpm test)
 pnpm --filter @swf2es/desktop fetch-electron   # Electron's binary, once; pnpm install skips it
 pnpm --filter @swf2es/desktop start [--trace] [file.swf]   # the desktop app (apps/desktop), which
                               # npm has as @swf2es/desktop (npx @swf2es/desktop file.swf);

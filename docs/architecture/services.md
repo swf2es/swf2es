@@ -634,7 +634,8 @@ an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
 CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
 A timeline's DefineVideoStream shows its own frames
 ([embedded video](bitmaps.md#embedded-video)), or, attached to one, a camera's.
-NetStream playback is still missing.
+A NetStream's file plays into the Video it is attached to
+([NetStream](bitmaps.md#netstream)).
 
 An optional `CaptureHost` provides Camera and Microphone devices, frames, mono PCM,
 and permission state. The browser host in `@swf2es/player-hosts` uses getUserMedia,

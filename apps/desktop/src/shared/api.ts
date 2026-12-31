@@ -232,6 +232,7 @@ export interface NetworkResponse {
 
 /** What the page hears of a response as it comes, as player's FetchProgress has it. */
 export interface NetworkProgress {
+  readonly piecesOnly?: boolean;
   open(head: Omit<NetworkResponse, "bytes">, total: number): void;
   data(chunk: Uint8Array): void;
 }

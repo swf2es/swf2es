@@ -573,6 +573,7 @@ export class Lifecycle {
         if (o.library && (o === display || o.loaderInfo)) {
           stopCameras(this.s, o.library);
           stopMicrophones(this.s, o.library);
+          this.s.streams.end(o.library);
         }
 
         for (const child of o.children) {

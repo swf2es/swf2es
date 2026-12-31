@@ -43,6 +43,7 @@ import { cases } from "../player/cases.ts";
 import { decodePng } from "../player/image.ts";
 import { libraryAbcs } from "../player/libraries.ts";
 import { compileScripts } from "../player/scripts.ts";
+import { streamFile } from "../stream-media.ts";
 import * as w from "../swf-writer.ts";
 import { type App, display, withApp as runApp } from "./app.ts";
 import { type TestProxy, testProxy } from "./proxy-server.ts";
@@ -205,7 +206,8 @@ async function socketSite(policy: ((port: number) => string) | null) {
  * comes: a remote SWF's Loader, URLLoader, URLStream and Sound, from its
  * own origin, which sends each body a piece every 60 ms, hear PROGRESS
  * several times, growing, before COMPLETE (tests/web's check, there through
- * the browser's fetch).
+ * the browser's fetch). And a NetStream's FLV plays to its end from its
+ * pieces alone.
  */
 async function progress(): Promise<void> {
   const swfBytes = w.swf({
@@ -231,6 +233,7 @@ async function progress(): Promise<void> {
     "/bin": new Uint8Array(16 * 1024).fill(65),
     "/text": new Uint8Array(16 * 1024).fill(66),
     "/mp3": new Uint8Array(readFileSync(new URL("../player/sounds/tone.mp3", import.meta.url))),
+    "/flv": streamFile({ video: 500 }),
   };
   const http = createHttpServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://x");
@@ -265,7 +268,7 @@ async function progress(): Promise<void> {
   await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
   try {
-    const url = `${origin}/progress.swf?base=${encodeURIComponent(origin)}`;
+    const url = `${origin}/progress.swf?base=${encodeURIComponent(origin)}&flv=/flv`;
     await withApp(both, [url], async ({ stdout, until }) => {
       await until("the loads' progress", () => stdout.includes("progress: done"));
       const lines = stdout.filter((l) => l.startsWith("progress: ")).map((l) => l.slice(10));
@@ -299,6 +302,13 @@ async function progress(): Promise<void> {
           `${kind}: bytesTotal ${total}, the last all that came`,
         );
       }
+
+      const { length } = bodies["/flv"];
+      const streamed = lines.find((l) => l.startsWith("netstream "));
+      assert.match(
+        `${streamed}`,
+        new RegExp(`^netstream NetStream\\.Play\\.Stop ${length} ${length} [1-9]`),
+      );
     });
   } finally {
     http.close();

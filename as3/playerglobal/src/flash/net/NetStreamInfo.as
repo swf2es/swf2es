@@ -8,8 +8,32 @@ package flash.net
 	{
 		public function NetStreamInfo(arg0:Number, arg1:Number, arg2:Number, arg3:Number, arg4:Number, arg5:Number, arg6:Number, arg7:Number, arg8:Number, arg9:Number, arg10:Number, arg11:Number, arg12:Number, arg13:Number, arg14:Number, arg15:Number, arg16:Number, arg17:Number, arg18:Number, arg19:Number, arg20:Object = null, arg21:Object = null, arg22:String = null, arg23:String = null, arg24:Boolean = true)
 		{
-			// Which argument is which of the fields below is Flash Player's own:
-			// not kept yet.
+			// Which argument is which was found by making one in Flash Player 32.
+			this._currentBytesPerSecond = arg0;
+			this._byteCount = arg1;
+			this._maxBytesPerSecond = arg2;
+			this._audioBytesPerSecond = arg3;
+			this._audioByteCount = arg4;
+			this._videoBytesPerSecond = arg5;
+			this._videoByteCount = arg6;
+			this._dataBytesPerSecond = arg7;
+			this._dataByteCount = arg8;
+			this._playbackBytesPerSecond = arg9;
+			this._droppedFrames = arg10;
+			this._audioBufferByteLength = arg11;
+			this._videoBufferByteLength = arg12;
+			this._dataBufferByteLength = arg13;
+			this._audioBufferLength = arg14;
+			this._videoBufferLength = arg15;
+			this._dataBufferLength = arg16;
+			this._SRTT = arg17;
+			this._audioLossRate = arg18;
+			this._videoLossRate = arg19;
+			this._metaData = arg20;
+			this._xmpData = arg21;
+			this._uri = arg22;
+			this._resourceName = arg23;
+			this._isLive = arg24;
 		}
 
 		private var _audioBufferByteLength:Number;
@@ -40,7 +64,31 @@ package flash.net
 
 		public function toString():String
 		{
-			return Object.prototype.toString.call(this);
+			return "currentBytesPerSecond=" + this._currentBytesPerSecond +
+				" byteCount=" + this._byteCount +
+				" maxBytesPerSecond=" + this._maxBytesPerSecond +
+				" audioBytesPerSecond=" + this._audioBytesPerSecond +
+				" audioByteCount=" + this._audioByteCount +
+				" videoBytesPerSecond=" + this._videoBytesPerSecond +
+				" videoByteCount=" + this._videoByteCount +
+				" dataBytesPerSecond=" + this._dataBytesPerSecond +
+				" dataByteCount=" + this._dataByteCount +
+				" playbackBytesPerSecond=" + this._playbackBytesPerSecond +
+				" droppedFrames=" + this._droppedFrames +
+				" audioBufferLength=" + this._audioBufferLength +
+				" videoBufferLength=" + this._videoBufferLength +
+				" dataBufferLength=" + this._dataBufferLength +
+				" audioBufferByteLength=" + this._audioBufferByteLength +
+				" videoBufferByteLength=" + this._videoBufferByteLength +
+				" dataBufferByteLength=" + this._dataBufferByteLength +
+				" srtt=" + this._SRTT +
+				" audioLossRate=" + this._audioLossRate +
+				" videoLossRate=" + this._videoLossRate +
+				" metaData=" + this._metaData +
+				" xmpData=" + this._xmpData +
+				" uri=" + this._uri +
+				" resourceName=" + this._resourceName +
+				" isLive=" + this._isLive;
 		}
 
 		public function get audioBufferByteLength():Number
