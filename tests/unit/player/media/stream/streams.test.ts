@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { VideoObject } from "../../../../../packages/player/dist/display/display.js";
 import type { Library } from "../../../../../packages/player/dist/display/timeline.js";
 import type { NetStream } from "../../../../../packages/player/dist/media/stream/stream.js";
 import { attachStream, Streams } from "../../../../../packages/player/dist/media/stream/streams.js";
 import { VideoSource } from "../../../../../packages/player/dist/media/video.js";
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
 
 /** A stream that says when it is looked at, and rests after `looks`, `holding` a decoder or not. */
 function fake(
@@ -81,14 +86,55 @@ test("streams are looked at while they do not rest, and end with the SWF that ma
   assert.deepEqual(errors, ["broken", "broken"]);
 });
 
+test("a stream whose object scripts have no more ends, playing or paused", async () => {
+  const log: string[] = [];
+  const streams = new Streams(
+    () => 1,
+    (error) => {
+      throw error;
+    },
+  );
+  const kept = {};
+  // In a function of its own, whose frame keeps nothing.
+  const drop = () => {
+    for (const [name, rests] of [["plays"], ["rests", 1]] as const) {
+      const stream = fake(name, log, rests, { holding: true });
+      streams.tie(stream, {});
+      streams.wake(stream, null);
+    }
+  };
+  drop();
+  const other = fake("other", log);
+  streams.tie(other, kept);
+  streams.wake(other, null);
+  streams.look();
+  assert.deepEqual(log.splice(0), ["plays at 1", "rests at 1", "other at 1"]);
+
+  for (let i = 0; i < 4; i++) {
+    gc();
+    await new Promise((done) => setTimeout(done, 5));
+  }
+  assert.deepEqual(log.splice(0).sort(), ["plays ends", "rests ends"]);
+  streams.look();
+  assert.deepEqual(log, ["other at 1"]);
+  assert.ok(kept);
+});
+
 test("a stream shows in the Video it was attached to last", () => {
   const source = new VideoSource();
   const [first, second] = [new VideoObject(), new VideoObject()];
-  attachStream(first, source);
-  attachStream(first, source);
-  assert.equal(first.source, source);
-  attachStream(second, source);
-  assert.deepEqual([first.source, second.source === source], [null, true]);
-  attachStream(second, null);
-  assert.equal(second.source, null);
+  const object = {};
+  attachStream(first, source, object);
+  attachStream(first, source, object);
+  assert.deepEqual([first.source === source, first.playedBy === object], [true, true]);
+  attachStream(second, source, object);
+  assert.deepEqual([first.source, first.playedBy], [null, null]);
+  assert.deepEqual([second.source === source, second.playedBy === object], [true, true]);
+  attachStream(second, null, null);
+  assert.deepEqual([second.source, second.playedBy], [null, null]);
+
+  // A camera's picture in its place lets go of it as well.
+  attachStream(first, source, object);
+  first.source = new VideoSource();
+  assert.equal(first.playedBy, null);
 });

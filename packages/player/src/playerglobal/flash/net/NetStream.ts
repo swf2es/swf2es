@@ -44,7 +44,8 @@ interface State {
   readonly stream: NetStream;
   readonly connection: AsObject;
   client: AsObject;
-  mix: SoundMix;
+  /** The transform of its sound: apart, for its sound to keep no more than that alive. */
+  readonly sound: { mix: SoundMix };
   /** The last onMetaData's argument, which NetStreamInfo tells while the file plays. */
   metaData: Value;
   checkPolicyFile: boolean;
@@ -70,71 +71,86 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
   };
 
   const make = (self: AsObject, connection: AsObject): State => {
+    // The player plays a stream while a script, or a Video, has its object: nothing the
+    // stream has may keep that alive.
+    const object = new WeakRef(self);
     const owner = s.code.runningLibrary();
-    const state: State = {
-      stream: new NetStream(
-        {
-          sounds: soundHostOf(s),
-          now: () => s.timers.current(),
-          live: s.timers.realTime !== null,
-          fetch: (url, signal, progress) => {
-            const request = { url, method: "GET", headers: [], body: null };
-            return s.fetch
-              ? s.fetch({ ...request, purpose: "content", errorBody: true }, signal, progress)
-              : Promise.reject(new Error("the host fetches nothing"));
-          },
-          track: (task) => s.hostEvents.track(task),
-          wake: (stream) => s.streams.wake(stream, owner),
-          warn: (message) => {
-            if (!warned.has(message)) {
-              warned.add(message);
-              s.warn(message);
-            }
-          },
+    const sound = { mix: mixOf(null) };
+    const stream = new NetStream(
+      {
+        sounds: soundHostOf(s),
+        now: () => s.timers.current(),
+        live: s.timers.realTime !== null,
+        fetch: (url, signal, progress) => {
+          const request = { url, method: "GET", headers: [], body: null };
+          return s.fetch
+            ? s.fetch({ ...request, purpose: "content", errorBody: true }, signal, progress)
+            : Promise.reject(new Error("the host fetches nothing"));
         },
-        listenerOf(self, () => state),
-        () => state.mix,
-      ),
+        track: (task) => s.hostEvents.track(task),
+        wake: (stream) => s.streams.wake(stream, owner),
+        warn: (message) => {
+          if (!warned.has(message)) {
+            warned.add(message);
+            s.warn(message);
+          }
+        },
+      },
+      listenerOf(object),
+      () => sound.mix,
+    );
+    s.streams.tie(stream, self);
+    return {
+      stream,
       connection,
       client: self,
-      mix: mixOf(null),
+      sound,
       metaData: null,
       checkPolicyFile: false,
     };
-    return state;
   };
 
-  /** What `self` tells of its stream, the SWF that made it as the caller. */
-  const listenerOf = (self: AsObject, state: () => State): StreamListener => ({
-    status: s.uncaughtErrors.asCaller((code, level, more) => {
-      const info: Value[] = ["code", `NetStream.${code}`, "level", level];
-      for (const [name, value] of Object.entries(more)) {
-        info.push(name, value as Value);
-      }
+  /** What `object` tells of its stream while it is there, the SWF that made it as the caller. */
+  const listenerOf = (object: WeakRef<AsObject>): StreamListener => {
+    const teller = <A extends unknown[]>(tell: (self: AsObject, ...args: A) => void) =>
+      s.uncaughtErrors.asCaller((...args: A) => {
+        const self = object.deref();
+        if (self) {
+          tell(self, ...args);
+        }
+      });
+    return {
+      status: teller((self, code, level, more) => {
+        const info: Value[] = ["code", `NetStream.${code}`, "level", level];
+        for (const [name, value] of Object.entries(more)) {
+          info.push(name, value as Value);
+        }
 
-      const event = s.rt.classNamed("flash.events::NetStatusEvent");
-      const made = s.rt.construct(event, "netStatus", false, false, s.rt.newObject(info));
-      dispatchEvent(s, self, made);
-    }),
-    script: s.uncaughtErrors.asCaller((handler, data, time) => {
-      const args = argumentsOf(data);
-      if (handler === "onMetaData") {
-        state().metaData = args[0] ?? null;
-      }
-
-      callClient(self, state().client, handler, args);
-      if (heard(self, "mediaTypeData")) {
-        const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
-        const event = s.rt.classNamed("flash.events::NetDataEvent");
-        const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
+        const event = s.rt.classNamed("flash.events::NetStatusEvent");
+        const made = s.rt.construct(event, "netStatus", false, false, s.rt.newObject(info));
         dispatchEvent(s, self, made);
-      }
-    }),
-    complete: s.uncaughtErrors.asCaller(() => {
-      const info = s.rt.newObject(["code", "NetStream.Play.Complete", "level", "status"]);
-      callClient(self, state().client, "onPlayStatus", [info]);
-    }),
-  });
+      }),
+      script: teller((self, handler, data, time) => {
+        const args = argumentsOf(data);
+        const state = stateOf(self);
+        if (handler === "onMetaData") {
+          state.metaData = args[0] ?? null;
+        }
+
+        callClient(self, state.client, handler, args);
+        if (heard(self, "mediaTypeData")) {
+          const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
+          const event = s.rt.classNamed("flash.events::NetDataEvent");
+          const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
+          dispatchEvent(s, self, made);
+        }
+      }),
+      complete: teller((self) => {
+        const info = s.rt.newObject(["code", "NetStream.Play.Complete", "level", "status"]);
+        callClient(self, stateOf(self).client, "onPlayStatus", [info]);
+      }),
+    };
+  };
 
   /** The values after the handler's name in a script tag's `data`, up to one that is broken. */
   const argumentsOf = (data: Uint8Array): Value[] => {
@@ -289,11 +305,11 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
 
     get soundTransform(): Value {
-      return transformOf(s, stateOf(this).mix);
+      return transformOf(s, stateOf(this).sound.mix);
     }
 
     set soundTransform(value: Value) {
-      stateOf(this).mix = channelMix(mixOf((value ?? null) as AsObject | null));
+      stateOf(this).sound.mix = channelMix(mixOf((value ?? null) as AsObject | null));
       updateTimelineMixes(s);
     }
 

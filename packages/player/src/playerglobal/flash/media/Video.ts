@@ -70,10 +70,11 @@ export function videoNatives(s: Scripting): avm2.Natives {
     attachNetStream(stream: Value): void {
       const before = this.$display.attached;
       attachCamera(this.$display, null);
-      const source = (stream && streamOf(stream as avm2.AsObject)?.source) || null;
+      const object = (stream ?? null) as avm2.AsObject | null;
+      const source = (object && streamOf(object)?.source) || null;
       // A camera taken off leaves its last picture; a stream none.
       if (source || this.$display.attached === before) {
-        attachStream(this.$display, source);
+        attachStream(this.$display, source, source && object);
       }
     }
 

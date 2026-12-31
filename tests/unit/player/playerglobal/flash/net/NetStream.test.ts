@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import type { avm2 } from "@swf2es/runtime";
 import { containerEngine } from "../../../../../../oracle/oracle.ts";
@@ -22,6 +24,9 @@ import { libraryAbcs } from "../../../../../player/libraries.ts";
 import { compileScripts } from "../../../../../player/scripts.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../../../stream-media.ts";
 import * as w from "../../../../../swf-writer.ts";
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
 
 // Its own: node runs test files at once, and a compile writes its job list into `out`.
 const out = fileURLToPath(new URL("../../../../out/player-net-stream/", import.meta.url));
@@ -196,15 +201,37 @@ after(24, function():void { ns.close(); });`,
   Child: `var ns:NetStream = open(["onMetaData"]); ns.play("long.flv"); addEventListener("enterFrame", function(e:Event):void { if (frame % 10 == 0) { trace("child", ns.time); } });`,
   Parent: `var loader:Loader = new Loader(); loader.load(new URLRequest("child.swf")); addChild(loader);
 after(22, function():void { trace("unload"); loader.unloadAndStop(); });`,
+  // The listener and the client live on, with all they know; the stream is known to nobody but a Video.
+  Dropped: `var videos:Array = []; var hear:Function = function(e:NetStatusEvent):void {}; var hears:Object = client(["onMetaData"]);
+var drop:Function = function(pauses:Boolean, video:Video):void {
+  var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc);
+  ns.addEventListener("netStatus", hear); ns.client = hears; ns.play("long.flv");
+  if (video) { video.attachNetStream(ns); }
+  if (pauses) { ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Buffer.Full") { ns.pause(); } }); }
+};
+drop(false, null); drop(true, null); videos.push(new Video()); drop(false, videos[0]); drop(false, new Video());
+after(20, function():void { videos[0].attachNetStream(null); });`,
+  Unloads: `var loaders:Array = [new Loader(), new Loader()];
+for each (var loader:Loader in loaders) { loader.load(new URLRequest("quiet.swf")); addChild(loader); }
+after(20, function():void { trace("unload"); loaders[0].unload(); loaders[1].load(new URLRequest("empty.swf")); });`,
   Dead: `var ns:NetStream = open(); ns.play("long.flv");`,
+};
+
+/** SWFs without HEAD: one that listens for a frame's events lives on, unloaded or not, and so does its stream. */
+const CHILDREN: Record<string, string> = {
+  Quiet: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc);
+var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);
+ns.client = { onMetaData: function(info:Object):void { trace("quiet", ns.time); } };
+ns.addEventListener("netStatus", function(e:NetStatusEvent):void { ns.bufferTime = 1; });
+ns.play("long.flv");`,
+  Empty: `trace("empty");`,
 };
 
 const source = (name: string): string => `package {
   import flash.display.*; import flash.events.*; import flash.media.*; import flash.net.*; import flash.utils.*;
   public dynamic class ${name} extends Sprite {
     public function ${name}() {
-      ${HEAD}
-      ${SCRIPTS[name]}
+      ${CHILDREN[name] ?? HEAD + SCRIPTS[name]}
     }
   }
 }
@@ -220,7 +247,7 @@ class Early extends NetStream {
 const swfs = new Map<string, Uint8Array>();
 if (!skip) {
   const abcs = compileScripts(
-    Object.keys(SCRIPTS).map((name) => ({ name, source: source(name) })),
+    Object.keys({ ...SCRIPTS, ...CHILDREN }).map((name) => ({ name, source: source(name) })),
     out,
   );
   for (const [name, abc] of abcs) {
@@ -290,7 +317,8 @@ async function run(
       requests.push(request.url);
 
       const file = request.url.split("/").at(-1) as string;
-      const bytes = file === "child.swf" ? swfs.get("Child") : FILES[file];
+      const swf = /^(.)(.*)\.swf$/.exec(file);
+      const bytes = swf ? swfs.get(swf[1].toUpperCase() + swf[2]) : FILES[file];
       return { bytes: bytes ?? new Uint8Array(0), status: bytes ? 200 : 404, headers: [] };
     },
   });
@@ -683,4 +711,44 @@ test("a stream ends with the SWF that made it, and with the player", { skip }, a
   assert.equal(dead.log.length, 1);
   player.destroy();
   assert.deepEqual(dead.log, ["open 1,1,0,1", "stop"]);
+});
+
+/** What nothing refers to, collected: V8 may want more than one go at it, each in a turn of its own. */
+async function collected(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    gc();
+    await new Promise((done) => setTimeout(done, 5));
+  }
+}
+
+test("a stream only its listeners know ends once collected, and one that a Video has plays on", {
+  skip,
+}, async () => {
+  const { audio, log } = device();
+  const { player, uncaught, tick } = await run("Dropped", 10, audio);
+  const { streams } = player.scripting as Scripting;
+  const count = (what: string) => log.filter((line) => line.startsWith(what)).length;
+  assert.deepEqual([count("open"), count("stop")], [4, 1], "one is paused");
+  await collected();
+  await tick(1);
+  assert.deepEqual([count("open"), count("stop")], [4, 3], "the Video's plays on");
+  assert.equal((streams as unknown as { owners: Map<unknown, unknown> }).owners.size, 1);
+
+  await tick(12);
+  await collected();
+  await tick(1);
+  assert.equal(count("stop"), 4, "until the Video shows it no more");
+  assert.deepEqual(uncaught, []);
+});
+
+test("the streams of a SWF unloaded or replaced end once that is collected", { skip }, async () => {
+  const { audio, log } = device();
+  const { lines, uncaught, tick } = await run("Unloads", 18, audio);
+  assert.deepEqual(log.splice(0), ["open 1,1,0,1", "open 1,1,0,1"]);
+  await tick(8);
+  assert.deepEqual(lines, ["quiet 0", "quiet 0", "unload", "empty"]);
+  await collected();
+  await tick(1);
+  assert.deepEqual(log.splice(0), ["stop", "stop"]);
+  assert.deepEqual(uncaught, []);
 });
