@@ -137,6 +137,8 @@ export class Pictures {
   private unused: Picture[] = [];
   private unusedAt = -1;
   private generation = -1;
+  /** Whether another view walked the list since, clearing flags its numbers follow (Inside.at). */
+  private anew = false;
   /** What pictures may be drawn for yet: see MAKE_COST. */
   private credit = CREDIT_MOST;
   private readonly key = new Int32Array(2);
@@ -178,7 +180,8 @@ export class Pictures {
     this.shown = 0;
     this.asked = 0;
     this.waiting.length = 0;
-    if (this.generation !== this.view.keptGeneration) {
+    this.anew = this.generation !== this.view.keptGeneration;
+    if (this.anew) {
       this.generation = this.view.keptGeneration;
       this.clear();
     }
@@ -193,7 +196,7 @@ export class Pictures {
     const { view, key } = this;
     const frame = view.frames;
     const kept = o.inside as Inside | null;
-    const n = insideOf(o, frame, kept !== null && kept.at === frame - 1);
+    const n = insideOf(o, frame, kept !== null && this.known(kept));
     if (((n.holds | beyond(o)) & UNTOLD) !== 0) {
       return null;
     }
@@ -338,11 +341,16 @@ export class Pictures {
 
     n.stood = n.stoodAt === frame - 1 ? n.stood + 1 : 0;
     n.stoodAt = frame;
-    if (n.stood < PLAIN_FRAMES || insideOf(o, frame, n.at === frame - 1).leaves < PLAIN_LEAVES) {
+    if (n.stood < PLAIN_FRAMES || insideOf(o, frame, this.known(n)).leaves < PLAIN_LEAVES) {
       return null;
     }
 
     return this.find(o, places, from);
+  }
+
+  /** Whether the flags tell all that changed in what `n` is of since it was made. */
+  private known(n: Inside): boolean {
+    return n.at === this.view.frames - 1 && !this.anew;
   }
 
   /** Whether a key was seen before, noted as seen now, and how many frames ago, into `asked`. */
