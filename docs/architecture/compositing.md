@@ -622,6 +622,46 @@ instances above the default 8 MiB retention threshold are dropped after a
 call. Each user of `render` instantiates it apart, with its own memory and
 lifetime.
 
+### Kept pictures
+
+A crowd of animated figures draws thousands of filtered and blended parts
+a frame, nearly all of which hold what they held the frame before and have
+only moved or turned. `RenderViewOptions`' `keepPictures` (the page's
+`configure({ keepPictures: true })`), off by default as what it draws is
+not Flash's to the pixel, draws such a part once into a picture and shows
+that instead (`scene/pictures.ts`), on the WebGL view alone.
+
+- **When.** The walk asks `Pictures.find` where the part's layer would
+  begin. Its inside stands while its flags but `TRANSFORM` are clean, as a
+  kept output's does. After two such frames (more for one whose pictures
+  were let go of soon after they were drawn) it waits for its picture,
+  drawn after the frame for the next, for up to 8 ms a frame. A part that
+  waits is drawn as ever, as is one with a mask, a scroll rectangle, a
+  9-slice grid, 3D, a video, a shader or a displacement map in it, and one
+  over 512 pixels a side.
+- **At what transform.** A part that stands still, or a filtered one that
+  does not turn, is drawn as it is on the screen and moved by whole pixels.
+  Any other is drawn by its transform's stretch alone (the root of its
+  square), up to a fifth larger, and turned as it is shown, smoothed: a
+  filter that looks the same turned (a blur or a glow as wide as high, a
+  colour matrix) then looks so on a slanted part too. Other filters keep
+  their part drawn as ever while it turns.
+- **How it is shown.** As a quad of the fill program, in the runs of the
+  fills beside it. On an opaque stage ADD goes in the same run, and
+  MULTIPLY and SCREEN take a run of their own (`SceneList.draw`); any other
+  mode, or a picture in a layer, takes a layer of the one quad, drawn
+  straight onto what is below.
+- **Where it is kept.** In cells of pages of 2048 by 2048, 128 MB of them
+  at most (`keepPicturesBudget`); one not shown for 60 frames goes, and the
+  least lately shown where there is no room.
+
+What differs from Flash: a turned or drifting picture is read between its
+texels, so its edges and hairlines are a little softer; a filter's blur is
+kept to within a tenth or so of its size as the part grows; a colour
+transform colours what a blend's parts make together; and a filtered part
+that drifts steps to the nearest whole pixel, on other frames than its kept
+output would.
+
 ## Masks and scroll rectangles
 
 A mask clips what it masks to where its fills are, as adl draws it: the

@@ -414,6 +414,20 @@ drawing work; scales are capped at 4× and the default total budget is
 256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
 for eligibility, replay and lifetime limits.
 
+### Crowds of animated figures
+
+```js
+configure({ keepPictures: true });
+```
+
+Keeps the parts of an animation that glow, blur or blend as pictures while
+what they hold stays the same, and moves and turns those, instead of
+drawing each part again on every frame. It helps scenes of many animated
+figures. It is off by default, as the edges of moving parts are
+a little softer than Flash draws them. The pictures take up to 128 MB of GPU
+memory. See [kept pictures](architecture/compositing.md#kept-pictures) for
+which parts it takes.
+
 ### Drawing into bitmaps
 
 A SWF that calls `BitmapData.draw` on a display object and then reads
@@ -913,6 +927,7 @@ interface Configuration {
   performanceMeter?: boolean;
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
+  keepPictures?: boolean;
   imageDecoding?: "load" | "first-use";
   drawer?: "gpu" | "auto";
   loadingScreen?: boolean | LoadingScreenFactory;

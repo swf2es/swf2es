@@ -218,6 +218,9 @@ node tests/player/display-bitmaps.ts [--write DIR]   # bitmaps shown at the disp
                               # vectors at 2.7 and 1.8, their textures' scales, and every pixel
                               # scripts read back the same as at Flash's (part of pnpm test);
                               # --write-bench FILE writes a scene for bench.ts --swf instead
+node tests/player/pictures.ts       # pictures kept of parts that stand (keepPictures): still parts
+                              # the same as without, figures that move nearly so, with fewer
+                              # framebuffers bound (part of pnpm test)
 node tests/player/draw-counts.ts [--update] [--gpu] [--runs N] [case...]   # GL draw calls,
                               # sub-draws, binds and uniform calls a frame in Chrome vs
                               # draw-counts.json, which may only go down (part of pnpm test)

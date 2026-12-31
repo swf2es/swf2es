@@ -926,7 +926,9 @@ filters but has none of its bitmap or gradient fills, blend layers or
 masks. `--crowd N` is N dressed figures on a stage of 1600 by 1000, each of some 70 glowing, blurred and
 blended parts, most of which hold what they held the frame before but have moved by fractions of a
 pixel or turned: what a layer for each costs (`--crowd 100`: 7,000 such parts a frame, 17% of them
-still, 38% moved, 27% turned, 18% holding a clip that played on). `--still-crowd N` is a large scene that mostly stands still: N clips of
+still, 38% moved, 27% turned, 18% holding a clip that played on). `--pictures` plays any scene with
+pictures kept of such parts (compositing.md, "Kept pictures"), drawn over its first frames, which
+`--warm-up N` leaves out of the numbers. `--still-crowd N` is a large scene that mostly stands still: N clips of
 12 outlined shapes in 8 groups, one in 32 playing, moving a part and
 swapping another's shape each frame, about 1% of its objects changing, as
 on a busy real-content recording: what the walk costs with spans.
