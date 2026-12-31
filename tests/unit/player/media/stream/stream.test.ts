@@ -271,6 +271,27 @@ test("close() stops all without a word and leaves the last picture", async () =>
   assert.equal(early.pass(1000).take(), "start full onMetaData");
 });
 
+test("a decoder is kept while pictures build on it, and goes with the stream's SWF", async () => {
+  const stage = await playing({ video: 1000 });
+  const { stream } = stage;
+  stage.pass(300);
+  stream.pause();
+  stage.pass(3000);
+  assert.deepEqual([stage.awake, stream.holding], [false, true]);
+  stage.streams.end(null);
+  assert.equal(stream.holding, false, "paused, it was ended all the same");
+
+  await stage.play(streamFile({ video: 1000 }));
+  stage.pass(3000);
+  assert.deepEqual([stage.awake, stream.holding, stage.picture], [false, false, 9]);
+  stream.seek(0);
+  assert.deepEqual([stage.pass(300).picture, stream.holding], [3, true]);
+  stream.seek(5);
+  assert.deepEqual([stage.pass(300).picture, stream.holding], [3, false], "too far");
+  stream.seek(0);
+  assert.equal(stage.pass(500).picture, 5);
+});
+
 /** 5 s with a key frame each second, played for a second. */
 async function sought(file: StreamFile = { video: 5000 }): Promise<Stage> {
   const stage = await playing(file);

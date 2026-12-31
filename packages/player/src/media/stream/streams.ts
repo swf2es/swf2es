@@ -7,12 +7,15 @@ import type { VideoSource } from "../video.js";
 import type { NetStream } from "./stream.js";
 
 export class Streams {
-  /** Each with the SWF that made it, in the order they were woken. */
-  private readonly awake = new Map<NetStream, Library | null>();
+  /** In the order they were woken. */
+  private readonly awake = new Set<NetStream>();
+  /** They and those that rest but hold a decoder, as while paused, each with the SWF that made it. */
+  private readonly owners = new Map<NetStream, Library | null>();
 
   /** `stream`, of `owner`'s scripts, is to be looked at until it rests. */
   wake(stream: NetStream, owner: Library | null): void {
-    this.awake.set(stream, owner);
+    this.awake.add(stream);
+    this.owners.set(stream, owner);
   }
 
   /** Each has its look, at `now` by the player's clock. */
@@ -22,12 +25,15 @@ export class Streams {
     }
 
     const time = now();
-    for (const stream of [...this.awake.keys()]) {
+    for (const stream of [...this.awake]) {
       // One before it may have ended it, by unloading its SWF.
       if (this.awake.has(stream)) {
         stream.look(time);
         if (stream.resting) {
           this.awake.delete(stream);
+          if (!stream.holding) {
+            this.owners.delete(stream);
+          }
         }
       }
     }
@@ -35,10 +41,11 @@ export class Streams {
 
   /** Those of `owner` end with it; for null, all. */
   end(owner: Library | null): void {
-    for (const [stream, own] of [...this.awake]) {
+    for (const [stream, own] of [...this.owners]) {
       if (owner === null || own === owner) {
         stream.end();
         this.awake.delete(stream);
+        this.owners.delete(stream);
       }
     }
   }

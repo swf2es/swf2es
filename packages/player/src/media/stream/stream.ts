@@ -197,6 +197,11 @@ export class NetStream {
 
   /** Nothing plays any more; the last picture stays. */
   close(): void {
+    if (this.holding) {
+      // Looked at once more, for the player to forget it.
+      this.wake();
+    }
+
     this.leave();
     this.restart({ index: 0, time: 0 });
     this.state = "idle";
@@ -362,6 +367,11 @@ export class NetStream {
     return read && !this.flushed && (this.state === "buffering" || this.ahead <= 0);
   }
 
+  /** Whether it holds what its SWF's end must free, though it rests. */
+  get holding(): boolean {
+    return this.pictures.decoding;
+  }
+
   /** The player looks at it, between frames, at `now` by its clock. */
   look(now: number): void {
     const passed = Math.max(0, now - this.looked);
@@ -391,6 +401,12 @@ export class NetStream {
     // A handler may close it, which takes nothing back, or have it play or seek, which does.
     while (this.queue.length > 0) {
       (this.queue.shift() as () => void)();
+    }
+
+    // From here on only a seek plays, from a key frame, for which there is a new decoder.
+    const over = this.state === "ended" || this.state === "dead";
+    if (over && this.target === null && !this.pictures.behind) {
+      this.pictures.rest();
     }
   }
 

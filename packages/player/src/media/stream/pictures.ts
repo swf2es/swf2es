@@ -156,10 +156,20 @@ export class Pictures {
     this.dropped = 0;
   }
 
-  private letGo(): void {
-    this.restart();
+  /** Whether it has a decoder open. */
+  get decoding(): boolean {
+    return this.decoder !== null;
+  }
+
+  /** Nothing is decoded any more but from another key frame on: the decoder is let go of. */
+  rest(): void {
     this.decoder?.pictures.close();
     this.decoder = null;
+  }
+
+  private letGo(): void {
+    this.restart();
+    this.rest();
   }
 
   private decode(packet: VideoPacket, wanted: boolean): number {
