@@ -89,6 +89,35 @@ function still(): Uint8Array {
   });
 }
 
+/** A clip of four fills that cover each other, moving and turning over 30 frames, as `alpha` fades it. */
+function moving(alpha: number): Uint8Array {
+  const tags = [
+    w.fileAttributes(false),
+    w.backgroundColor(0x405060),
+    cross(1, 0xffb08040, 0xff3070a0),
+    cross(2, 0xffd04020, 0x8030c050),
+    w.sprite(3, 1, [
+      ...[0, 1, 2, 3].map((k) =>
+        w.place({
+          depth: k + 1,
+          character: 1 + (k % 2),
+          matrix: { a: 0.6, d: 0.6, tx: k * 90 - 130, ty: (k % 2) * 160 - 80 },
+        }),
+      ),
+      w.showFrame(),
+      w.end(),
+    ]),
+  ];
+  for (let f = 0; f < 30; f++) {
+    const [b, c] = [Math.sin(f / 10), -Math.sin(f / 10)];
+    const matrix = { a: Math.cos(f / 10), b, c, d: Math.cos(f / 10), tx: 600 + f * 13, ty: 700 };
+    const first = { character: 3, colorTransform: { mult: [1, 0.8, 1, alpha] } };
+    tags.push(w.place({ depth: 1, matrix, ...(f ? { move: true } : first) }), w.showFrame());
+  }
+
+  return w.swf({ width: 80, height: 70, frameRate: 24, frameCount: 30, tags: [...tags, w.end()] });
+}
+
 /** `swf`'s frame `frame`, the frames before drawn too, whether anything changed in them or not. */
 async function shown(swf: Uint8Array, frame: number, pictures: boolean): Promise<Image> {
   const capture = Array.from({ length: frame }, (_, i) => i + 1);
@@ -104,6 +133,20 @@ assert.equal(error, null);
 assert.equal(counts.picturesShown, 17, "each part from its picture");
 const same = compareImages(await shown(parts, 40, true), await shown(parts, 40, false), 2);
 assert.equal(same.outliers, 0, `still parts differ by up to ${same.maxDifference}`);
+
+// One neither filtered nor blended, once it moves: from its picture, but for one faded, as Flash
+// fades each of its fills by itself.
+for (const alpha of [1, 0.5]) {
+  const swf = moving(alpha);
+  const plain = await benchPlayer(swf, 28, { pictures: true });
+  assert.equal(plain.error, null);
+  assert.equal(plain.counts.picturesShown, alpha === 1 ? 1 : 0, `one of alpha ${alpha}`);
+  const near = compareImages(await shown(swf, 28, true), await shown(swf, 28, false), 48);
+  assert.equal(near.outliers, 0, `alpha ${alpha}: differs by up to ${near.maxDifference}`);
+  if (alpha < 1) {
+    assert.equal(near.maxDifference, 0);
+  }
+}
 
 // Figures that move, turn and flicker.
 const crowd = crowdSwf(4);

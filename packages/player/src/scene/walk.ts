@@ -38,6 +38,7 @@ import {
   CLEAN,
   type DisplayObject,
   LOCAL_MATRIX,
+  TRANSFORM,
 } from "../display/displayobject.js";
 import { drawnFocal, leastEntry, transformsStops } from "../display/gradients.js";
 import { sliceDrawn, sliceLayers } from "../display/scale9.js";
@@ -170,7 +171,11 @@ export function walkObject(
   if (bare) {
     const own = o.colorTransform;
     const color = own ? (tint ? concatAt(view, depth, tint, own) : own) : tint;
-    walkChildren(view, o as Container, color, false, first, rowsFirst);
+    if (view.pictures !== null) {
+      walkKept(view, view.pictures, o as Container, color, at + 6, first, rowsFirst);
+    } else {
+      walkChildren(view, o as Container, color, false, first, rowsFirst);
+    }
   } else {
     walkDrawn(view, o, tint, isContainer, isShape, first, rowsFirst);
   }
@@ -1097,6 +1102,42 @@ function drawPicture(
     scene.draw(geometry, row, NORMAL, texture, sampler);
     scene.layerEnd(mode, -1);
   }
+}
+
+/**
+ * A container that draws nothing itself (walkObject's bare), under the transform at `places[at]`:
+ * from a kept picture of what is in it where there is one, else its children walked. One faded is
+ * walked, as Flash fades each of the fills in it, not all as one.
+ */
+function walkKept(
+  view: RenderView,
+  pictures: Pictures,
+  o: Container,
+  color: ColorTransform | null,
+  at: number,
+  first: number,
+  rowsFirst: number,
+): void {
+  const within = pictures.within;
+  const stands = (o.dirty & ~TRANSFORM) === 0 && !o.descendantsDirty;
+  const picture =
+    stands &&
+    o.blendsWithin === 0 &&
+    !view.drawRoot &&
+    !view.inAlphaMask &&
+    (color === null || (color.aMul === 1 && color.aAdd === 0))
+      ? pictures.findStanding(o, view.places, at)
+      : null;
+  if (picture === null) {
+    walkChildren(view, o, color, false, first, rowsFirst);
+  } else {
+    view.unkept++;
+    if (!picture.empty) {
+      drawPicture(view, pictures, picture, o, at, NORMAL, color, false);
+    }
+  }
+
+  pictures.within = within;
 }
 
 /**

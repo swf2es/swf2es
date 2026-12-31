@@ -46,6 +46,11 @@ export class Inside {
   at = -1;
   /** Counts the changes of what it draws itself, where that is known by its object alone. */
   version = 0;
+  /** How many shapes, bitmaps and texts are drawn in it. */
+  leaves = 0;
+  /** Frames on end what is in it stood, and the last of them (Pictures.findStanding). */
+  stood = 0;
+  stoodAt = -2;
   /** Where a picture was asked for of it. */
   asked: Asked | null = null;
 }
@@ -320,6 +325,7 @@ export function insideOf(o: DisplayObject, frame: number, known: boolean): Insid
   // Its children's first, as the halves are being made of one object at a time. A button's take
   // the places of others unseen.
   let holds = 0;
+  let leaves = o.drawing !== null || !children ? 1 : 0;
   if (children) {
     const list = children.children;
     const each = known && o.kind !== BUTTON;
@@ -336,6 +342,7 @@ export function insideOf(o: DisplayObject, frame: number, known: boolean): Insid
 
       const c = insideOf(child, frame, each);
       holds |= c.holds | beyond(child);
+      leaves += c.leaves;
       if (child.clipDepth > 0 && (c.holds & HIDES) !== 0) {
         holds |= UNTOLD;
       }
@@ -382,6 +389,7 @@ export function insideOf(o: DisplayObject, frame: number, known: boolean): Insid
   n.a = half(0);
   n.b = half(1);
   n.holds = holds;
+  n.leaves = leaves;
   return n;
 }
 

@@ -27,7 +27,7 @@ import { told } from "./inside-check.js";
 import {
   Asked,
   beyond,
-  type Inside,
+  Inside,
   insideOf,
   keyOf,
   keyWith,
@@ -60,6 +60,9 @@ const SHRUNK = 1 / 1.6;
  */
 const FILTER_STRAY = 1.12;
 const FILTER_STRETCH = 1.08;
+/** Frames what is in a plain container stands, and the draws in it, before a picture is asked for. */
+const PLAIN_FRAMES = 3;
+const PLAIN_LEAVES = 4;
 /** Ms drawing pictures may take after a frame, past which the rest wait for the next. */
 const MAKE_MS = 8;
 /**
@@ -319,6 +322,27 @@ export class Pictures {
 
     this.waiting.push(o);
     return true;
+  }
+
+  /**
+   * The same for a container that nothing filters or blends, and whose picture spares no layer but
+   * only the walk of what is in it: asked for once that stood a few frames, if it is of several draws.
+   */
+  findStanding(o: Container, places: Float64Array, from: number): Picture | null {
+    const frame = this.view.frames;
+    let n = o.inside as Inside | null;
+    if (n === null) {
+      n = new Inside();
+      o.inside = n;
+    }
+
+    n.stood = n.stoodAt === frame - 1 ? n.stood + 1 : 0;
+    n.stoodAt = frame;
+    if (n.stood < PLAIN_FRAMES || insideOf(o, frame, n.at === frame - 1).leaves < PLAIN_LEAVES) {
+      return null;
+    }
+
+    return this.find(o, places, from);
   }
 
   /** Whether a key was seen before, noted as seen now, and how many frames ago, into `asked`. */
