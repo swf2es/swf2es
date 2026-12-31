@@ -41,7 +41,7 @@ export const planned = {
 };
 
 /** What planPicture says: a picture to draw, nothing in it, or none to be had. */
-export const DRAWN = 0;
+const DRAWN = 0;
 export const EMPTY = 1;
 export const REFUSED = 2;
 

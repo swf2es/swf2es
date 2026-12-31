@@ -633,28 +633,32 @@ not Flash's to the pixel, draws such a part once into a picture and shows
 that instead, on the WebGL view alone.
 
 - **What is one picture.** What is in an object has a number
-  (`scene/insides.ts`), made of what it draws itself and of its children in
-  order, each with its number, matrix, colour, visibility, blend mode,
-  filters and clip depth. Its own matrix, colour and all above it are left
-  out. A symbol's clips at one frame have one number, whichever figure
-  they are in and however often the frame comes round. A script's drawings
-  and its text fields are numbered by their object and its changes, and so
-  are never shared. A mask, a scroll rectangle, a 9-slice grid, 3D, a
-  video, a shader and a displacement map have none: what holds one is
-  drawn as ever. The numbers are made from the bottom up of what the dirty
-  flags say changed, so that what stands costs nothing. They have 62 bits;
-  under `checked` the words themselves are compared
-  (`scene/inside-check.ts`).
+  (`scene/insides.ts`), made of what it draws itself and of its children
+  in order, each with its number, matrix, colour, visibility, blend
+  mode, filters and clip depth. Its own matrix, colour and all above it
+  are left out. A symbol's clips at one frame have one number, whichever
+  figure they are in and however often the frame comes round. A script's
+  drawings and its text fields are numbered by their object and its
+  changes, and so are never shared. A mask, a scroll rectangle, a
+  9-slice grid, 3D, a video, a shader and a displacement map have none:
+  what holds one is drawn as ever. Matrices count by their floats. A
+  timeline's come round exactly; those a script adds up from frame to
+  frame seldom do, so that what is around such a child is drawn as ever,
+  while the child itself may still come from a picture. The numbers are
+  made from the bottom up of what the dirty flags say changed, so that
+  what stands costs nothing. They have 62 bits; under `checked` the
+  words themselves are compared (`scene/inside-check.ts`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
   picture, drawn after the frame for the next; what is seen once is only
   noted, so that movement a script makes up costs little more than the
-  numbers. A part that stands for two frames waits for one too (for more,
-  where its pictures were let go of soon after they were drawn). Drawing
-  them takes up to 8 ms a frame, and past a stock of 2,000 to begin with
-  and a few a frame, no more are drawn than half of those shown. A plain container, neither filtered nor
-  blended, asks once what is in it stood for three frames, if it is of
-  four draws or more: its picture spares the walk of them.
+  numbers. A part that stands for two frames waits for one too (for
+  more, where its pictures were let go of soon after they were drawn).
+  Drawing them takes up to 8 ms a frame, and past a stock of 2,000 to
+  begin with and a few a frame, no more are drawn than half of those
+  shown. A plain container, neither filtered nor blended, asks once what
+  is in it stood for three frames, if it is of four draws or more: its
+  picture spares the walk of them.
 - **At what transform.** A part that stands still, or whose filters make
   something else of it turned, or that holds text, is drawn as it is on
   the screen and moved by whole pixels: a picture for each linear
@@ -682,7 +686,8 @@ texels, so its edges and hairlines are a little softer; a filter's blur is
 kept to within a tenth or so of its size as the part grows; a colour
 transform colours what a blend's parts make together; and a filtered part
 that drifts steps to the nearest whole pixel, on other frames than its kept
-output would.
+output would. Under the page's `interpolate`, a picture moves between the
+SWF's frames and what is in it does not.
 
 ## Masks and scroll rectangles
 

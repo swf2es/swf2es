@@ -206,7 +206,7 @@ function turns(f: Filter): boolean {
 }
 
 /** The number of a list of filters, kept with the list, as nothing changes one in place. */
-export function filtersOf(filters: readonly Filter[]): Filtered {
+function filtersOf(filters: readonly Filter[]): Filtered {
   let made = filtered.get(filters);
   if (!made) {
     let holds = 0;
