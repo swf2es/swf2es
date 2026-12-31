@@ -18,17 +18,44 @@ const STRICT_ARRAY = 0x0a;
 const DATE = 0x0b;
 const LONG_STRING = 0x0c;
 
+/**
+ * What a file's script data never calls, in lower case, whatever case it
+ * has there: a client is the stream itself by default, whose methods a file
+ * must not call. Flash calls any other name (Flash Player 32), `resume` and
+ * `dispose` among them.
+ */
+const NEVER_CALLED: ReadonlySet<string> = new Set([
+  "play",
+  "play2",
+  "pause",
+  "seek",
+  "close",
+  "attachaudio",
+  "attachvideo",
+  "appendbytes",
+  "appendbytesaction",
+  "publish",
+  "receiveaudio",
+  "receivevideo",
+  "send",
+  "onstatus",
+  "onpeerconnect",
+  "setbuffertime",
+  "call",
+  "|rtmpsampleaccess",
+]);
+
 /** How deep a value may be nested before what comes after it is not looked for. */
 const DEEPEST = 64;
 
 /**
  * The handler of the client's that `data`, a script tag's AMF0, calls; null
  * where Flash calls none: for an empty tag, one that does not start with a
- * string, and one for `onStatus`, which is no server's to send in a file.
+ * string, and a name no file may call.
  */
 export function handlerOf(data: Uint8Array): string | null {
   const name = new Amf0(data).name();
-  return name === "onStatus" ? null : name;
+  return name === null || NEVER_CALLED.has(name.toLowerCase()) ? null : name;
 }
 
 /** The width and height that an onMetaData tag's `data` tells; null where it has not both. */

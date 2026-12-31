@@ -21,11 +21,23 @@ const bytes = (...parts: (number | string | Uint8Array)[]): Uint8Array =>
 const NAME = data("onMetaData");
 const SIZE = data({ width: 320, height: 200 }).subarray(1);
 
-test("a script tag calls the handler it starts with, but for onStatus", () => {
+test("a script tag calls the handler it starts with, but for a stream's own methods", () => {
   assert.equal(handlerOf(NAME), "onMetaData");
   assert.equal(handlerOf(data("onCuePoint", { a: 1 })), "onCuePoint");
   assert.equal(handlerOf(data("")), "");
-  assert.equal(handlerOf(data("onStatus", {})), null);
+  // As Flash Player 32's projector called none of the first, and each of the others.
+  for (const name of [
+    ..."play play2 pause seek close attachAudio attachVideo appendBytes".split(" "),
+    ..."appendBytesAction publish receiveAudio receiveVideo send onStatus".split(" "),
+    ..."onPeerConnect setBufferTime call |RtmpSampleAccess OnStatus PLAY Close".split(" "),
+  ]) {
+    assert.equal(handlerOf(data(name, {})), null, name);
+  }
+
+  for (const name of "resume togglePause dispose step attach attachCamera time client".split(" ")) {
+    assert.equal(handlerOf(data(name, {})), name);
+  }
+
   assert.equal(handlerOf(data(1, "onCuePoint")), null);
   assert.equal(handlerOf(bytes()), null);
   assert.equal(handlerOf(NAME.subarray(0, 5)), null);

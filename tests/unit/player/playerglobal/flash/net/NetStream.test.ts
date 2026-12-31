@@ -72,6 +72,11 @@ const FILES: Record<string, Uint8Array> = {
     videoTag(0, numbered(1)),
     scriptTag(0, "onFoo", 1),
   ]),
+  // What would stop the stream that plays it, a client of itself, a tenth of a second in.
+  "stops.flv": streamFile({
+    video: 500,
+    more: ["pause", "close", "seek", "Play", "onStatus"].map((name) => cue(100, name, 0)),
+  }),
   "page.html": new TextEncoder().encode("<html>Not here</html>"),
 };
 
@@ -136,6 +141,7 @@ var give:Function = function(name:String, c:Object):void { ns = open(); if (c) {
 give("plain", {});
 after(25, function():void { ns.close(); give("wrong", { onMetaData: 5, onXMPData: null, onCuePoint: function(a:*, b:*):void { log("none"); }, onFoo: function(a:*, b:*, c:*, d:*, e:* = "more"):void { log("foo", a, b, c, d, e); }, onPlayStatus: function(info:Object):void { throw new Error("mine", 77); } }); });
 after(50, function():void { ns.close(); var nc:NetConnection = new NetConnection(); nc.connect(null); ns = new NetStream(nc); hook(ns); log("itself", ns.client === ns); ns.play("cues.flv"); });`,
+  Itself: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc); hook(ns); ns.play("stops.flv");`,
   Fast: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc);
 ns.client = {}; ns.addEventListener("asyncError", function(e:Event):void {}); ns.play("fast.flv");
 var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);`,
@@ -406,6 +412,25 @@ test("a client without a handler, with none that can be called, or that fails gi
   assert.deepEqual(events(itself), [
     "itself true",
     ...["onMetaData", "onXMPData", "onCuePoint", "onFoo", "onPlayStatus"].map(missing),
+  ]);
+});
+
+test("a file cannot stop the stream that is its own client, nor is that told", {
+  skip,
+}, async () => {
+  const { lines, uncaught } = await run("Itself", 20);
+  assert.deepEqual(uncaught, []);
+  const missing = (name: string) =>
+    `asyncError Error #2095: flash.net.NetStream was unable to invoke callback ${name}. | ReferenceError: Error #1069: Property ${name} not found on flash.net.NetStream and there is no default value.`;
+  assert.deepEqual(bare(lines), [
+    "Play.Start",
+    "Buffer.Full",
+    missing("onMetaData"),
+    "Buffer.Flush",
+    "Play.Stop",
+    missing("onPlayStatus"),
+    "Buffer.Full",
+    "Buffer.Empty",
   ]);
 });
 
