@@ -1122,8 +1122,10 @@ test("the CPU-only backend leaves pixel ownership with the registry after a draw
   f.textures.remove(id);
   f.backend.release();
   // No later draw need come to drain the registry's removed list.
-  const { told } = f.backend as unknown as { told: { pixels: Uint8Array | null }[] };
-  assert.ok(!told[id]?.pixels);
+  const { sources } = f.backend as unknown as {
+    sources: { told: { pixels: Uint8Array | null }[] };
+  };
+  assert.ok(!sources.told[id]?.pixels);
   f.backend.destroy();
 });
 

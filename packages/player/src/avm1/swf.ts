@@ -25,7 +25,7 @@ import { asciiLower } from "./paths.js";
  * as it places the clip for load and initialize, before any of the
  * frame's actions; after the frame's DoInitActions for construct; at the
  * next frame for enterFrame, the frame's actions run. A place of other
- * events stops it as one comes to the clip (`dispatch`).
+ * events stops it as one comes to the clip (Events.dispatch).
  */
 export type Stop = "place" | "construct" | "enterFrame";
 

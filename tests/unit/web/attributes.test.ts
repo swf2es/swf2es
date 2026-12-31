@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   apiVersion,
+  offered,
   parseColor,
   parseFlashVars,
   relativeBase,
@@ -88,4 +89,19 @@ test("base is the SWF's directory for \".\", against the page otherwise, else th
     relativeBase(null, swf, "https://site.test/play.php?file=/g/a.swf#x", "page"),
     "https://site.test/play.php?file=/g/a.swf#x",
   );
+});
+
+test("an attribute of true or false outweighs the page's configuration, any other leaves it to that", () => {
+  assert.equal(offered("true", false), true);
+  assert.equal(offered(" TRUE ", false), true);
+  assert.equal(offered("False", true), false);
+  for (const value of [null, "", "yes"]) {
+    assert.equal(offered(value, undefined), true);
+    assert.equal(offered(value, true), true);
+    assert.equal(offered(value, false), false);
+    assert.equal(
+      offered(value, () => undefined),
+      true,
+    );
+  }
 });

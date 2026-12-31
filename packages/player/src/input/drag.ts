@@ -1,8 +1,8 @@
 // Sprite.startDrag's drags: the dragged object moved with the pointer, and
 // the dropTarget it is over.
-import { hitsOwnPoint, toStage } from "../display/bounds.js";
 import { Container, type DisplayObject } from "../display/display.js";
-import { apply, invert, type Rect } from "../display/geometry.js";
+import { apply, invert, type Rect, toStage } from "../display/geometry.js";
+import { hitsOwnPoint } from "../display/pointer-hits.js";
 
 /** What each sprite dragged was last over, which Sprite.dropTarget reads. */
 export const dropTargets = new WeakMap<DisplayObject, DisplayObject | null>();

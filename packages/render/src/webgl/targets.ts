@@ -112,6 +112,9 @@ export interface Open {
   oy?: number;
   /** Where a whole layer's object lies in it, which its ShaderFilters read (filter-plan.ts). */
   object?: KernelObject | null;
+  /** How much the target cut off its object's left and right (SceneList.objects). */
+  cutLeft?: number;
+  cutRight?: number;
   /** Whether it is opaque throughout, as the stage is (Commands.opaqueStage). */
   opaque?: boolean;
   /** Whether it is a layer drawn for its blend mode alone (SceneList.fresh). */
@@ -125,6 +128,11 @@ export interface Open {
 /** A whole layer's object from params `p` from `at` (plan.ts, layerParams): null for none. */
 export function objectOf(p: Float32Array, at: number): KernelObject | null {
   return p[at + 2] < 0 ? null : { x: p[at], y: p[at + 1], width: p[at + 2], height: p[at + 3] };
+}
+
+/** How much the target cut off a layer's left (`side` 0) or right (1), from the same params: 0 of a whole one's. */
+export function cutOf(p: Float32Array, at: number, side: number): number {
+  return p[at + 2] < 0 ? p[at + side] : 0;
 }
 
 /** The framebuffer `open` is drawn into: its multisampled one while it has one, else its own. */

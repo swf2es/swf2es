@@ -1,4 +1,5 @@
-import { BitmapStore, premultiply } from "../bitmap/bitmap.js";
+import { BitmapStore } from "../bitmap/bitmap.js";
+import { premultiply } from "../bitmap/pixel-format.js";
 
 /** A host-owned frame, valid until the next publish, including after a lost GL context. */
 export interface VideoPicture {

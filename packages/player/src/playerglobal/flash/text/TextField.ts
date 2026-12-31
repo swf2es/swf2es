@@ -588,7 +588,12 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return this.$display.alwaysShowSelection;
     }
     set alwaysShowSelection(v: Value) {
-      this.$display.alwaysShowSelection = !!v;
+      const field = this.$display;
+      if (field.alwaysShowSelection !== !!v) {
+        field.alwaysShowSelection = !!v;
+        field.airSelection = s.air;
+        field.invalidate(CONTENT);
+      }
     }
     get useRichTextClipboard(): boolean {
       return this.$display.useRichTextClipboard;
@@ -844,14 +849,15 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     /**
      * A sheet styles the HTML set from then on, and a change to the sheet
      * styles it again; the HTML set keeps its source for htmlText. Taken
-     * off, the text keeps the styles it had (the corpus's `edittext_stylesheet`).
+     * off, the text keeps the styles it had (the corpus's
+     * `edittext_stylesheet`), and its source: the next sheet styles that
+     * again, in place of whatever text was set without one (Flash Player 32).
      */
     set styleSheet(v: Value) {
       const field = this.$display;
       const sheet = (v as AsObject | null | undefined) ?? null;
       field.styleSheet = sheet;
       if (!sheet) {
-        field.htmlSource = null;
         field.restyle = null;
         return;
       }
@@ -865,6 +871,8 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
           setStyledHtml(field, field.model.toHtml());
           htmlMoves(field);
           changed(this);
+        } else {
+          field.htmlSource = "";
         }
 
         return;
@@ -877,7 +885,8 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
           changed({ $display: field });
         }
       };
-      field.restyle();
+      setStyledHtml(field, field.htmlSource, true);
+      changed(this);
       htmlMoves(field);
     }
   }
@@ -897,12 +906,19 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     }
   };
 
-  /** `html` as the field's text, styled by its sheet's TextFormats by selector. */
-  const setStyledHtml = (field: TextObject, html: string): void => {
+  /**
+   * `html` as the field's text, styled by its sheet's TextFormats by
+   * selector, in the default htmlText reads it in or, with `inDefault`, in
+   * the one an edit since has left, as a sheet set again reads it.
+   */
+  const setStyledHtml = (field: TextObject, html: string, inDefault = false): void => {
     // Its private _styles, which StyleSheet's natives keep.
     const styles = ((field.styleSheet as AsObject).$styles as AsObject | null | undefined) ?? null;
     field.htmlSource = html;
-    field.resetHtmlDefault();
+    if (!inDefault) {
+      field.resetHtmlDefault();
+    }
+
     field.model.setHtml(
       html,
       field.multiline,

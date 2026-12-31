@@ -167,7 +167,7 @@ export function soundHostOf(s: Scripting): SoundHost {
         }
 
         // The AVM1 movies it loaded hold channels of the same 32.
-        for (const h of s.loads.avm1SoundHosts()) {
+        for (const h of s.avm1Movies.soundHosts()) {
           n += ownSounds(h);
         }
 
@@ -205,7 +205,7 @@ export function stopAllSounds(s: Scripting): void {
 
   active?.clear();
   stopTimelineSounds(soundHostOf(s));
-  for (const h of s.loads.avm1SoundHosts()) {
+  for (const h of s.avm1Movies.soundHosts()) {
     stopTimelineSounds(h);
   }
 }
@@ -389,7 +389,7 @@ const mixOfSound = (h: SoundHost, sound: TimelineSound): SoundMix =>
 /** A sprite's transform or the mixer's changed: every timeline sound's mix follows. */
 export function updateTimelineMixes(s: Scripting): void {
   updateMixes(soundHostOf(s));
-  for (const h of s.loads.avm1SoundHosts()) {
+  for (const h of s.avm1Movies.soundHosts()) {
     updateMixes(h);
   }
 }

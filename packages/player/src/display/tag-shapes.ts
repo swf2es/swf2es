@@ -185,7 +185,7 @@ export class TagShape implements ShapeCharacter {
 
   /**
    * Whether (x, y), in pixels, is farther from every path than a hit test
-   * finds anything (display/bounds.ts, drawnAt): its paths are not read to
+   * finds anything (display/own-hits.ts, ownAt): its paths are not read to
    * tell, as a script's or AVM1's shape test of a container asks of every
    * shape in it, under the point or not. False till its layers are made.
    */
@@ -289,7 +289,7 @@ export function extentOf(layers: readonly ShapeLayer[]): Float64Array {
     }
 
     for (const s of layer.strokes) {
-      // A hit test's half width: half the line, or of a pixel for a hairline (drawnAt).
+      // A hit test's half width: half the line, or of a pixel for a hairline (path-hits.ts, onStroke).
       e[4] = Math.max(e[4], Math.max(s.line.width / 20, 1) / 2);
       for (const path of s.paths) {
         take(path);

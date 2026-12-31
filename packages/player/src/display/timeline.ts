@@ -76,7 +76,7 @@ export interface Timeline {
   /**
    * What its frames do, in tag order, in its SWF's store (places.ts):
    * places, removals and, in an AVM1 timeline, its DoAction tags by their
-   * bodies' offsets, which the clip queues as it reaches them (avm1/avm1.ts).
+   * bodies' offsets, which the clip queues as it reaches them (avm1/events.ts).
    */
   store: TimelineStore;
   /** Its first frame's index in the store. */
@@ -157,6 +157,8 @@ export interface TimelineActions {
   skipped(clip: MovieClip, first: number, last: number): void;
   actions(clip: MovieClip, tag: number): void;
   occupied(depth: number): void;
+  /** A rewind kept `display`, which record `place` of `places` has placed again as it does any. */
+  rewound(display: DisplayObject, places: Places, place: number): void;
   /**
    * Whether `display`, about to be removed, stays until the next frame at
    * a depth below the timeline's, as Flash keeps a clip with an unload

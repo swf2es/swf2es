@@ -247,7 +247,7 @@ test("an orphan plays on while anything in it sounds, and stops once it is silen
     audio: {},
     timers: { now: 0 },
     symbols: { soundClip: () => Promise.resolve(clip) },
-    loads: { avm1SoundHosts: () => [] },
+    avm1Movies: { soundHosts: () => [] },
   };
   const s = scripting as unknown as Scripting;
   const lifecycle = new Lifecycle(s);

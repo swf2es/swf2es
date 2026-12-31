@@ -11,8 +11,9 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
-import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { Avm1Imports } from "../../../../packages/player/dist/avm1/imports.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import { Container } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import {
@@ -671,11 +672,7 @@ test("the user's events run an imported clip's clip actions, its importer's, and
       }
     }
 
-    // A key goes to the clips the lowest first here, as in Ruffle, and the newest first in Flash.
-    const keys = (told: string[]) => told.filter((line) => line.includes(" key")).sort();
-    const pointer = (told: string[]) => told.filter((line) => !line.includes(" key"));
-    assert.deepEqual(pointer(lines), pointer(INPUT_TOLD));
-    assert.deepEqual(keys(lines), keys(INPUT_TOLD));
+    assert.deepEqual(lines, INPUT_TOLD);
     player.destroy();
   }
 });

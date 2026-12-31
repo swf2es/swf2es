@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type PbjKernel, PbjOp } from "@swf2es/format";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   type Filter,
   type FilterKind,
   filterDefaults,
   paddingCap,
 } from "../../../../packages/player/dist/display/filters.js";
-import { needsBitmapEdges, planFilters } from "../../../../packages/player/dist/scene/filters.js";
+import {
+  needsBitmapEdges,
+  planFilters,
+  texelsOf,
+} from "../../../../packages/player/dist/scene/filters.js";
 import {
   BEVEL,
   BLUR,
@@ -113,20 +118,23 @@ test("a colour matrix maps the object grown by the filters before it, as far in 
   // A convolution grows it by its taps' reach, not its padding's pixel more.
   const convolution = { ...filterDefaults("convolution"), matrixX: 3, matrixY: 3 };
   assert.deepEqual(box([convolution, matrix]), [2, 1, 1, 1, 1]);
-  // A Shape's bitmap has a pixel more right and down, which a matrix alone pads for: what
-  // bitmapEdges gives one at whole pixels, past the solid layer's rectangle and the other one's.
+  // A Shape's bitmap has a pixel more right and down, past the solid layer's rectangle and the
+  // other one's, by what bitmapEdges gives one at whole pixels. The box is as wide, by which a
+  // matrix counts its columns, and a matrix that colours clear pixels alone pads for it.
   const shape = { solid: [1, 1], edge: [1, 1], whole: [0, 0] };
-  assert.deepEqual(box([matrix], 1, { edges: shape }), [1, 1, 1, 0, 0]);
-  assert.deepEqual(box([blur, matrix], 1, { edges: shape }), [10, 1, 1, 0, 0]);
-  assert.deepEqual(box([matrix], 2, { edges: shape }), [2, 2, 2, 0, 0]);
+  const filling = { ...matrix, matrix: matrix.matrix.map((v, i) => (i === 19 ? 64 : v)) };
+  assert.deepEqual(box([matrix], 1, { edges: shape }), [0, 0, 0, -1, -1]);
+  assert.deepEqual(box([filling], 1, { edges: shape }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([blur, filling], 1, { edges: shape }), [10, 1, 1, 0, 0]);
+  assert.deepEqual(box([filling], 2, { edges: shape }), [2, 2, 2, 0, 0]);
   // One at (0.5, 0.5) in a container: past the solid layer's width rounded up, as far as the pixel
   // its right edge lies on, which the other layer's rectangle reaches already.
   const half = { solid: [1, 1], edge: [0, 0], whole: [0, 0] };
-  assert.deepEqual(box([matrix], 1, { edges: half }), [1, 1, 1, 0, 0]);
-  assert.deepEqual(box([shadow, matrix], 1, { edges: half }), [7, 6, 6, 2, 2]);
+  assert.deepEqual(box([filling], 1, { edges: half }), [1, 1, 1, 0, 0]);
+  assert.deepEqual(box([shadow, filling], 1, { edges: half }), [7, 6, 6, 2, 2]);
   // On a target of several pixels a stage pixel, where the other rectangle ends within one.
   const quarter = { solid: [0, 0], edge: [0.5, 0.25], whole: [0, 0] };
-  assert.deepEqual(box([shadow, matrix], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
+  assert.deepEqual(box([shadow, filling], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
 });
 
 test("only filters that fill or read a clear pixel past the object need adl's bitmap's edges", () => {
@@ -184,6 +192,50 @@ test("a gradient filter planned again keeps its texture where its colours are th
     first,
   );
   assert.equal(recoloured?.passes[0].texture, null);
+});
+
+test("a convolution reaches as many of the pixels it runs at, whatever the stage's scale", () => {
+  const convolution = { ...filterDefaults("convolution"), matrixX: 7, matrixY: 5 };
+  convolution.matrix = new Array(35).fill(1);
+  const color = filterDefaults("colorMatrix");
+  color.matrix = [...color.matrix.slice(0, 19), 10];
+  const at = (units: number, texels: number) => {
+    const plan = planFilters([convolution, color], units, Number.POSITIVE_INFINITY, null, {
+      texels,
+    });
+    assert.ok(plan);
+    // How far the convolution grew the object: the colour matrix's box.
+    return [plan.padding, ...plan.passes[1].values.slice(20, 24)].map((v) => Math.fround(v));
+  };
+
+  assert.deepEqual(at(1, 1), [4, 1, 2, 1, 2]);
+  // A host that shows the stage twice as large by its scale, a unit a pixel still.
+  assert.deepEqual(at(2, 1), [4, 1, 2, 1, 2]);
+  // By its resolution, 2 pixels to a unit, and one that shows it at half its size.
+  assert.deepEqual(at(1, 2), [3, 1.5, 2, 1.5, 2]);
+  assert.deepEqual(at(1, 0.5), [7, 1, 3, 1, 3]);
+  assert.equal(texelsOf([convolution], 6, 2), 3);
+  assert.equal(texelsOf([color], 6, 2), 1);
+});
+
+test("a displacement's moves, map and growth are as much larger as the stage", () => {
+  const f = {
+    ...filterDefaults("displacementMap"),
+    mapBitmap: { $store: new BitmapStore(20, 10, false, 0xff808080) },
+    mapPoint: [3, -4] as [number, number],
+    scaleX: 8,
+    scaleY: -6,
+    mode: "color",
+  };
+  const values = (units: number) => {
+    const plan = planFilters([f], units);
+    assert.ok(plan);
+    const v = Array.from(plan.passes[0].values);
+    return [plan.padding, ...v.slice(8, 10), ...v.slice(15, 17), ...v.slice(21, 25)];
+  };
+
+  assert.deepEqual(values(1), [5, 8, -6, 4, 3, 3, -4, 20, 10]);
+  assert.deepEqual(values(3), [13, 24, -18, 12, 9, 9, -12, 60, 30]);
 });
 
 test("a displacement map with no map leaves the object be", () => {

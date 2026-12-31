@@ -23,6 +23,22 @@ override. The host CSS properties `--swf2es-stage-width` and
 `--swf2es-stage-height` give the intrinsic size in pixels when both
 dimensions are positive. Desktop uses them to fit fixed-size movies.
 
+Each load the element plays is a `Session` (`session.ts`), which holds
+all of it, from the fetch of the SWF to its sounds, and lets it all go as
+the next load or a destroy ends it. The element's `#start` takes the load
+through its phases: the SWF read (`source.ts`), the application it plays
+as where it names what only AIR has (`air-session.ts`), its VM made with
+what the attributes and the configuration give both VMs (`vms.ts`), its
+player made and put in the element (`playback.ts`), its workers awaited
+and the SWF started. After each wait it asks whether the session is over,
+and leaves off where it is. What else the element has a part in is in
+files of its own, given the element for its attributes: what the SWF may
+reach of the page (`page-access.ts`), full screen (`full-screen.ts`),
+when the loading screen and the performance meter show
+(`loading-control.ts`, `meter-control.ts`). They, and the element, call
+the DOM's methods through `dom.ts`, as a SWF's callbacks are properties
+of the element.
+
 A SWF with no code plays with no VM, unless it defines a
 button or a text field: those take the pointer and the keys with no
 script, as Flash's do, so such a SWF gets the VM its FileAttributes
@@ -114,7 +130,7 @@ Fullscreen API on the element, allowed by `allowfullscreen` and
 application opened with `loadAir` needing neither (a standalone SWF promoted to
 AIR still honours those attributes), and asked only while the browser counts a
 user's gesture (`navigator.userActivation`), since a request it would turn
-down must throw in the setter. `fullscreenchange` tells the player what it
+down must throw in the setter, or change nothing in AVM1's. `fullscreenchange` tells the player what it
 did not ask for, the user's Esc or the page's own `requestFullscreen()` on
 the element, and a request the browser rejects after all leaves the stage
 normal again. `configure`'s `fullScreen` replaces all of it with the
@@ -286,7 +302,7 @@ as it posts its traces.
 
 The player's context menu has a "Show stats" item ("Hide stats" while it
 shows), just above "About swf2es", that shows a small performance meter
-in the player's top left corner. It shows the SWF's frames played a
+in the player's top left corner (`meter.ts`). It shows the SWF's frames played a
 second against its frame rate ("fps"), how many of them a second reached
 the screen ("shown"), the player's ms in a frame (median and worst over
 the last second), draw calls, the readbacks since it showed (how many
@@ -594,9 +610,12 @@ handler refused without `allowfullscreen`, entering with it, the source
 rect's canvas on the screen, the stage told as the browser leaves, a
 request with no click refused, and the screen given back on destroy.
 
-An AS3 SWF's scripts see the element's `scale` and `salign` as Stage's
-scaleMode and align, and what they set there places the stage again; in
-noScale the stage is the box's size, and Event.RESIZE follows it.
+A SWF's scripts, AS3's and AVM1's, see the element's `scale` and `salign`
+as Stage's scaleMode and align, and what they set there places the stage
+again; in noScale the stage is the box's size, and Event.RESIZE, or AVM1's
+`Stage.onResize`, follows it (`StageLayout`, `tests/web/avm1-stage.ts`).
+A SWF loaded into an AVM1 movie's level 0 has the stage placed again by its
+size.
 
 Not done: a `javascript:` URL from navigateToURL never runs, allowed or not; and
 `document[name]`, which found an `<embed>` by its name, does not find

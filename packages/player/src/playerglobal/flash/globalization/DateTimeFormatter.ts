@@ -7,12 +7,12 @@ import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import type { Scripting } from "../../../scripting.js";
 import {
-  availableLocales,
   ILLEGAL_ARGUMENT_ERROR,
   type Locale,
   NO_ERROR,
   nonNull,
   PATTERN_SYNTAX_ERROR,
+  registerLocaleNatives,
   resolveLocale,
   stringVector,
   UNSUPPORTED_ERROR,
@@ -450,10 +450,6 @@ export function dateTimeFormatterNatives(s: Scripting): avm2.Natives {
   class DateTimeFormatterNatives {
     declare $settings: DateSettings;
 
-    static getAvailableLocaleIDNames(): Value {
-      return availableLocales(s);
-    }
-
     "flash.globalization:DateTimeFormatter::ctor"(
       name: string | null,
       dateStyle: string | null,
@@ -468,18 +464,6 @@ export function dateTimeFormatterNatives(s: Scripting): avm2.Natives {
 
       this.$settings = new DateSettings(locale);
       this.$settings.setStyles(date, time);
-    }
-
-    get lastOperationStatus(): string {
-      return settings(this).status;
-    }
-
-    get requestedLocaleIDName(): string {
-      return settings(this).locale.requested;
-    }
-
-    get actualLocaleIDName(): string {
-      return settings(this).locale.actual;
     }
 
     setDateTimeStyles(dateStyle: string | null, timeStyle: string | null): void {
@@ -589,5 +573,6 @@ export function dateTimeFormatterNatives(s: Scripting): avm2.Natives {
     "flash.globalization::DateTimeFormatter",
     DateTimeFormatterNatives,
   );
+  registerLocaleNatives(natives, "flash.globalization::DateTimeFormatter", s);
   return natives;
 }

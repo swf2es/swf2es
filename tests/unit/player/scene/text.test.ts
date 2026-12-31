@@ -236,3 +236,90 @@ test("a field lower than its device text's line is clipped only where ink is in 
   assert.equal(clips("ruled", 19), false);
   assert.equal(clips("ruled", 18), true);
 });
+
+test("what is selected is of one colour on its highlight, a line's leading in it where the selection goes on", () => {
+  // As Flash Player 32 fills the rows of Arial 14, 16 pixels high and 6 of leading.
+  const field = new TextObject(null);
+  field.width = 120;
+  field.height = 110;
+  field.type = "input";
+  field.multiline = true;
+  field.model.defaultFormat = {
+    ...field.model.defaultFormat,
+    font: "Arial",
+    size: 14,
+    leading: 6,
+    color: 0xff0000,
+    underline: true,
+  };
+  field.model.setText("one two\rthree\r\rfour");
+  const drawn = () => {
+    const items = fieldItems(field, { advanced: false, clip: null, clipFrom: 0, clipTo: 0 });
+    return {
+      rows: items.flatMap((i) => (i.kind === "rect" ? [[i.y, i.height, i.color]] : [])),
+      runs: items.flatMap((i) => (i.kind === "device" ? [[i.text, i.color]] : [])),
+      rules: items.flatMap((i) => (i.kind === "underline" ? [i.color] : [])),
+      first: items.find((i) => i.kind === "device"),
+      kinds: items.map((i) => i.kind),
+    };
+  };
+  const RED = 0xffff0000;
+  const whole = [
+    ["one two", RED],
+    ["three", RED],
+    ["four", RED],
+  ];
+
+  // Without the focus none shows, unless it is to show always.
+  field.select(1, 12);
+  assert.deepEqual([drawn().rows, drawn().runs], [[], whole]);
+  field.alwaysShowSelection = true;
+  const split = (ink: number) => [
+    ["o", RED],
+    ["ne two", ink],
+    ["thre", ink],
+    ["e", RED],
+    ["four", RED],
+  ];
+  const rows = (fill: number) => [
+    [2, 22, fill],
+    [24, 16, fill],
+  ];
+  assert.deepEqual([drawn().rows, drawn().runs], [rows(0xff555555), split(0xffffffff)]);
+  field.focused = true;
+  assert.deepEqual([drawn().rows, drawn().runs], [rows(0xff000000), split(0xffffffff)]);
+  // Its highlight is below the text, and a rule keeps its format's colour.
+  assert.deepEqual(drawn().kinds.slice(0, 2), ["rect", "rect"]);
+  assert.deepEqual(drawn().rules, [RED, RED, RED]);
+  // Its runs are made once while the selection stands.
+  assert.equal(drawn().first, drawn().first);
+  field.airSelection = true;
+  assert.deepEqual([drawn().rows, drawn().runs], [rows(0xffb5d5ff), split(0xff000000)]);
+  field.airSelection = false;
+
+  // To a line's end, its break selected; an empty line has nothing to fill; the last has no leading.
+  field.select(0, 8);
+  assert.deepEqual(drawn().rows, [[2, 22, 0xff000000]]);
+  field.select(8, 19);
+  assert.deepEqual(drawn().rows, [
+    [24, 22, 0xff000000],
+    [68, 16, 0xff000000],
+  ]);
+  // A field lower than its line cuts it off at the gutter.
+  field.height = 12;
+  field.scrollV = 1;
+  field.select(0, 3);
+  field.scrollV = 1;
+  assert.deepEqual(drawn().rows, [[2, 8, 0xff000000]]);
+
+  // A caret alone has the text's colour, where it shows and the field is selectable.
+  field.height = 110;
+  field.select(3, 3);
+  assert.deepEqual([drawn().rows, drawn().runs], [[[2, 16, RED]], whole]);
+  field.blinkCaret();
+  assert.deepEqual(drawn().rows, []);
+  field.select(4, 4);
+  assert.deepEqual(drawn().rows, [[2, 16, RED]]);
+  field.selectable = false;
+  assert.deepEqual(drawn().rows, []);
+});

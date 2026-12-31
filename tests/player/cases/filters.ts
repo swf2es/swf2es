@@ -792,6 +792,21 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Bevels, gradient filters, displacement maps and convolutions on an
+    // enlarged stage (scripts/EnlargedFilters.as), which blocks of a stage
+    // pixel showed in.
+    name: "enlarged-filters",
+    swf: (abc) => bare(abc, 2, "EnlargedFilters", 300, 220),
+    script: "EnlargedFilters",
+    frames: 2,
+    capture: [2],
+    zoom: 3,
+    shown: true,
+    flash: (abc) => bare(abc, 2, "EnlargedFilters", 900, 660),
+    tolerance: 12,
+    maxOutliers: 0,
+  },
+  {
     // A filtered submenu, batched as a group of its own, shown beside the
     // filtered menu it is a child of (scripts/FilterMenu.as).
     name: "filter-menu",
@@ -819,6 +834,30 @@ export const filterCases: PlayerCase[] = [
     // along the turned square's blurred edges.
     tolerance: 8,
     maxOutliers: 25,
+  },
+  {
+    // Colour matrices on display objects of every alpha, drawn and held to applyFilter's pixels:
+    // of every width and place, and cut by what they are drawn into, then on the stage
+    // (scripts/ShownColorMatrix.as).
+    name: "shown-color-matrix",
+    swf: (abc) => bare(abc, 1, "ShownColorMatrix", 280, 240),
+    script: "ShownColorMatrix",
+    frames: 1,
+    capture: [1],
+    tolerance: 1,
+    maxOutliers: 0,
+  },
+  {
+    // The bitmap of a cached or filtered object in BitmapData.draw: the pixels it covers, traced,
+    // and what they cut off, drawn (scripts/DrawnBitmapEdges.as).
+    name: "drawn-bitmap-edges",
+    swf: (abc) => bare(abc, 1, "DrawnBitmapEdges", 320, 280),
+    script: "DrawnBitmapEdges",
+    traced: true,
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
   },
   {
     // The clear pixels of the bitmap adl draws a display object's filters into, cleared by a child

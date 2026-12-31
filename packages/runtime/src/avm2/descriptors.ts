@@ -20,7 +20,7 @@ export const NOT_FOUND = Symbol("not found");
 
 /**
  * A scope chain: its objects, outermost first, and a bit per with scope in
- * w; what findProperty found on it, once asked (Runtime.outerScopeOf).
+ * w; what findProperty found on it, once asked (outerScopeOf in scopes.ts).
  */
 export type Scope = Value[] & { w: number; found?: ScopeFinds | null };
 

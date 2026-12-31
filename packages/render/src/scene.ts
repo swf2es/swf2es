@@ -47,7 +47,7 @@ export const ALPHA_MASK = -2;
  * Whether a layer of one flat geometry (GeometryData.flat) in blend mode
  * `mode` may be drawn straight onto what is below instead: each pixel's
  * blend of what covers it in part then is that of its layer's pixel, as
- * adl's is (WebGLBackend.blendDirect).
+ * adl's is (DirectBlends.blendDirect).
  */
 export function blendsDirect(mode: number): boolean {
   switch (mode) {
@@ -219,7 +219,7 @@ export class SceneList {
   wholes = new Uint8Array(16);
   /**
    * Whether each layer is drawn as a layer whatever it holds, never straight
-   * onto what is below (WebGLBackend.blendDirect): a blend over what Flash
+   * onto what is below (DirectBlends.blendDirect): a blend over what Flash
    * keeps a bitmap of, which it blends as one picture.
    */
   groups = new Uint8Array(16);
@@ -248,6 +248,8 @@ export class SceneList {
   /**
    * Each whole layer's object, Flash's bitmap of it, uncut by the target:
    * x, y, width and height in target pixels, as measureLayers finds it.
+   * Of another filtered layer's, how many the target cut off its left and
+   * its right, as a colour matrix counts its pixels from there.
    */
   objects = new Float64Array(64);
   /** Each layer's kept output, which its output becomes (Keeps), or -1. */
@@ -267,6 +269,12 @@ export class SceneList {
    * pixels. Those with a filter cast far, few in any frame.
    */
   readonly covers = new Map<number, Int32Array>();
+  /**
+   * Of a filtered layer whose object's bitmap is known, that bitmap: least x
+   * and y, greatest x and y in target pixels, in place of the rectangle
+   * measured of what is drawn in it, and kept where nothing is.
+   */
+  readonly boxes = new Map<number, ArrayLike<number>>();
   layerCount = 0;
 
   reset(): void {
@@ -274,6 +282,10 @@ export class SceneList {
     this.layerCount = 0;
     if (this.covers.size > 0) {
       this.covers.clear();
+    }
+
+    if (this.boxes.size > 0) {
+      this.boxes.clear();
     }
 
     this.open.length = 0;
@@ -447,13 +459,24 @@ export class SceneList {
   /**
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
-   * (solids); or covering `cover` in place of that (covers).
+   * (solids); or covering `cover` in place of that (covers); measured as
+   * `box` where given (boxes).
    */
-  padLayer(layer: number, padding: number, solid = false, cover: Int32Array | null = null): void {
+  padLayer(
+    layer: number,
+    padding: number,
+    solid = false,
+    cover: Int32Array | null = null,
+    box: ArrayLike<number> | null = null,
+  ): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
     if (cover) {
       this.covers.set(layer, cover);
+    }
+
+    if (box) {
+      this.boxes.set(layer, box);
     }
   }
 

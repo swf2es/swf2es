@@ -7,7 +7,7 @@ import { avm1 } from "@swf2es/runtime";
 import type { DisplayObject, MovieClip } from "../display/display.js";
 import { ACTIONS } from "../display/places.js";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
 import type { Avm1Swf } from "./swf.js";
 
 type Value = avm1.Value;
@@ -92,8 +92,7 @@ export class ActionQueue {
       if (this.heads[p] >= COMPACT_AT) {
         queue.splice(0, this.heads[p]);
         this.heads[p] = 0;
-        const movie = this.movie;
-        movie.clips = movie.clips.filter((clip) => !movie.removed(clip));
+        this.movie.clips.sweep();
       }
 
       if (this.heads[p] < queue.length) {
@@ -308,7 +307,7 @@ export class ActionQueue {
     pool: avm1.Value[],
     clip: DisplayObject,
   ): avm1.Value[] {
-    const regions = swf === null ? undefined : this.movie.blocksOn(clip, swf)[index];
+    const regions = swf === null ? undefined : this.movie.code.blocksOn(clip, swf)[index];
     const cx = regions && swf !== null ? this.movie.activationOf(clip, pool, swf) : null;
     if (!regions || cx === null) {
       return pool;

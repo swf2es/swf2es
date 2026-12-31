@@ -2,13 +2,14 @@
 // object walked and planned alone, in lists of its own apart from the
 // stage's, then drawn by the backend or by the CPU drawer beside it, which
 // the automatic drawer chooses between, and read back as ARGB.
-import { type Backend, DRAW } from "@swf2es/render";
-import { argbOf } from "../bitmap/bitmap.js";
+import { type Backend, DRAW, NORMAL, type Tint } from "@swf2es/render";
 import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
+import { argbOf } from "../bitmap/pixel-format.js";
 import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { allowResets, MOST, resetSegments, store as saffronStore } from "../text/saffron.js";
+import { drawnBy } from "./bitmap-box.js";
 import type { RenderView } from "./view.js";
 
 /** A second backend for bitmap draws. The GPU still owns the stage and registry lists. */
@@ -217,6 +218,43 @@ export function snapshotOnCpu(
   return pixels;
 }
 
+/** What `view` planned drawn into texture `id` at (x, y) on its backend (Backend.drawIntoTexture). */
+export function drawOnBackend(
+  view: RenderView,
+  width: number,
+  height: number,
+  samples: number,
+  id: number,
+  x: number,
+  y: number,
+  opaque: boolean,
+  margin = 0,
+  tint: Tint | null = null,
+  mode = NORMAL,
+): boolean {
+  view.uploadOutlines();
+  return view.backend.drawIntoTexture(
+    view.commands,
+    view.scene,
+    view.rows,
+    view.geometries,
+    view.textures,
+    view.filters,
+    view.keeps,
+    view.target,
+    width,
+    height,
+    samples,
+    id,
+    x,
+    y,
+    opaque,
+    margin,
+    tint,
+    mode,
+  );
+}
+
 /**
  * `o` drawn as `drawInto` draws it, through `m` in a store's pixels at
  * `zoom` texels a pixel, into `width` by `height` texels of texture `id`
@@ -252,27 +290,7 @@ export function drawTexels(
     across,
     down,
     samples,
-    (n) => {
-      view.uploadOutlines();
-      return view.backend.drawIntoTexture(
-        view.commands,
-        view.scene,
-        view.rows,
-        view.geometries,
-        view.textures,
-        view.filters,
-        view.keeps,
-        view.target,
-        across,
-        down,
-        n,
-        id,
-        x,
-        y,
-        opaque,
-        margin,
-      );
-    },
+    (n) => drawOnBackend(view, across, down, n, id, x, y, opaque, margin),
     zoom,
   );
   return !!drawn;
@@ -330,6 +348,8 @@ export function drawAlone<T>(
   view.resolution = 1;
   view.screenScale = zoom;
   view.drawRoot = o;
+  // At the stage's zoom the edges Flash's pixels cut are drawn as fine as the rest.
+  view.bitmapRule = whole ? { grid: Math.min(4, n), old: drawnBy.old } : null;
   view.snapshotting = true;
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
   view.paints.choice?.begin();

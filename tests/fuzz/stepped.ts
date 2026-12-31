@@ -1,5 +1,5 @@
 // Fuzzes the host's path through stepped revivals (Codegen.reviveDomain
-// with stepped, packages/codegen/src/index.ts): A, a compiler large enough
+// with stepped, packages/codegen/src/revivals.ts): A, a compiler large enough
 // that a revival needing a rebuild is left to a move, is driven as the
 // player drives it, asking for revivals of nested chains of evicted
 // domains, asking again after each part of a move with the chain's bytes

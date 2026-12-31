@@ -2,9 +2,11 @@
 // (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
 // compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
-import { type BitmapStore, premultiply, readColor } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
+import { shiftRows } from "./copy-pixels.js";
 import { bitmapKernel } from "./kernel.js";
-import type { PixelRect } from "./pixel-rect.js";
+import { premultiply, readColor } from "./pixel-format.js";
+import { landing, type PixelRect } from "./pixel-rect.js";
 import { perlinSetup } from "./turbulence.js";
 
 const M = 2147483647;
@@ -166,14 +168,7 @@ function copied(
   dy: number,
   op: CopyOp,
 ): void {
-  const s = source.clip(rect);
-  if (!s) {
-    return;
-  }
-
-  dx += s.x - rect.x;
-  dy += s.y - rect.y;
-  const d = store.clip({ x: dx, y: dy, width: s.width, height: s.height });
+  const d = landing(store, source, rect, dx, dy);
   if (!d) {
     return;
   }
@@ -181,8 +176,8 @@ function copied(
   // The store written first: if it is the source, both are then its own array.
   const into = store.pixelsIn(d);
   const from = source.readable;
-  const sx = s.x + (d.x - dx);
-  const sy = s.y + (d.y - dy);
+  const sx = rect.x + d.x - dx;
+  const sy = rect.y + d.y - dy;
   bitmapKernel()?.copy(into, store.width, from, source.width, d, sx, sy, store.transparent, op);
   store.changed(d);
 }
@@ -305,20 +300,8 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
   if (moved) {
     const area = { x: moved.x + x, y: moved.y + y, width: moved.width, height: moved.height };
     const pixels = store.movedPixelsIn(area);
-    // Each row a memmove, taken in the order that reads every row before it is written over:
-    // from the bottom up for a move down. Rows as wide as the store follow one another, one move.
-    const at = moved.y * width + moved.x;
-    const to = at + y * width + x;
-    if (moved.width === width) {
-      pixels.copyWithin(to, at, at + moved.height * width);
-    } else {
-      for (let r = 0; r < moved.height; r++) {
-        const row = y > 0 ? moved.height - 1 - r : r;
-        const from = at + row * width;
-        pixels.copyWithin(to + row * width, from, from + moved.width);
-      }
-    }
-
+    const from = moved.y * width + moved.x;
+    shiftRows(pixels, width, from, from + y * width + x, moved.width, moved.height);
     store.changed(area);
   } else {
     store.changed();
@@ -360,20 +343,13 @@ export function threshold(
   const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
   let count = 0;
-  const s = source.clip(rect);
-  if (!s) {
-    return 0;
-  }
-
-  dx += s.x - rect.x;
-  dy += s.y - rect.y;
-  const d = store.clip({ x: dx, y: dy, width: s.width, height: s.height });
+  const d = landing(store, source, rect, dx, dy);
   if (!d) {
     return 0;
   }
 
-  const sx = s.x + (d.x - dx);
-  const sy = s.y + (d.y - dy);
+  const sx = rect.x + d.x - dx;
+  const sy = rect.y + d.y - dy;
   // In place, each pixel read as the ones before it left it (copied).
   const into = store.pixelsIn(d);
   const pixels = source.readable;
@@ -909,21 +885,14 @@ export function pixelDissolve(
   rawFill = false,
 ): number {
   // Over the rect clipped to the source and then to the destination, as the copies are.
-  const sc = source.clip(rect);
-  if (!sc) {
+  const d = landing(store, source, rect, dx, dy);
+  if (!d) {
     return seed;
   }
 
-  const ox = dx + (sc.x - rect.x);
-  const oy = dy + (sc.y - rect.y);
-  const dc = store.clip({ x: ox, y: oy, width: sc.width, height: sc.height });
-  if (!dc) {
-    return seed;
-  }
-
-  const rx = sc.x + (dc.x - ox);
-  const ry = sc.y + (dc.y - oy);
-  const { width: w, height: h } = dc;
+  const rx = rect.x + d.x - dx;
+  const ry = rect.y + d.y - dy;
+  const { width: w, height: h } = d;
   if (w <= 1 || h <= 1) {
     return seed;
   }
@@ -937,7 +906,7 @@ export function pixelDissolve(
   // writes whole words, while one to a transparent destination sees an
   // opaque source at alpha 255.
   // In place, Flash fills the source rect, wherever the point is.
-  const area = source === store ? { x: rx, y: ry, width: w, height: h } : dc;
+  const area = source === store ? { x: rx, y: ry, width: w, height: h } : d;
   const into = store.pixelsIn(area);
   const from = source === store ? null : source.readable;
   const color = (rawFill ? fill : premultiply(fill)) | (store.transparent ? 0 : 0xff000000);

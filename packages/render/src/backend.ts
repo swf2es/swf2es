@@ -39,12 +39,6 @@ export interface Target {
 }
 
 /**
- * A backend: it executes a frame's commands over the registries the view
- * fills, draws them into BitmapData's stores and 3D objects' bitmaps, and
- * reads, fills and copies the stores' textures. The texture ids it takes
- * are the `Textures` registry's.
- */
-/**
  * A colour transform as a draw into a bitmap tints what it drew: red, green, blue and alpha's
  * multipliers times 256, then their offsets, each a whole number (BitmapData.draw's, truncated).
  */
@@ -61,6 +55,12 @@ export function tintFits(tint: Tint): boolean {
   return tint.every((v) => Number.isInteger(v) && Math.abs(v) <= TINT_LIMIT);
 }
 
+/**
+ * A backend: it executes a frame's commands over the registries the view
+ * fills, draws them into BitmapData's stores and 3D objects' bitmaps, and
+ * reads, fills and copies the stores' textures. The texture ids it takes
+ * are the `Textures` registry's.
+ */
 export interface Backend {
   /**
    * Samples a pixel the stage and its layers are drawn with, 1 for none:

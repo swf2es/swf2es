@@ -1,5 +1,5 @@
 // Authored AVM1 movies for an AS3 Loader's lifecycle tests
-// (tests/unit/player/scripting/avm1-movie.test.ts): what a loaded movie's
+// (tests/unit/player/scripting/avm1-movies.test.ts): what a loaded movie's
 // sounds, unload, stage and SharedObjects do with the AS3 player around it.
 // Each logs "avm1:" lines; `ef` counts its frames from its first.
 import { flashAssembler, script } from "./avm1-script.ts";
@@ -122,6 +122,21 @@ onEnterFrame = function () {
   if (ef == 8) { Stage.align = "BR"; Stage.showMenu = false; log("align " + st()); }
   if (ef == 10) { Stage.scaleMode = "noScale"; log("noScale " + st()); }
   if (ef == 12) { log("stage " + st()); }
+};
+stop();`);
+}
+
+/** Full screen left on its third frame, taken on its fifth and left on its seventh. */
+export function fullScreenMovie(): Uint8Array {
+  return movie(`${prelude}
+var listener = {};
+listener.onFullScreen = function (full) { log("onFullScreen " + full + " " + Stage.displayState); };
+Stage.addListener(listener);
+onEnterFrame = function () {
+  ef++;
+  if (ef == 1) { log("loaded " + Stage.displayState); }
+  if (ef == 3 || ef == 7) { Stage.displayState = "normal"; log("set " + Stage.displayState); }
+  if (ef == 5) { Stage.displayState = "fullScreen"; log("set " + Stage.displayState); }
 };
 stop();`);
 }

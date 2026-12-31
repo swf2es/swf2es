@@ -7,6 +7,9 @@
  * multipliers; the offsets, over 255.
  */
 export const ROW_FLOATS = 16;
+/** Where a row holds the line its draws read their texture on (line), and a radial's focal point (radial). */
+export const ROW_LINE = 6;
+export const ROW_RADIAL = 7;
 /**
  * What a radial gradient's row (radial) adds to its focal point in the
  * translation's last float: 0 there is any other draw's.
@@ -140,7 +143,7 @@ export class Rows {
    * they run out.
    */
   line(row: number, line: number): void {
-    this.data[row * ROW_FLOATS + 6] = line + 0.5;
+    this.data[row * ROW_FLOATS + ROW_LINE] = line + 0.5;
   }
 
   /**
@@ -150,7 +153,7 @@ export class Rows {
    * read no lower than entry `least`.
    */
   radial(row: number, focal: number, least = 0): void {
-    this.data[row * ROW_FLOATS + 7] = focal + RADIAL + least * RADIAL_LEAST_STEP;
+    this.data[row * ROW_FLOATS + ROW_RADIAL] = focal + RADIAL + least * RADIAL_LEAST_STEP;
   }
 
   /**
@@ -160,8 +163,8 @@ export class Rows {
    */
   lineFrom(row: number, line: number, by: Float64Array): void {
     const at = row * ROW_FLOATS;
-    this.data[at + 6] = -(line + 0.5);
-    this.data[at + 7] = by[0];
+    this.data[at + ROW_LINE] = -(line + 0.5);
+    this.data[at + ROW_RADIAL] = by[0];
   }
 
   /**
@@ -173,7 +176,7 @@ export class Rows {
    * its gradient is read at: the table of a run's rows then stands.
    */
   radialFrom(by: Float64Array | null): void {
-    const focal = (this.count - 1) * ROW_FLOATS + 7;
+    const focal = (this.count - 1) * ROW_FLOATS + ROW_RADIAL;
     const at = this.next() * ROW_FLOATS;
     this.data.fill(0, at, at + ROW_FLOATS);
     if (by) {
@@ -198,8 +201,8 @@ export class Rows {
   /** The row at `data[at]` coloured by `ct`, or by nothing where it is null. */
   private color(at: number, ct: ColorRow | null): void {
     const out = this.data;
-    out[at + 6] = 0;
-    out[at + 7] = 0;
+    out[at + ROW_LINE] = 0;
+    out[at + ROW_RADIAL] = 0;
     out[at + 8] = ct ? ct.rMul : 1;
     out[at + 9] = ct ? ct.gMul : 1;
     out[at + 10] = ct ? ct.bMul : 1;

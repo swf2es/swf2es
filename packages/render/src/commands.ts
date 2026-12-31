@@ -1,3 +1,5 @@
+import { blendsDirect, NORMAL } from "./scene.js";
+
 /** Clear the target to a colour: params red, green, blue, alpha. */
 export const CLEAR = 1;
 /** Draw the scene list's entries from `a`, `b` of them: under blend mode `c`, NORMAL or ERASE. */
@@ -8,6 +10,12 @@ export const RUN = 2;
  */
 export const STENCIL_PUSH = 3;
 export const STENCIL_POP = 4;
+/**
+ * The most masks a backend counts within one another on a target, a
+ * stencil's eight bits: one pushed past them is left out, and its pop with
+ * it, so that what lies in it is drawn within the masks before it alone.
+ */
+export const STENCIL_MOST = 255;
 /**
  * A layer begun, drawn into a target of its own over the rectangle of the
  * target whose x, y, width and height are params from `a`, `b` LAYER_FILTERED
@@ -181,4 +189,30 @@ export class Commands {
     this.paramLength = at + count;
     return at;
   }
+}
+
+/**
+ * Whether the operation at `k` begins a layer of one entry alone, which a
+ * backend may draw straight onto what is below in the layer's blend mode,
+ * with no layer made: unfiltered, not grouped (SceneList.groups), not kept,
+ * its RUN of the one entry in NORMAL and its LAYER_POP right after it, in a
+ * mode that blendsDirect. Whether the entry is one that may be drawn so is
+ * the backend's to say, of what it holds of it.
+ */
+export function holdsOneEntry(commands: Commands, k: number): boolean {
+  const ops = commands.ops;
+  const at = k * 4;
+  const run = at + 4;
+  const pop = at + 8;
+  return (
+    k + 2 < commands.length &&
+    ops[at] === LAYER_PUSH &&
+    ops[at + 2] === 0 &&
+    ops[run] === RUN &&
+    ops[run + 2] === 1 &&
+    ops[run + 3] === NORMAL &&
+    ops[pop] === LAYER_POP &&
+    ops[pop + 3] < 0 &&
+    blendsDirect(ops[pop + 1])
+  );
 }

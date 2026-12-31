@@ -30,8 +30,15 @@ and the player's paths in this document are relative to it:
   into their application domains and tells whose code runs, `sha256.ts`
   names the ABCs it compiles, `events.ts` dispatches events to AS3
   listeners, `lifecycle.ts` tells display objects they were added or
-  removed and keeps the orphans, `loads.ts` takes what Loaders and
-  URLStreams ask for through the host and gives it to a frame,
+  removed and keeps the orphans, `loads.ts` takes what Loaders ask for
+  through the host and gives it to a frame, in the order asked (a load's
+  record is in `load.ts`, what its LoaderInfo hears as its bytes come in
+  `load-progress.ts`, its content put in the Loader and taken out in
+  `load-content.ts`), `loader-infos.ts` makes and fills LoaderInfos, the
+  main SWF's and the Stage's too, `avm1-movies.ts` plays the AVM1 movies
+  Loaders hold and lets go of them, `requests.ts` sends what everything
+  else asks for (URLStreams, Sounds, `navigateToURL`), `host-events.ts`
+  keeps what the host tells between frames for the next one,
   `symbols.ts` keeps what SymbolClass
   bound classes to, the fonts registered and the sounds' shared decodes,
   `timers.ts` keeps the clock and the timers that fire by it,
@@ -68,6 +75,8 @@ and the player's paths in this document are relative to it:
   After `pnpm build`, run `node tests/player/game-input.ts` to compare a
   controller's values in a SWF with the buttons the browser reports. The
   page also offers the SWF for download.
+- `urls.ts` resolves the URLs that SWFs ask for as Flash does, reads and
+  adds to their queries, and tells the sandbox a URL puts a SWF in.
 - `printing.ts` captures each `PrintJob.addPage` from the renderer. The
   [AVM1 print actions](../avm1.md#printing) share the same renderer and
   dialog. The browser and desktop player offer one virtual printer, initially A4
@@ -125,7 +134,8 @@ placed, each in a module of its own in `scripting/` (`frame.ts`,
 (`frame`, `runFrameScripts`, `gotoCycle`, `construct`), each calling into
 them. What else scripts need that keeps state of its own is a part it
 holds, a class in `scripting/` given the `Scripting` for what they
-share: `code`, `symbols`, `lifecycle`, `loads`, `timers` and `workers`. The natives
+share: `code`, `symbols`, `lifecycle`, `loads`, `loaderInfos`,
+`avm1Movies`, `hostEvents`, `timers` and `workers`. The natives
 and the player reach a part through it, as `s.loads.requestLoad`; the
 host's own calls, `loadLibraries` and `settled`, stay on `Scripting`.
 
@@ -637,7 +647,7 @@ made with, and any other value the main SWF's.
 
 An AS3 error keeps the JavaScript stack it was made on, for a host to
 say where an error nothing caught came from: `Runtime.stackOf` gives its
-lines from the first compiled method's, whose names begin with `$`. In
+lines from the first compiled method's. In
 the release player AS3 never sees it (`getStackTrace` gives null); in
 the debugger player `getStackTrace` gives the error as a string, then a
 line `\tat Name()` for each compiled method on that stack, named as Flash
@@ -646,7 +656,9 @@ names it ("Test/get x", "Test$cinit", "global$init",
 identifier, "$_" and the name with `$` escapes
 (`zig/src/avm2/emit/stack-names.zig`), and the runtime reads it back
 (`stackNames` in `errors.ts`), so release builds run and emit nothing more
-for it. A module minified after it was compiled ahead of time loses those
+for it. An identifier has five characters at least, a short name made so
+by a `$z`: a page's minifier names the player's own functions `$_e` and
+the like, which would read as methods otherwise. A module minified after it was compiled ahead of time loses those
 names, and its stack traces with them. Flash also lists its native
 methods' frames, which have no compiled function here and are left out.
 

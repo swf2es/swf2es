@@ -25,7 +25,7 @@ export class UnsupportedError extends Error {}
 
 /**
  * Where an AS3 error was made, as JavaScript stack lines from the first
- * compiled method's (their names begin with `$`), the runtime's and the
+ * compiled method's (see stackNames), the runtime's and the
  * player's frames before it left out, those between kept; every line if
  * no compiled method made it, and null for anything but an AS3 error.
  */
@@ -37,7 +37,7 @@ export function stackOf(error: Value): string | null {
 
   // V8 heads its stack with the error's own line; other engines give frames alone, `name@url`.
   const frames = made.stack.split("\n").filter((line) => !/^Error\b/.test(line));
-  const first = frames.findIndex((line) => /^(?:\s*at (?:[\w$]+\.)?)?\$[\w$]/.test(line));
+  const first = frames.findIndex((line) => frameName(line) !== null);
   return frames.slice(Math.max(0, first)).join("\n");
 }
 
@@ -53,20 +53,16 @@ export function stackNames(stack: string | undefined, omitEntry = false): string
   const names: string[] = [];
   let previous = "";
   for (const line of stack?.split("\n") ?? []) {
-    // V8's "at Type.name [as alias] (site)", or another engine's "name@site".
-    const v8 = /^\s*at (?:async )?(?:new )?(\S+)/.exec(line);
-    const text = v8 ? v8[1] : line.slice(0, Math.max(0, line.indexOf("@")));
-    const id = /(?:^|[.\s/])(\$[_N][\w$]+)$/.exec(text)?.[1];
-    const name = id === undefined ? null : decodeStackName(id);
-    if (name === null) {
+    const frame = frameName(line);
+    if (frame === null) {
       continue;
     }
 
-    if (`${id}$u` !== previous) {
-      names.push(name);
+    if (`${frame.id}$u` !== previous) {
+      names.push(frame.name);
     }
 
-    previous = id as string;
+    previous = frame.id;
   }
 
   // A method that refused its arguments: Flash refuses them before entering it.
@@ -75,6 +71,16 @@ export function stackNames(stack: string | undefined, omitEntry = false): string
   }
 
   return names;
+}
+
+/** The identifier on a line of a JavaScript stack and the AS3 method it names, or null for none's. */
+function frameName(line: string): { id: string; name: string } | null {
+  // V8's "at Type.name [as alias] (site)", or another engine's "name@site".
+  const v8 = /^\s*at (?:async )?(?:new )?(\S+)/.exec(line);
+  const text = v8 ? v8[1] : line.slice(0, Math.max(0, line.indexOf("@")));
+  const id = /(?:^|[.\s/])(\$[_N][\w$]+)$/.exec(text)?.[1];
+  const name = id === undefined ? null : decodeStackName(id);
+  return id === undefined || name === null ? null : { id, name };
 }
 
 /**
@@ -100,8 +106,19 @@ export function methodName(f: { name: string }): string | null {
   return /^\$[_N][\w$]+$/.test(f.name) ? decodeStackName(f.name) : null;
 }
 
+/**
+ * The fewest characters in the identifier of a method, which codegen makes
+ * so by a "$z". Fewer, and a page's minifier may have named one of the
+ * player's own functions so (`$_e`).
+ */
+const SHORTEST_NAME = 5;
+
 /** The name in identifier `id` (see stackNames), or null for one no method has. */
 function decodeStackName(id: string): string | null {
+  if (id.length < SHORTEST_NAME) {
+    return null;
+  }
+
   let name = "";
   for (let i = 2; i < id.length; i++) {
     const c = id[i];
@@ -146,6 +163,9 @@ function decodeStackName(id: string): string | null {
         i += 4;
         break;
       }
+      // What a short name is made longer by.
+      case "z":
+        break;
       // A bound entry's suffix, last.
       case "u":
         return i === id.length - 1 ? name : null;

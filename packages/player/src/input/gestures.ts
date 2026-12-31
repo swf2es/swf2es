@@ -1,8 +1,7 @@
 // The host gives us contacts, not the gestures its OS recognizes. See
 // docs/architecture/input.md for the thresholds and choice of target.
-import { toStage } from "../display/bounds.js";
 import type { Container, DisplayObject } from "../display/display.js";
-import { apply, invert } from "../display/geometry.js";
+import { apply, invert, toStage } from "../display/geometry.js";
 import { dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import type { TouchState } from "./touch.js";

@@ -1,8 +1,24 @@
-import { compressedFormat, TEXEL_BYTES, type Texture3D, type TextureFormat } from "../backend.js";
-import { blockBytes, type DxtEncoder, decodeDxt, encodeDxt } from "../dxt.js";
+// A context's textures: made within its limits, and let go of wherever a draw or a target has them.
+// What goes into them is texture-uploads.ts'.
+
+import {
+  compressedFormat,
+  MOST_CUBE,
+  profileLimits,
+  TEXEL_BYTES,
+  type Texture3D,
+  TextureBindingError,
+  type TextureFormat,
+} from "../backend.js";
+import { blockBytes } from "../dxt.js";
 import { Context3DError } from "../errors.js";
-import { range } from "./state.js";
-import type { MultisampleTarget } from "./targets.js";
+
+import { releaseOutput } from "./color-outputs.js";
+import type { WebGLContext3D } from "./context.js";
+import type { MultisampleTarget } from "./multisample.js";
+import { halveDrawn, releaseTarget } from "./targets.js";
+import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
+import { range } from "./validation.js";
 
 export interface TextureState {
   handle: WebGLTexture;
@@ -35,12 +51,224 @@ export interface TextureState {
   base: number;
 }
 
+/** What a texture counts for in its context's limits. */
+interface TextureCost {
+  /** 0 a 2D texture, 1 a rectangle, 2 a cube. */
+  kind: number;
+  /** What AIR charges its kind's quota. */
+  quotaBytes: number;
+  /** What its storage takes. */
+  bytes: number;
+}
+
+// The limits of each kind.
+const COUNT_LIMITS = ["max2DTextures", "maxRectangleTextures", "maxCubeTextures"] as const;
+const BYTE_LIMITS = [
+  "max2DTextureBytes",
+  "maxRectangleTextureBytes",
+  "maxCubeTextureBytes",
+] as const;
+
+export function allocateTexture(
+  ctx: WebGLContext3D,
+  width: number,
+  height: number,
+  cube: boolean,
+  rectangle: boolean,
+  format: TextureFormat,
+  streaming = 0,
+): Texture3D {
+  ctx.alive();
+  const faces = cube ? 6 : 1;
+  const levels = rectangle ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
+  const oversized = checkSize(ctx, width, height, cube, rectangle, levels, streaming);
+  if (compressedFormat(format) && rectangle) {
+    throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
+  }
+
+  const gl = ctx.gl;
+  // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
+  const blocks = width >= 4 && height >= 4;
+  const storage = (blocks && ctx.gpu.s3tcFormat(format)) || storageFormat(gl, format);
+  const cost: TextureCost = {
+    kind: cube ? 2 : rectangle ? 1 : 0,
+    // AIR reserves half the base size for mips, independently of the exact
+    // chain storage, and charges DXT1 an eighth of BGRA and DXT5 a quarter.
+    quotaBytes:
+      (width * height * faces * (rectangle ? 4 : 6) * (TEXEL_BYTES[format] ?? 4)) /
+      4 /
+      (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1),
+    bytes: chainBytes(width, height, levels, faces, format),
+  };
+  if (!withinLimits(ctx, cost)) {
+    throw new Context3DError("limit", "Context3D experiment: texture count or memory limit");
+  }
+
+  const handle = gl.createTexture();
+  if (!handle) {
+    throw new Context3DError("textureAllocation", "Context3D experiment: cannot create texture");
+  }
+
+  ctx.texturesApplied[0] = 0;
+  gl.activeTexture(gl.TEXTURE0);
+  const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
+  gl.bindTexture(target, handle);
+  gl.texStorage2D(target, levels, storage, width, height);
+  if (oversized && !gl.getTexParameter(target, gl.TEXTURE_IMMUTABLE_FORMAT)) {
+    gl.deleteTexture(handle);
+    throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
+  }
+
+  const state: TextureState = {
+    handle,
+    storage,
+    bytes: new Uint8Array(0),
+    uploaded: new Uint16Array(faces),
+    framebuffer: null,
+    depthBuffer: null,
+    dirty: false,
+    halvingDue: false,
+    mipsRead: false,
+    face: 0,
+    mipFramebuffer: null,
+    depthAttached: false,
+    multisample: null,
+    samples: 0,
+    antiAlias: 0,
+    outputs: 0,
+    output: false,
+    base: 0,
+  };
+  const texture: Texture3D = {
+    width,
+    height,
+    levels,
+    cube,
+    rectangle,
+    format,
+    streaming,
+    upload: (pixels, level = 0, face = 0, sourceWidth, sourceHeight) => {
+      ctx.alive();
+      ctx.textureState(texture);
+      halveDrawn(ctx, state, 0);
+      try {
+        uploadTexture(
+          gl,
+          texture,
+          state,
+          pixels,
+          level,
+          face,
+          sourceWidth,
+          sourceHeight,
+          ctx.dxtEncoder,
+        );
+      } finally {
+        // An encoder can draw before the upload replaces unit zero's binding.
+        ctx.texturesApplied[0] = 0;
+      }
+    },
+    uploadBytes: (data, offset, level = 0, face = 0) => {
+      ctx.alive();
+      ctx.textureState(texture);
+      halveDrawn(ctx, state, 0);
+      try {
+        uploadTextureBytes(gl, texture, state, data, offset, level, face, ctx.dxtEncoder);
+      } finally {
+        ctx.texturesApplied[0] = 0;
+      }
+    },
+    uploadCompressed: (blocks, level = 0, face = 0) => {
+      ctx.alive();
+      ctx.textureState(texture);
+      if (!compressedFormat(format)) {
+        throw new Context3DError(
+          "textureUpload",
+          "Context3D experiment: uncompressed texture given blocks",
+        );
+      }
+
+      try {
+        uploadCompressedLevel(gl, texture, state, blocks, level, face);
+      } finally {
+        ctx.texturesApplied[0] = 0;
+      }
+    },
+    dispose: () => {
+      if (ctx.textures.delete(texture)) {
+        releaseTexture(ctx, texture, state, cost);
+      }
+    },
+  };
+  ctx.textures.set(texture, state);
+  ctx.textureOwners.add(texture);
+  ctx.allocated.textures[cost.kind]++;
+  ctx.allocated.textureQuotaBytes[cost.kind] += cost.quotaBytes;
+  ctx.allocated.textureBytes += cost.bytes;
+
+  return texture;
+}
+
+/**
+ * Refuses what the profile has no texture for, in AIR's order. True for one larger than the
+ * profile's which ignoreResourceLimits lets the GPU try.
+ */
+function checkSize(
+  ctx: WebGLContext3D,
+  width: number,
+  height: number,
+  cube: boolean,
+  rectangle: boolean,
+  levels: number,
+  streaming: number,
+): boolean {
+  const limits = profileLimits(ctx.profile);
+  const most = rectangle ? limits.rectangleSize : limits.textureSize;
+  const relaxed = ctx.ignoreResourceLimits && most !== 0;
+  range(1, width - 1, relaxed ? 0x7fffffff : most);
+  range(1, height - 1, relaxed ? 0x7fffffff : most);
+  if (cube && width !== height) {
+    throw new Context3DError("textureShape", "Context3D cube faces must be square");
+  }
+  if (!relaxed && cube && width > MOST_CUBE) {
+    throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
+  }
+
+  range(streaming, 1, levels);
+  if (!rectangle && ((width & (width - 1)) !== 0 || (height & (height - 1)) !== 0)) {
+    throw new Context3DError("texturePowerOfTwo", "Context3D texture size must be a power of two");
+  }
+  const oversized = width > most || height > most || (cube && width > MOST_CUBE);
+  if (relaxed && oversized) {
+    // AIR can back larger rectangles. For mipped and cube textures it reports a
+    // texture creation failure at the profile's backing size even with quotas off.
+    if (!rectangle || Math.max(width, height) > ctx.gpu.textureSize()) {
+      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
+    }
+  }
+
+  return oversized;
+}
+
+/** Whether one more texture of `cost` is within the context's limits. */
+function withinLimits(ctx: WebGLContext3D, cost: TextureCost): boolean {
+  const { allocated, limits } = ctx;
+  const { kind } = cost;
+
+  return (
+    ctx.textures.size < limits.maxTextures &&
+    allocated.textures[kind] < limits[COUNT_LIMITS[kind]] &&
+    allocated.textureQuotaBytes[kind] + cost.quotaBytes <= limits[BYTE_LIMITS[kind]] &&
+    allocated.textureBytes + cost.bytes <= limits.maxTextureBytes
+  );
+}
+
 /**
  * GL's internal format for an uncompressed texture's storage. The packed formats are kept
  * at 8 bits a channel, as AIR draws into them, their texels widened on upload as Direct3D
  * samples them; 5:6:5 has no alpha to read but 1.
  */
-export function storageFormat(gl: WebGL2RenderingContext, format: TextureFormat): number {
+function storageFormat(gl: WebGL2RenderingContext, format: TextureFormat): number {
   switch (format) {
     case "bgrPacked565":
       return gl.RGB8;
@@ -51,335 +279,105 @@ export function storageFormat(gl: WebGL2RenderingContext, format: TextureFormat)
   }
 }
 
-/** 8-bit channel values as half floats, for bitmaps uploaded to rgbaHalfFloat. */
-let halves: Uint16Array | null = null;
-
-function halfOf(byte: number): number {
-  if (!halves) {
-    halves = new Uint16Array(256);
-    const float = new Float32Array(1);
-    const bits = new Uint32Array(float.buffer);
-    for (let i = 1; i < 256; i++) {
-      float[0] = i / 255;
-      const word = bits[0];
-      const exponent = ((word >>> 23) & 255) - 127 + 15;
-      // Every value here is a normal half: round its 23-bit mantissa to 10 bits, to nearest even.
-      const mantissa = word & 0x7fffff;
-      let half = (exponent << 10) | (mantissa >>> 13);
-      const rest = mantissa & 0x1fff;
-      if (rest > 0x1000 || (rest === 0x1000 && half & 1)) {
-        half++;
-      }
-      halves[i] = half;
-    }
-  }
-
-  return halves[byte];
-}
-
-/** A channel cut to its high `bits` and widened back to 8 by repeating them, as Direct3D reads it. */
-function widen(value: number, bits: number): number {
-  const kept = value >> (8 - bits);
-  return (kept << (8 - bits)) | (kept >> (2 * bits - 8));
-}
-
 /**
- * The staging array, made base-sized at its first use: a texture given only blocks on S3TC
- * has none. It holds a level as RGBA bytes, or a byte upload's texels as they came, with
- * room for half floats' eight bytes a texel.
+ * Bytes a mip chain of `format` takes, its faces' every level: S3TC's
+ * blocks for a compressed texture whatever its storage, as AIR counts
+ * them, so that a GPU without S3TC allocates no less than one with it.
  */
-function staging(texture: Texture3D, state: TextureState): Uint8Array {
-  if (state.bytes.length === 0) {
-    state.bytes = new Uint8Array(
-      texture.width * texture.height * Math.max(4, TEXEL_BYTES[texture.format] ?? 4),
-    );
-  }
-
-  return state.bytes;
-}
-
-/**
- * The staged level turned, in place, into what the texture's storage takes: from RGBA
- * bytes, or from its format's texels where `raw`, little-endian words. 5:6:5 and 4:4:4:4
- * keep each channel's high bits, as AIR packs a bitmap; half floats take each byte over 255.
- */
-function convertStaged(
+function chainBytes(
+  width: number,
+  height: number,
+  levels: number,
+  faces: number,
   format: TextureFormat,
-  bytes: Uint8Array,
-  count: number,
-  raw: boolean,
-): void {
-  const words = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
-  switch (format) {
-    case "bgrPacked565":
-      if (raw) {
-        // Backwards: texel i's three bytes land at 3i, ahead of its word at 2i.
-        for (let i = count - 1; i >= 0; i--) {
-          const word = words[i];
-          const at = i * 3;
-          bytes[at] = ((word >> 11) << 3) | (word >> 13);
-          bytes[at + 1] = (((word >> 5) & 63) << 2) | ((word >> 9) & 3);
-          bytes[at + 2] = ((word & 31) << 3) | ((word >> 2) & 7);
-        }
-      } else {
-        // Forwards: texel i's three bytes land at 3i, behind its own four at 4i.
-        for (let i = 0; i < count; i++) {
-          const at = i * 4;
-          const to = i * 3;
-          const r = widen(bytes[at], 5);
-          const g = widen(bytes[at + 1], 6);
-          const b = widen(bytes[at + 2], 5);
-          bytes[to] = r;
-          bytes[to + 1] = g;
-          bytes[to + 2] = b;
-        }
-      }
-      break;
-    case "bgraPacked4444":
-      if (raw) {
-        // A word is alpha, red, green and blue from its high nibble down.
-        for (let i = count - 1; i >= 0; i--) {
-          const word = words[i];
-          const at = i * 4;
-          bytes[at] = ((word >> 8) & 15) * 17;
-          bytes[at + 1] = ((word >> 4) & 15) * 17;
-          bytes[at + 2] = (word & 15) * 17;
-          bytes[at + 3] = (word >> 12) * 17;
-        }
-      } else {
-        for (let i = 0; i < count * 4; i++) {
-          bytes[i] = (bytes[i] >> 4) * 17;
-        }
-      }
-      break;
-    case "rgbaHalfFloat":
-      if (!raw) {
-        // Backwards: texel i's four words land at 8i, ahead of its own bytes at 4i.
-        for (let i = count - 1; i >= 0; i--) {
-          const at = i * 4;
-          const r = halfOf(bytes[at]);
-          const g = halfOf(bytes[at + 1]);
-          const b = halfOf(bytes[at + 2]);
-          const a = halfOf(bytes[at + 3]);
-          words[i * 4] = r;
-          words[i * 4 + 1] = g;
-          words[i * 4 + 2] = b;
-          words[i * 4 + 3] = a;
-        }
-      }
-      break;
+): number {
+  let size = 0;
+  for (let level = 0; level < levels; level++) {
+    const w = Math.max(1, width >> level);
+    const h = Math.max(1, height >> level);
+    size += compressedFormat(format)
+      ? blockBytes(w, h, format === "compressedAlpha")
+      : w * h * (TEXEL_BYTES[format] ?? 4);
   }
+
+  return size * faces;
 }
 
-/** The staged level's texels, as WebGL takes them for the texture's storage. */
-function stagedPixels(
-  gl: WebGL2RenderingContext,
-  format: TextureFormat,
-  bytes: Uint8Array,
-  count: number,
-): [number, number, ArrayBufferView] {
-  switch (format) {
-    case "bgrPacked565":
-      return [gl.RGB, gl.UNSIGNED_BYTE, bytes];
-    case "rgbaHalfFloat":
-      return [gl.RGBA, gl.HALF_FLOAT, new Uint16Array(bytes.buffer, bytes.byteOffset, count * 4)];
-    default:
-      return [gl.RGBA, gl.UNSIGNED_BYTE, bytes];
+/** A disposed texture taken off whatever has it, and its storage given back. */
+function releaseTexture(
+  ctx: WebGLContext3D,
+  texture: Texture3D,
+  state: TextureState,
+  cost: TextureCost,
+): void {
+  const gl = ctx.gl;
+  ctx.allocated.textures[cost.kind]--;
+  ctx.allocated.textureQuotaBytes[cost.kind] -= cost.quotaBytes;
+  ctx.allocated.textureBytes -= cost.bytes;
+  ctx.drawState.forget();
+
+  releaseTarget(ctx, texture, state);
+  releaseOutput(ctx, texture, state);
+  for (let i = 0; i < ctx.textureSlots.length; i++) {
+    if (ctx.textureSlots[i] === texture) {
+      ctx.texturesApplied[i] = 0;
+      ctx.textureSlots[i] = null;
+      ctx.textureMask &= ~(1 << i);
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, null);
+      gl.bindSampler(i, null);
+    }
   }
+
+  gl.deleteTexture(state.handle);
+  state.bytes = new Uint8Array(0);
 }
 
 /**
- * The staged level uploaded: as it is, or a compressed texture's encoded to its blocks, as
- * AIR compresses pixels; `raw` where it is staged in the texture's own format, not as RGBA.
+ * The level a streaming texture is drawn from, as AIR 51 draws one: with mip filtering, the
+ * finest whose levels down to the smallest are uploaded on every face, which must reach its
+ * streaming level (#3700 before); without, its level 0 alone (#3713), as a texture that
+ * does not stream.
  */
-function uploadLevel(
-  gl: WebGL2RenderingContext,
+export function streamingBase(
+  ctx: WebGLContext3D,
   texture: Texture3D,
-  state: TextureState,
-  level: number,
-  face: number,
-  w: number,
-  h: number,
-  encoder: DxtEncoder | null,
-  raw = false,
-): void {
-  if (compressedFormat(texture.format)) {
-    const rgba = state.bytes.subarray(0, w * h * 4);
-    const dxt5 = texture.format === "compressedAlpha";
-    const blocks = encoder?.(rgba, dxt5, w, h) ?? encodeDxt(rgba, dxt5, w, h);
-    uploadCompressedLevel(gl, texture, state, blocks, level, face);
-    return;
+  resource: TextureState,
+  slot: number,
+): number {
+  const faces = resource.uploaded.length;
+  let uploaded = 0;
+  for (let face = 0; face < faces; face++) {
+    uploaded |= resource.uploaded[face];
   }
-
-  // BGRA's staging is RGBA bytes already: no conversion and no views.
-  const bgra = texture.format === "bgra";
-  if (!bgra) {
-    convertStaged(texture.format, state.bytes, w * h, raw);
+  if (!uploaded) {
+    throw new TextureBindingError("unuploaded", slot);
   }
-  const [layout, type, pixels] = bgra
-    ? [gl.RGBA, gl.UNSIGNED_BYTE, state.bytes]
-    : stagedPixels(gl, texture.format, state.bytes, w * h);
-  // 5:6:5's rows of three bytes need not be 4-byte aligned.
-  if (texture.format === "bgrPacked565") {
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  }
-  const cube = texture.cube;
-  const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, state.handle);
-  gl.texSubImage2D(
-    cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + face : target,
-    level,
-    0,
-    0,
-    w,
-    h,
-    layout,
-    type,
-    pixels,
-  );
-  if (texture.format === "bgrPacked565") {
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  }
-  state.uploaded[face] |= 1 << level;
-}
-
-export function uploadTexture(
-  gl: WebGL2RenderingContext,
-  texture: Texture3D,
-  state: TextureState,
-  pixels: Uint32Array,
-  level: number,
-  face: number,
-  sourceWidth?: number,
-  sourceHeight?: number,
-  encoder: DxtEncoder | null = null,
-): void {
-  const { width, height, levels, cube } = texture;
-  const faces = cube ? 6 : 1;
-  range(level, 1, levels);
-  range(face, 1, faces);
-  const w = Math.max(1, width >> level);
-  const h = Math.max(1, height >> level);
-  const sw = sourceWidth ?? w;
-  const sh = sourceHeight ?? h;
-  if (
-    !Number.isSafeInteger(sw) ||
-    sw <= 0 ||
-    !Number.isSafeInteger(sh) ||
-    sh <= 0 ||
-    pixels.length !== sw * sh
-  ) {
-    throw new Context3DError("textureUpload", "Context3D experiment: texture upload size mismatch");
-  }
-
-  // Made once the call is known good: a refused one allocates nothing.
-  staging(texture, state);
-
-  if (sw === w && sh === h) {
-    for (let i = 0; i < pixels.length; i++) {
-      const pixel = pixels[i];
-      const at = i * 4;
-      state.bytes[at] = pixel >>> 16;
-      state.bytes[at + 1] = pixel >>> 8;
-      state.bytes[at + 2] = pixel;
-      state.bytes[at + 3] = pixel >>> 24;
-    }
-  } else {
-    // AIR clips at the top-left and clears uncovered pixels, without scaling.
-    if (sw < w || sh < h) {
-      state.bytes.fill(0, 0, w * h * 4);
-    }
-    const columns = Math.min(w, sw);
-    const rows = Math.min(h, sh);
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < columns; x++) {
-        const pixel = pixels[y * sw + x];
-        const at = (y * w + x) * 4;
-        state.bytes[at] = pixel >>> 16;
-        state.bytes[at + 1] = pixel >>> 8;
-        state.bytes[at + 2] = pixel;
-        state.bytes[at + 3] = pixel >>> 24;
+  if (ctx.samplerStates[slot] >>> 5 === 0) {
+    for (let face = 0; face < faces; face++) {
+      if (!(resource.uploaded[face] & 1)) {
+        throw new TextureBindingError("streaming", slot);
       }
     }
+
+    return 0;
   }
 
-  uploadLevel(gl, texture, state, level, face, w, h, encoder);
-}
+  let base = texture.levels;
+  while (base > 0) {
+    let whole = true;
+    for (let face = 0; face < faces; face++) {
+      whole &&= (resource.uploaded[face] & (1 << (base - 1))) !== 0;
+    }
+    if (!whole) {
+      break;
+    }
 
-export function uploadTextureBytes(
-  gl: WebGL2RenderingContext,
-  texture: Texture3D,
-  state: TextureState,
-  data: Uint8Array,
-  offset: number,
-  level: number,
-  face: number,
-  encoder: DxtEncoder | null = null,
-): void {
-  const { width, height, levels, cube } = texture;
-  const faces = cube ? 6 : 1;
-  range(level, 1, levels);
-  range(face, 1, faces);
-  const w = Math.max(1, width >> level);
-  const h = Math.max(1, height >> level);
-  const texel = TEXEL_BYTES[texture.format] ?? 4;
-  const length = w * h * texel;
-  range(offset, length, data.length);
-  staging(texture, state);
-
-  // BGRA, and the compressed formats' pixels, which are BGRA too, go up as RGBA; the
-  // others' texels as they are, little-endian words.
-  if (texel !== 4) {
-    state.bytes.set(data.subarray(offset, offset + length));
-    uploadLevel(gl, texture, state, level, face, w, h, encoder, true);
-    return;
+    base--;
+  }
+  if (base > texture.streaming) {
+    throw new TextureBindingError("mipmaps", slot);
   }
 
-  for (let i = 0; i < length; i += 4) {
-    state.bytes[i] = data[offset + i + 2];
-    state.bytes[i + 1] = data[offset + i + 1];
-    state.bytes[i + 2] = data[offset + i];
-    state.bytes[i + 3] = data[offset + i + 3];
-  }
-
-  uploadLevel(gl, texture, state, level, face, w, h, encoder);
-}
-
-/**
- * A compressed texture's level from S3TC blocks: as they are where its
- * storage is S3TC's, or decoded to RGBA where the context takes no S3TC.
- */
-export function uploadCompressedLevel(
-  gl: WebGL2RenderingContext,
-  texture: Texture3D,
-  state: TextureState,
-  blocks: Uint8Array,
-  level: number,
-  face: number,
-): void {
-  const { width, height, levels, cube } = texture;
-  range(level, 1, levels);
-  range(face, 1, cube ? 6 : 1);
-  const w = Math.max(1, width >> level);
-  const h = Math.max(1, height >> level);
-  const dxt5 = texture.format === "compressedAlpha";
-  if (blocks.length !== blockBytes(w, h, dxt5)) {
-    throw new Context3DError(
-      "textureUpload",
-      "Context3D experiment: compressed level size mismatch",
-    );
-  }
-
-  const target = cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + face : gl.TEXTURE_2D;
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, state.handle);
-  if (state.storage === gl.RGBA8) {
-    decodeDxt(blocks, dxt5, w, h, staging(texture, state));
-    gl.texSubImage2D(target, level, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, state.bytes);
-  } else {
-    gl.compressedTexSubImage2D(target, level, 0, 0, w, h, state.storage, blocks);
-  }
-
-  state.uploaded[face] |= 1 << level;
+  return base;
 }

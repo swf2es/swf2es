@@ -524,7 +524,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
 
     // AIR reads on past the length, as far as the data goes.
     const copy = bytes.slice(offset);
-    s.loads.deferHostEvent(() => {
+    s.hostEvents.defer(() => {
       // A texture whose context is gone hears nothing; one disposed meanwhile, #3677, as in AIR.
       const entry = textures.get(object);
       if (!entry || !contexts.has(entry.owner) || s.destroyed) {
@@ -544,17 +544,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
         id = flash.id;
       }
 
-      const event = id
-        ? (s.rt.construct(
-            s.rt.classNamed("flash.events::ErrorEvent"),
-            "error",
-            false,
-            false,
-            // AIR's whole message, in debugger players and release ones alike.
-            `Error #${id}: ${avm2.errorMessages[id] ?? ""}`,
-            id,
-          ) as AsObject)
-        : s.event("textureReady");
+      const event = id ? s.errorEvent(id) : s.event("textureReady");
       dispatchEvent(s, object, event);
     });
   }

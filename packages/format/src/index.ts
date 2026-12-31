@@ -47,6 +47,7 @@ export {
   readBitmap,
   type TagImage,
 } from "./bitmap.js";
+export { type BlankMovie, blankSwf } from "./blank.js";
 export {
   BUTTON_DOWN,
   BUTTON_HIT_TEST,
@@ -168,6 +169,7 @@ export {
   fileAttributes,
   isAs3,
   isSwf,
+  ownBackground,
   type Rect,
   readSwf,
   readSwfHeader,

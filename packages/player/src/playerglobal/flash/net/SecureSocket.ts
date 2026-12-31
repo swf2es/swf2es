@@ -116,7 +116,7 @@ export function secureSocketNatives(s: Scripting, sockets: SocketConnections): a
                       return;
                     }
 
-                    s.loads.deferHostEvent(() => {
+                    s.hostEvents.defer(() => {
                       if (!current()) {
                         proceed(false);
                         return;
@@ -139,7 +139,7 @@ export function secureSocketNatives(s: Scripting, sockets: SocketConnections): a
                     }
 
                     const copy = data ? copyCertificate(data) : null;
-                    s.loads.deferHostEvent(() => {
+                    s.hostEvents.defer(() => {
                       if (current()) {
                         kept.status = status;
                         kept.certificate = copy;

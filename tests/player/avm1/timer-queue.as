@@ -1,4 +1,4 @@
-// What a timer's code queues and removes (docs/avm1.md, "Time"), at 4 frames a second. A timer
+// What a timer's code queues and removes (docs/avm1.md, "Time and the script timeout"), at 4 frames a second. A timer
 // shorter than a frame comes between two, one as long or longer with a frame, its clips played on
 // and its actions still to run. Those due together run one after another, and then what they
 // queued. A clip one removes is there until its code returns, then gone, for the next timer too,

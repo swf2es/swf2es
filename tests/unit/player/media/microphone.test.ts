@@ -213,9 +213,9 @@ test("rate changes discard pending old-rate PCM and delayed frames keep bounded 
     h.opens[0].events.samples(new Float32Array(4800).fill(0.5), 48000);
     h.player.tick();
     assert.deepEqual(sizes, [4410]);
-    const defer = h.s.loads.deferHostEvent.bind(h.s.loads);
+    const defer = h.s.hostEvents.defer.bind(h.s.hostEvents);
     let queued = 0;
-    h.s.loads.deferHostEvent = (event) => {
+    h.s.hostEvents.defer = (event) => {
       queued++;
       defer(event);
     };

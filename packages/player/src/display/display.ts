@@ -27,7 +27,7 @@ export {
   takeSerial,
   unloads,
 } from "./displayobject.js";
-export { construct, displayFor, instantiate } from "./instantiate.js";
+export { construct, displayFor, instantiate, isDisplayCharacter } from "./instantiate.js";
 export { EMPTY_TIMELINE, MovieClip } from "./movieclip.js";
 export { ShapeObject } from "./shapeobject.js";
 export { fieldOffset, StaticTextObject, scrollMoved, TextObject } from "./textobjects.js";

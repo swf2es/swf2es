@@ -401,14 +401,25 @@ alone. A bevel is the object's alpha so blurred, read at its offset on
 and back, as applyFilter has it, each pixel evaluated once at its centre;
 a gradient glow and a gradient bevel pick from their table, a texture
 256 wide, and draw only within the filter's rect of adl's bitmap of the
-object, its pixels and one more right and down. A displacement map
+object, its pixels and one more right and down (in a draw into a
+BitmapData, that bitmap as it is). A displacement map
 reads the object's pixels as applyFilter reads the source, with the map
 as it was when the object's filters were set, as Flash copies it then
 (reading them back gives the live map, and setting them again takes it
 anew); one with no map makes no pass. In colour mode it fills half the
 scale round the object with the colour, as adl draws it.
-A colour matrix maps each pixel's straight colour, offsets in
-255ths, transparent pixels within the object's bounds too. A convolution
+A colour matrix maps a display object's pixels, transparent ones within
+its bounds too, exactly as applyFilter maps a bitmap of it (Flash Player
+32 and adl, the `shown-color-matrix` case), in the same whole numbers on
+the CPU (`pixels.zig`'s `colorMatrix`) and in the shader (`MATRIX`, its
+ints from `color-matrix.ts`). The groups of four are counted from the
+object's left edge, wherever it stands. A layer the target cuts short
+tells the filter by how much (`SceneList.objects`), so that an object
+that slides off the stage keeps its colours. Two things stay as they
+were, each a level at most: a pixel at the cut whose pair is off the
+layer is mapped as if it were its own pair, and the last three columns
+of a container go by its own width where a Shape in it makes adl's
+bitmap a pixel wider, which is not worth measuring each frame. A convolution
 filters, as applyFilter does, a bitmap of the object's pixels and one
 more right and down, its edge pixels clamped or coloured past that, and
 draws the rect so grown; each pixel's texels read its centre alike. One
@@ -424,7 +435,17 @@ measured for a blur, a glow and a drop shadow at zooms of 2, 2.8 and 3
 stage's x scale). adl cannot show a stage zoomed, so the
 `zoomed-filters` case is drawn at the zoom and compared with adl's frame
 of the SWF built that many times larger, filters and all, which matched
-Flash Player's zoomed frame. Each chain keeps the units to a stage pixel
+Flash Player's zoomed frame.
+What they run over is the screen's pixels, though: on a stage shown larger
+Flash Player's bevels, gradient filters and displacement maps are as fine
+as the screen, a displacement's map shown and its moves made as much
+larger, and a convolution's matrix stays one of screen pixels, a 3 by 3
+reaching one of them at any zoom, so its effect is thinner the larger the
+stage. Run once a stage pixel, they showed blocks of one (the
+`enlarged-filters` case). The pixel a Shape's bitmap has past its right
+and bottom edges is one of the screen's too, which the gradient filters
+and the displacement map take so; a convolution's box, a colour matrix's
+and a `ShaderFilter`'s bitmap still take one of the stage's. Each chain keeps the units to a stage pixel
 it was made for and is scaled again when they change, though its object
 was off the list then; its padding is the reach in those units. A blur
 drawn outside the object reaches as far as the bitmap adl draws it into
@@ -453,8 +474,8 @@ its size, it strode over texels past its padding and cut a soft shadow
 off square (the `blurred-shadow` case). A
 BitmapData's pixel is a screen pixel to a draw into it, rendered at its
 samples a side. So is the stage's where the host draws each pixel as
-samples a side that it averages, as the test page draws Flash's grid at
-zoom 1 (`screenScale`): each filtered layer is halved to the pixels,
+samples a side that it averages, as the test page draws Flash's grid
+(`screenScale`): each filtered layer is halved to the pixels,
 filtered there and drawn back, as in a draw ([bitmaps.md](bitmaps.md)),
 since Flash filters a half-covered pixel once, covered in part. Filtered
 at the samples and averaged, an alpha offset after a thin glow filled a
@@ -506,6 +527,38 @@ by what is drawn in it, cut to the target, out to whole pixels, then
 padded (`@swf2es/render`'s `measure.ts`), the rules the filters'
 exactness was found with; where nothing is drawn in it, it draws
 nothing.
+
+In a draw into a BitmapData the bitmap Flash keeps of a cached or
+filtered object is known to the pixel (`scene/bitmap-box.ts`, the
+`drawn-bitmap-edges` and `avm1-drawn-bitmap-edges-swf8` cases, Flash
+Player 32 and adl alike): it cuts what the object draws, before its
+filters run, and they run on all of it. So a square of 9 at 0.6 loses
+its last column once it is cached, as in Flash. Flash places on a grid of
+parts of a pixel, 4 a side at high quality, 2 at medium and 1 at low,
+each object's place rounded within its parent's, a tie to the even part:
+0.9 in 3.9 lands on 5. The bitmap starts at the pixel the object's own
+place lies on, and what it holds is measured from there without the
+place, out to whole pixels on the grid, with these additions:
+
+- A shape on a timeline, a `Shape`, or a drawing whose lines reach past
+  its fills has a pixel more right and down, where it reaches past 5/8 of
+  the last one at high quality. A line's width is whole pixels, half to
+  even, half of it on every side; a hairline counts for nothing.
+- A text field has a pixel more on every side.
+- Where the code that calls `draw` is a SWF 8's, the bitmap is a pixel
+  wider and taller, but at low quality. Neither the main SWF's version
+  nor the drawn clip's matters.
+- A scroll rectangle's edges are whole pixels, half to even. Hidden
+  objects and paths with no paint count. A mask cuts what it masks to
+  its own box, a timeline's clip layer nothing. A filtered child counts
+  as far as its filters grow its bitmap, a cached one as if it were not.
+
+Until the stage has rendered a cached child once, Flash rounds its own
+box to whole pixels first, up to two pixels more; swf2es does not follow
+that. Nor does it know the bitmap of a `TextLine` or static text, of what
+a ShaderFilter or a displacement map filters (which Flash grows by how
+far the map moves anything), nor of a filtered object under a mask or in
+3D: those are measured as on the stage.
 
 A shadow, bevel or gradient filter cast further than 512 stage pixels has
 its layer cover something else (`scene/cast-cover.ts`): padded alike on
@@ -592,7 +645,7 @@ from either side. Neither kind changes bounds or `width`, and a shape hit test
 follows both; a mask, a script's or a
 timeline's, is never hit by a shape test, nor is what is in it (the
 `scale9-hits` case), and a Bitmap, masking or not, is hit over its whole
-rectangle. Such a test goes by a sum of its own (`display/bounds.ts`,
+rectangle. Such a test goes by a sum of its own (`display/mask-hits.ts`,
 `turnsIn`): how often the edges of all in the mask run around the point,
 of a SWF's shape those with a fill on one side alone, one way on the screen
 against one the other. So it finds nothing under a contour with its fill on
@@ -667,7 +720,9 @@ two from the GPU's.
 `scrollRect` is kept as set, its edges rounded to whole pixels half to
 even, so its width and height are the rounded right and bottom less the
 rounded left and top. It takes effect at the next render, as Flash's
-does. From then on the object is drawn shifted by the rectangle's left
+does, or as a `BitmapData.draw` draws an object of the same tree, which
+takes all set in that tree since for good, not those of others
+(`drawn-bitmap-edges`). From then on the object is drawn shifted by the rectangle's left
 and top and clipped to it, and its bounds in its own space are the
 rectangle's size at (0, 0). Its points go through the shift, in its own
 `localToGlobal` and below, but its `concatenatedMatrix` leaves its own

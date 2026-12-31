@@ -1,14 +1,7 @@
 // Hit testing: the object under a point as Flash picks it from its display
 // list, Sprite.hitArea, and the bounds a pick passes over what misses by.
 import type { Matrix } from "@swf2es/format";
-import {
-  clippedAt,
-  hidden3D,
-  hitsOwnLocal,
-  hitsPoint,
-  probeAt,
-  toStage,
-} from "../display/bounds.js";
+import { hidden3D } from "../display/bounds.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -27,11 +20,17 @@ import {
   concat,
   invert,
   isProjective,
+  outside,
   type Projective,
   type Rect,
+  toStage,
+  UNKNOWN,
 } from "../display/geometry.js";
+import { clippedAt } from "../display/mask-hits.js";
 import { ownBounds } from "../display/own-bounds.js";
 import { pictures } from "../display/picture.js";
+import { hitsOwnLocal, pointerHits } from "../display/pointer-hits.js";
+import { probeAt } from "../display/probe.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the
@@ -103,6 +102,9 @@ export function setHitArea(sprite: DisplayObject, area: DisplayObject | null): v
   } else {
     hitAreas.delete(sprite);
   }
+
+  // Kept without the area, its bounds and those above it would have a pick pass over it there.
+  sprite.pickChanged(true);
 }
 
 export function hitAreaOf(sprite: DisplayObject): DisplayObject | null {
@@ -254,14 +256,14 @@ export function pointerTarget(
     // Nothing under it reaches the point: most of a crowded list is passed
     // over so. Bounds are worked out only for what stood still over the
     // last two picks: what changes on most frames costs less gone through.
-    if (pruned && (!d.pickStale || d.pickChangedAt < twoAgo) && !nearRect(pickBounds(d), lx, ly)) {
+    if (pruned && (!d.pickStale || d.pickChangedAt < twoAgo) && outside(pickBounds(d), lx, ly)) {
       return null;
     }
 
     const area = hitAreas.get(d);
     const areaHit =
       area && area !== d
-        ? () => hitsPoint(area, x, y, true, stage, quality, "area") && !clippedAt(d, probe, true)
+        ? () => pointerHits(area, x, y, stage, quality, "area") && !clippedAt(d, probe, true)
         : null;
     if (areaHit && d.object?.$mouseChildren === false) {
       return areaHit() ? own(d) : null;
@@ -303,11 +305,10 @@ export function pointerTarget(
   };
 
   const found = pick(stage, probe.x, probe.y);
-  const target = found && found !== PROPAGATE ? found : stage.object ? stage : null;
+  const target = targetOf(found, stage);
   if (pickChecks.on) {
     pruned = false;
-    const full = pick(stage, probe.x, probe.y);
-    const fullTarget = full && full !== PROPAGATE ? full : stage.object ? stage : null;
+    const fullTarget = targetOf(pick(stage, probe.x, probe.y), stage);
     if (fullTarget !== target) {
       throw new Error(
         `the pick at (${x}, ${y}) found ${describe(target)} by its bounds, ${describe(fullTarget)} in full`,
@@ -316,6 +317,11 @@ export function pointerTarget(
   }
 
   return target;
+}
+
+/** What a pick of the stage makes the target: the stage itself where nothing takes the hit. */
+function targetOf(found: Pick, stage: Container): DisplayObject | null {
+  return found && found !== PROPAGATE ? found : stage.object ? stage : null;
 }
 
 /**
@@ -388,17 +394,6 @@ function missesShape(d: DisplayObject, x: number, y: number): boolean {
     !!r &&
     (x * 20 < r.xMin - 20 || x * 20 > r.xMax + 20 || y * 20 < r.yMin - 20 || y * 20 > r.yMax + 20)
   );
-}
-
-/**
- * Whether (x, y) is within a pixel of `r`: a hairline's half pixel, and
- * rounding, are in. Asked as what rules the point out, so that a NaN, in
- * the bounds or the point (a NaN or infinite matrix, a zero scale turned in
- * 3D, an infinite rectangle drawn), rules out nothing: a pick goes through
- * as it would without bounds, rather than missing all above it.
- */
-function nearRect(r: Rect | null, x: number, y: number): boolean {
-  return !(r === null || x < r.xMin - 1 || x > r.xMax + 1 || y < r.yMin - 1 || y > r.yMax + 1);
 }
 
 /**
@@ -513,8 +508,6 @@ const EMPTY = [
   Number.NEGATIVE_INFINITY,
 ];
 const boxes: Float64Array[] = [];
-/** Bounds no point is ruled out of (nearRect). */
-const UNKNOWN: Rect = { xMin: Number.NaN, yMin: Number.NaN, xMax: Number.NaN, yMax: Number.NaN };
 let boundsDepth = 0;
 
 /** `box` (xMin, yMin, xMax, yMax) grown to take in `r`'s corners, times `scale`, through `m`. */

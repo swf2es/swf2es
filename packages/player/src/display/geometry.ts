@@ -4,6 +4,7 @@
 // is a Projective one, which divides by (u x + v y + w); the functions
 // here take either, and the affine ones pay one test.
 import type { Matrix } from "@swf2es/format";
+import type { DisplayObject } from "./display.js";
 
 /** A matrix with a projective row: a point goes to ((a x + c y + tx) / q, (b x + d y + ty) / q), q = u x + v y + w. */
 export interface Projective extends Matrix {
@@ -11,6 +12,8 @@ export interface Projective extends Matrix {
   v: number;
   w: number;
 }
+
+export const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
 export function isProjective(m: Matrix): m is Projective {
   return (m as Projective).w !== undefined;
@@ -65,6 +68,14 @@ export interface Rect {
   yMax: number;
 }
 
+/** A box with nothing in it, until joinTwips puts something there. */
+export const newBox = (): Rect => ({
+  xMin: Number.POSITIVE_INFINITY,
+  yMin: Number.POSITIVE_INFINITY,
+  xMax: Number.NEGATIVE_INFINITY,
+  yMax: Number.NEGATIVE_INFINITY,
+});
+
 /** `m` then `p`: the matrix that applies `m` and then `p`, as a child's in its parent's. */
 export function concat(m: Matrix, p: Matrix): Matrix {
   if (isProjective(m) || isProjective(p)) {
@@ -109,6 +120,20 @@ export function apply(m: Matrix, x: number, y: number): [number, number] {
   }
 
   return [m.a * x + m.c * y + m.tx, m.b * x + m.d * y + m.ty];
+}
+
+/** The matrix from `d`'s space to the stage's (`stage` itself excluded), through every parent, scroll shifts and all. */
+export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
+  if (d === stage) {
+    return IDENTITY;
+  }
+
+  let m = d.placed;
+  for (let p = d.parent; p && p !== stage; p = p.parent) {
+    m = concat(m, p.placed);
+  }
+
+  return m;
 }
 
 /**
@@ -223,8 +248,32 @@ export function contains(r: Rect, x: number, y: number): boolean {
   return x >= r.xMin && x <= r.xMax && y >= r.yMin && y <= r.yMax;
 }
 
+/**
+ * Whether a point is more than a pixel out of `r`, or `r` null: a hairline's
+ * half pixel, and rounding, are in. A NaN, in the bounds or the point (a NaN
+ * or infinite matrix, a zero scale turned in 3D, an infinite rectangle
+ * drawn), rules out nothing: a test goes through as it would without bounds,
+ * rather than missing what is there.
+ */
+export function outside(r: Rect | null, x: number, y: number): boolean {
+  return r === null || x < r.xMin - 1 || x > r.xMax + 1 || y < r.yMin - 1 || y > r.yMax + 1;
+}
+
+/** Bounds no point is outside of. */
+export const UNKNOWN: Rect = {
+  xMin: Number.NaN,
+  yMin: Number.NaN,
+  xMax: Number.NaN,
+  yMax: Number.NaN,
+};
+
 export function overlaps(a: Rect, b: Rect): boolean {
   return a.xMin <= b.xMax && b.xMin <= a.xMax && a.yMin <= b.yMax && b.yMin <= a.yMax;
+}
+
+/** Whether `m` turns what it is applied to over. */
+export function flips(m: Matrix): boolean {
+  return m.a * m.d - m.b * m.c < 0;
 }
 
 /** Whether `m` and `n` scale, turn and skew alike: one is the other moved, if anything. */
@@ -240,6 +289,14 @@ export function shifted(m: Matrix, r: Rect): Matrix {
     ty: m.ty - m.b * r.xMin - m.d * r.yMin,
   };
 }
+
+/** The size of a scroll's rectangle at the origin: what a scrolled object is measured as, whatever it draws. */
+export const sizeOf = (scroll: Rect): Rect => ({
+  xMin: 0,
+  yMin: 0,
+  xMax: scroll.xMax - scroll.xMin,
+  yMax: scroll.yMax - scroll.yMin,
+});
 
 /** The nearest whole number, a half to the even one. */
 export function halfEven(v: number): number {

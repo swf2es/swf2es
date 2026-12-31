@@ -66,6 +66,11 @@ export class Avm1Printing {
     }
   }
 
+  /** Whether a user's event is being handled, in which alone scripts may print or write the clipboard. */
+  get gesturing(): boolean {
+    return this.inGesture;
+  }
+
   private available(): boolean {
     return (
       this.inGesture && !this.active && !!this.movie.drawer && canPrint() && !PrintDocument.busy
@@ -102,7 +107,7 @@ export class Avm1Printing {
 
     const [target, rect, options, frame] = args;
     const clip =
-      typeof target === "number" ? this.movie.level(target) : this.movie.resolve(target, v);
+      typeof target === "number" ? this.movie.levels.level(target) : this.movie.resolve(target, v);
     if (!(clip instanceof MovieClip)) {
       job.failed = true;
       return false;

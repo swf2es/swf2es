@@ -93,7 +93,7 @@ export class Builtins {
     g.define("Key", this.keyFace, avm1.DONT_ENUM);
     this.mouseFace = mouseObject(realm, input, version);
     g.define("Mouse", this.mouseFace, avm1.DONT_ENUM);
-    this.stageFace = stageObject(realm, stage);
+    this.stageFace = stageObject(realm, stage, version, movie.screen);
     g.define("Stage", this.stageFace, avm1.DONT_ENUM);
     this.selectionFace = selectionObject(realm, movie, version);
     g.define("Selection", this.selectionFace, avm1.DONT_ENUM);
@@ -136,12 +136,13 @@ export class Builtins {
         version,
         sandboxType,
         movie.settings,
-        (url) => movie.policyFile(url),
+        (url) => movie.net.policyFile(url),
+        (text) => movie.setClipboard(text),
       ),
       avm1.DONT_ENUM,
     );
     // Last, as Flash defines it: _global's names are enumerated from the last defined.
-    g.define("TextSnapshot", textSnapshotClass(realm, movie), avm1.DONT_ENUM);
+    g.define("TextSnapshot", textSnapshotClass(realm, movie.levels), avm1.DONT_ENUM);
   }
 
   /** `_global.flash`, its packages and their classes: what reads a display object's filters back. */

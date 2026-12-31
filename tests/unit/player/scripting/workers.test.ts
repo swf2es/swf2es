@@ -117,7 +117,9 @@ test("without a worker host no worker is supported, and none is created", { skip
  * that has `n`, `w` and `ch` to keep things in, for `frames` frames stepped
  * as the player's tests step them, or, with `blocking`, a few milliseconds
  * apart, for workers that block in a frame, which settled() would wait for
- * for ever. Its traces, those of its workers mixed in, and its uncaught
+ * for ever; with `traces`, no longer than until that many lines came and a
+ * few frames after, so that `frames` may be enough for a machine at work on
+ * much else. Its traces, those of its workers mixed in, and its uncaught
  * errors' messages.
  */
 async function play(
@@ -126,6 +128,7 @@ async function play(
   background: string,
   options: {
     frames?: number;
+    traces?: number;
     workerHost?: WorkerHost;
     blocking?: boolean;
     base?: string;
@@ -191,7 +194,12 @@ ${background}
     swf[3] = 26;
     const player = new Player(swf, scripting);
     await player.start();
-    for (let frame = 2; frame <= (options.frames ?? 40); frame++) {
+    let last = options.frames ?? 40;
+    for (let frame = 2; frame <= last; frame++) {
+      if (options.traces !== undefined && lines.length >= options.traces) {
+        last = Math.min(last, frame + 5);
+      }
+
       if (options.blocking) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       } else {
@@ -778,7 +786,7 @@ test("a Mutex a terminated worker held is free to take only once its thread has 
           log[1] = (log[1] + 1) & 255;
         }
       }`,
-    { frames: 400, blocking: true },
+    { frames: 2000, traces: 3, blocking: true },
   );
 
   assert.deepEqual(uncaught, []);
@@ -884,7 +892,7 @@ for (const [role, what] of [
           log[1] = (log[1] + 1) & 255;
         } while (log[3] == 1 && getTimer() - t < 300);
       });`,
-      { frames: 300, blocking: true },
+      { frames: 2000, traces: 2, blocking: true },
     );
 
     assert.deepEqual(uncaught, []);

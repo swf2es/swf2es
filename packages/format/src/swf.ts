@@ -271,9 +271,14 @@ export function readTags(
 
 /** The background colour SetBackgroundColor sets, 0xRRGGBB, or white without one. */
 export function backgroundColor(swf: Swf): number {
+  return ownBackground(swf) ?? 0xffffff;
+}
+
+/** The background colour SetBackgroundColor sets, 0xRRGGBB, null without one. */
+export function ownBackground(swf: Swf): number | null {
   const tag = swf.tags.find((t) => t.code === SetBackgroundColor);
   if (!tag || tag.length < 3) {
-    return 0xffffff;
+    return null;
   }
 
   const b = swf.bytes;

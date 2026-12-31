@@ -2,7 +2,7 @@
 // getPixel32, for the ramp, the spreads and the radial gradient's centre.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unmultiply } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { unmultiply } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import {
   drawnFocal,
   index,

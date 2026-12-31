@@ -11,7 +11,7 @@ import {
   tags,
 } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
-import { symbolStore } from "../bitmap/bitmap.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -19,6 +19,7 @@ import {
   type DisplayObject,
   displayFor,
   EMPTY_TIMELINE,
+  isDisplayCharacter,
   MovieClip,
   ShapeObject,
   TextObject,
@@ -326,12 +327,7 @@ export class Symbols {
     }
 
     const character = symbol.character;
-    return character.type === "binary" ||
-      character.type === "font" ||
-      character.type === "fontCff" ||
-      character.type === "sound"
-      ? null
-      : { character, library: symbol.library };
+    return isDisplayCharacter(character) ? { character, library: symbol.library } : null;
   }
 
   /** Keep a SWF's own fonts and fonts registered elsewhere available to its fields. */

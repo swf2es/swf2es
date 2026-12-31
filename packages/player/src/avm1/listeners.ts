@@ -1,13 +1,13 @@
 // The page's listeners for the events an AVM1 movie's objects have
 // handlers for: onRelease on a clip, onKeyDown on Key (docs/avm1.md,
-// "Page listeners"). A listener is kept beside its object, never on it, so
+// "The page's scripting"). A listener is kept beside its object, never on it, so
 // the SWF finds its own handler, or none, whatever it sets, deletes or
 // inherits. It is made as the page first listens: its constructor puts
 // itself in the place of the calls it hears, on this movie's own runtime,
 // so that a movie no page listens to runs none of this.
 import { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative } from "./globals/MovieClip.js";
+import { ClipNative } from "./clip-native.js";
 
 type Value = avm1.Value;
 

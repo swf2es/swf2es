@@ -293,15 +293,16 @@ function findHolds(scene: SceneList): void {
 
 /**
  * Layer `layer`'s params: its rectangle, then where its object lies in it
- * and its size (SceneList.objects), or a width of -1 for none, as a whole
- * layer's ShaderFilters read it.
+ * and its size (SceneList.objects), as a whole layer's ShaderFilters read
+ * it; of another one, how much the target cut off its left and right, and
+ * a width of -1.
  */
 function layerParams(out: Commands, scene: SceneList, layer: number): number {
   const r = scene.layers;
   const o = scene.objects;
   const at = layer * 4;
   return scene.wholes[layer] === NO_WHOLE
-    ? out.param8(r[at], r[at + 1], r[at + 2], r[at + 3], 0, 0, -1, -1)
+    ? out.param8(r[at], r[at + 1], r[at + 2], r[at + 3], o[at], o[at + 1], -1, -1)
     : out.param8(
         r[at],
         r[at + 1],

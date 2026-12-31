@@ -43,7 +43,7 @@ export class Avm1Keyboard implements Keyboard {
       field.fit();
       movie.textChanged(field);
       if (field.avm1) {
-        movie.broadcast(field.avm1, "onChanged", [field.avm1]);
+        movie.callbacks.broadcast(field.avm1, "onChanged", [field.avm1]);
       }
 
       movie.queue.run();
@@ -61,7 +61,12 @@ export class Avm1Keyboard implements Keyboard {
    */
   handle(type: "down" | "up", k: KeyState, edits = true, hosted = false): boolean {
     this.handled++;
-    return this.avm1.printing.gesture(() => this.key(type, k, edits, hosted));
+    const fullScreen = this.avm1.mainStage?.fullScreen;
+    const asked = fullScreen?.asked;
+    const used = this.avm1.printing.gesture(() => this.key(type, k, edits, hosted));
+
+    // Its own key for full screen, as an AS3 SWF's (input/keyboard.ts).
+    return used || fullScreen?.asked !== asked;
   }
 
   private key(type: "down" | "up", k: KeyState, edits: boolean, hosted: boolean): boolean {

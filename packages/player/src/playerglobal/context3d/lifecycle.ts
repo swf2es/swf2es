@@ -274,30 +274,15 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
   const deferEvent = (deliver: () => void): void => {
     // A constructor's request must leave the current script turn, including
     // its first-frame scripts, before the frame queue can deliver the result.
-    queueMicrotask(() => s.loads.deferHostEvent(deliver));
+    queueMicrotask(() => s.hostEvents.defer(deliver));
   };
   const created = (slot: AsObject): void => {
-    dispatchEvent(
-      s,
-      slot,
-      s.rt.construct(s.rt.classNamed("flash.events::Event"), "context3DCreate") as AsObject,
-    );
+    dispatchEvent(s, slot, s.event("context3DCreate"));
   };
   const unavailable = (slot: AsObject): void => {
     deferEvent(() => {
       if (!closed && !s.destroyed) {
-        dispatchEvent(
-          s,
-          slot,
-          s.rt.construct(
-            s.rt.classNamed("flash.events::ErrorEvent"),
-            "error",
-            false,
-            false,
-            "Error #3702: Context3D not available.",
-            3702,
-          ) as AsObject,
-        );
+        dispatchEvent(s, slot, s.errorEvent(3702));
       }
     });
   };

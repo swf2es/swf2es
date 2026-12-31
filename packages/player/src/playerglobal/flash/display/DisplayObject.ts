@@ -3,20 +3,9 @@
 import type { Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import {
-  boxIn,
-  cutToTwips,
-  extentThrough,
-  hitsPoint,
-  NOTHING_TWIPS,
-  ownTwips,
-  placedRect,
-  projects,
-  reportedBounds,
-  scalesForSize,
-  toStage,
-} from "../../../display/bounds.js";
+import { placedRect } from "../../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
+import { IDENTITY_COLOR } from "../../../display/color.js";
 import {
   ButtonObject,
   CONTENT,
@@ -36,9 +25,18 @@ import {
   isProjective,
   type Rect,
   sameLinear,
+  toStage,
 } from "../../../display/geometry.js";
 import { stagePoint3D } from "../../../display/perspective.js";
+import {
+  extentThrough,
+  ownTwips,
+  reportedBounds,
+  scalesForSize,
+} from "../../../display/reported-bounds.js";
 import { gridInside, sliceBounds } from "../../../display/scale9.js";
+import { cutToTwips, hitsPoint } from "../../../display/shape-hits.js";
+import { boxIn, NOTHING_TWIPS, projects } from "../../../display/target-bounds.js";
 import {
   invertTwips,
   pointerIn,
@@ -362,8 +360,6 @@ function transform(d: DisplayObject, change: (m: Matrix) => void): void {
   d.invalidate(TRANSFORM, linear);
 }
 
-const IDENTITY_COLOR = { rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
-
 /** Whether `d` is on the display list: under the stage. */
 function onStage(s: Scripting, d: DisplayObject): boolean {
   for (let o: DisplayObject | null = d; o; o = o.parent) {
@@ -580,12 +576,12 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     /** The LoaderInfo of the SWF this is in; null off the display list. */
     // The stage's, and that of what is on the stage itself, tells the main SWF's but is an
-    // object of its own (Loads.stageLoaderInfo; adl's `stage-hits` case).
+    // object of its own (LoaderInfos.ofStage; adl's `stage-hits` case).
     get loaderInfo(): Value {
       const root = rootOf(this.$display);
       if (root === s.stage) {
         const main = s.root?.loaderInfo;
-        return main ? s.loads.stageLoaderInfo(main) : null;
+        return main ? s.loaderInfos.ofStage(main) : null;
       }
 
       return root?.loaderInfo ?? null;

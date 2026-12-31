@@ -14,8 +14,8 @@ the rasterizer was built.
 (`StoreCopy`, `packages/player/src/scene/paints.ts`), and the first CPU
 read pays `BitmapStore.readable` → `StoreCopy.read` →
 `WebGLBackend.readTexture`'s synchronous `gl.readPixels`
-(`packages/render/src/webgl/backend.ts`, about line 829; `snapshot`'s,
-about line 670, for draws that are composited on the CPU).
+(`packages/render/src/webgl/texture-pixels.ts`; `snapshot`'s, in
+`webgl/backend.ts`, for draws that are composited on the CPU).
 
 A SWF measured on 2026-11-15 draws a character into a new 546×693
 bitmap every frame, scans it and reads it. With #1012, a frame costs
@@ -984,19 +984,23 @@ colours in 255ths, values with the target's units) into the kernels'
 parameters (`LayerFilter`, `ConvolutionFilter`, a matrix), taking the
 player's clamps on the blur, strength and number of passes. Display layers
 run their passes across, then those down, as `BitmapData.applyFilter` does.
-They keep floating-point matrix coefficients and interpolate the offset
-samples before truncation. `BitmapData.applyFilter` usually uses fixed-point
-matrices and quantizes the interpolation weights. The translation test
-checks both sets of pixels on the same random inputs. It uses JS references
-for those differences and compares the shared convolution and displacement
-paths directly inside the object's box.
+They interpolate the offset samples before truncation, where
+`BitmapData.applyFilter` quantizes the interpolation weights. A colour
+matrix is the same on both, in fixed point within adl's range. The
+translation test checks both sets of pixels on the same random inputs. It
+uses JS references for those differences and compares the shared
+convolution and displacement paths directly inside the object's box.
 
-In `render/src/cpu/`, `backend.ts` walks the commands, `filters.ts`
-runs the chain and `layer-outputs.ts` owns the buffers. The kernel
-can drop its texture copies after each pass. The draw keeps the
-intermediate pixels until it ends, even if a later pass fails. A
-chain that returns its input gives that buffer to the output unless
-a smaller copy lets the backend reuse the scratch buffer.
+In `render/src/cpu/`, `backend.ts` is what a view draws through and
+sets a draw up, `support.ts` says whether it can be drawn,
+`texture-sources.ts` gives the kernel its textures,
+`command-runner.ts` walks the commands, `filtered-layers.ts` takes a
+draw's filtered layers through their chains, `filters.ts` runs a chain
+and `layer-outputs.ts` owns the buffers. The kernel can drop its
+texture copies after each pass. The draw keeps the intermediate pixels
+until it ends, even if a later pass fails. A chain that returns its
+input gives that buffer to the output unless a smaller copy lets the
+backend reuse the scratch buffer.
 
 `LayerOutputs` retains filtered pixels and projected bitmaps across
 frames by `Keeps` id, removing expired ids before reusing any.

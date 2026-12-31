@@ -6,14 +6,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { ClipEvent } from "@swf2es/format";
-import type { Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import {
   type FetchProgress,
   type FetchRequest,
   type FetchResult,
   platformCapabilities,
 } from "../../../../packages/player/dist/hosts.js";
-import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
+import { resolve } from "../../../../packages/player/dist/urls.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 import { actions, files, frames, movie, play, playSwf, take } from "./network.ts";
@@ -1651,4 +1651,109 @@ if (n == 7) { unloadMovie(b); loadMovieNum("child.swf", 2); }`,
     "9: c1/1 [_level2] b0/0 a1/1 [_level0.a] [_level1] ",
     "10: c1/1 [_level2] b0/0 a1/1 [_level0.a] [_level1] ",
   ]);
+});
+
+test("a SWF in level 0 brings its size and frame rate, and the first with a background gives the stage's", async () => {
+  // As Flash Player 32's projector has it: `size` in pixels, `rate` frames a second.
+  const swf = (size: number, rate: number, color: number | null, source: string) =>
+    w.swf({
+      version: 8,
+      width: size,
+      height: 2 * size,
+      frameRate: rate,
+      frameCount: 1,
+      tags: [
+        ...(color === null ? [] : [w.backgroundColor(color)]),
+        actions(source, 8),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const size = `Stage.width + "x" + Stage.height`;
+  const cases: [string, number | null, number | null, string, string[]][] = [
+    [
+      `loadMovieNum("b.swf", 0);`,
+      0x112233,
+      0x445566,
+      "20x40 at 6, 112233",
+      ["a 10x20", "resized 20x40", "b 20x40"],
+    ],
+    [
+      `loadMovie("b.swf", _root);`,
+      null,
+      0x445566,
+      "20x40 at 6, 445566",
+      ["a 10x20", "resized 20x40", "b 20x40"],
+    ],
+    [
+      `_global.loader = new MovieClipLoader();
+loader.addListener({ onLoadStart: function () { trace("start " + ${size}); } });
+loader.loadClip("b.swf", 0);`,
+      0x112233,
+      null,
+      "20x40 at 6, 112233",
+      ["a 10x20", "resized 20x40", "start 20x40", "b 20x40"],
+    ],
+    // Elsewhere it brings a colour alone, where none before it has one.
+    [`loadMovieNum("b.swf", 1);`, null, 0x445566, "10x20 at 24, 445566", ["a 10x20", "b 10x20"]],
+    [
+      `createEmptyMovieClip("c", 1).loadMovie("b.swf");`,
+      null,
+      0x445566,
+      "10x20 at 24, 445566",
+      ["a 10x20", "b 10x20"],
+    ],
+    [
+      `createEmptyMovieClip("c", 1).loadMovie("b.swf");`,
+      null,
+      null,
+      "10x20 at 24, ffffff",
+      ["a 10x20", "b 10x20"],
+    ],
+  ];
+  for (const [load, first, second, stage, lines] of cases) {
+    const played = await playSwf(
+      swf(
+        10,
+        24,
+        first,
+        `trace("a " + ${size}); Stage.scaleMode = "noScale";
+Stage.addListener({ onResize: function () { trace("resized " + ${size}); } });
+${load}`,
+      ),
+      { fetch: files({ "b.swf": swf(20, 6, second, `trace("b " + ${size});`) }) },
+    );
+    await played.deliver();
+    // Its first frame's timers go by its rate, before a tick tells it.
+    assert.equal(played.avm1.frameRate, played.player.frameRate, load);
+    played.player.tick();
+    const { width, height, frameRate, background } = played.player;
+    const color = background.toString(16).padStart(6, "0");
+    assert.equal(`${width}x${height} at ${frameRate}, ${color}`, stage, load);
+    assert.deepEqual(take(played), lines, load);
+    played.player.destroy();
+  }
+});
+
+test("an image in level 0 is the stage's size, and the rate stays", async () => {
+  // Flash Player 32: 100 by 50 by onLoadStart, of a SWF of 400 by 300.
+  const played = await play(
+    `_global.say = function (what) { trace(what + " " + Stage.width + "x" + Stage.height); };
+_global.loader = new MovieClipLoader();
+loader.addListener({ onLoadStart: function () { say("start"); }, onLoadInit: function () { say("init"); } });
+say("a"); loader.loadClip("image.png", 0);`,
+    {
+      fetch: files({
+        "image.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      }),
+      decodeImage: async () => ({ width: 100, height: 50, rgba: new Uint8Array(20000).fill(255) }),
+    },
+  );
+  const rate = played.player.frameRate;
+  await played.deliver();
+  played.player.tick();
+  assert.deepEqual(take(played), ["a 10x10", "start 100x50", "init 100x50"]);
+  assert.deepEqual([played.player.width, played.player.height], [100, 50]);
+  assert.equal(played.player.frameRate, rate);
+  played.player.destroy();
 });

@@ -40,6 +40,7 @@ import {
   store as saffronStore,
 } from "../text/saffron.js";
 import { AdvancedTexts } from "./advanced.js";
+import type { BitmapRule } from "./bitmap-box.js";
 import { DisplayBitmaps } from "./display-bitmaps.js";
 import type { FillTessellator } from "./fills.js";
 import { FilterLayers } from "./filter-layers.js";
@@ -164,6 +165,7 @@ interface PassState {
   screenScale: number | null;
   drawRoot: DisplayObject | null;
   drawMatrix: Matrix;
+  bitmapRule: BitmapRule | null;
   snapshotting: boolean;
   walkDepth: number;
   sliceOwner: DisplayObject | null;
@@ -196,8 +198,8 @@ export class RenderView implements Drawer {
   /**
    * Screen pixels a stage pixel, which hairlines will be drawn a pixel of; the scale's if null.
    * Set, it also says that the host averages each screen pixel's canvas pixels down, as the test
-   * page draws Flash's grid: where it is 1, the scale 1 and the resolution a power of two, filters
-   * run at the screen's pixels, each filtered layer halved to them first (Target.filterPixel). The
+   * page draws Flash's grid: where the scale is 1 and those are a power of two a side, filters run
+   * at the screen's pixels, each filtered layer halved to them first (Target.filterPixel). The
    * web element sets none, its multisampled layers resolved to its pixels before they are filtered.
    */
   screenScale: number | null = null;
@@ -373,6 +375,8 @@ export class RenderView implements Drawer {
   filterUnits: number | null = null;
   /** @internal */
   drawMatrix: Matrix = IDENTITY;
+  /** How Flash rounds the bitmaps it keeps, in a draw at its own pixels; none on the stage (bitmap-box.ts). @internal */
+  bitmapRule: BitmapRule | null = null;
   /**
    * The alpha mask drawn for what it masks (drawAlphaMask), which the walk
    * places where it stands on the stage and draws though it is a mask.
@@ -875,8 +879,7 @@ export class RenderView implements Drawer {
     // black where Flash's pixel took the glow's colour, 23 a channel off.
     const pixel = target.pixel;
     target.filterPixel =
-      this.scale === this.screenScale &&
-      (this.scale === 1 || !this.webgl) &&
+      (this.scale === 1 || (this.scale === this.screenScale && !this.webgl)) &&
       pixel > 1 &&
       Number.isInteger(Math.log2(pixel)) &&
       target.width % pixel === 0 &&
@@ -1202,6 +1205,7 @@ export class RenderView implements Drawer {
       screenScale: this.screenScale,
       drawRoot: this.drawRoot,
       drawMatrix: this.drawMatrix,
+      bitmapRule: this.bitmapRule,
       snapshotting: this.snapshotting,
       walkDepth: this.walkDepth,
       sliceOwner: this.sliceOwner,
@@ -1224,6 +1228,7 @@ export class RenderView implements Drawer {
     this.screenScale = s.screenScale;
     this.drawRoot = s.drawRoot;
     this.drawMatrix = s.drawMatrix;
+    this.bitmapRule = s.bitmapRule;
     this.snapshotting = s.snapshotting;
     this.walkDepth = s.walkDepth;
     this.sliceOwner = s.sliceOwner;

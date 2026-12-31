@@ -75,7 +75,7 @@ export function storedColor(argb: number): { color: number; alpha: number } {
   // Fitted to all 256 levels of a channel at nine alphas in adl.
   const back = Math.floor(65280 / a);
   let color = 0;
-  for (const shift of [16, 8, 0]) {
+  for (let shift = 16; shift >= 0; shift -= 8) {
     const premultiplied = (((argb >>> shift) & 0xff) * (a + 1)) >> 8;
     color |= Math.min(255, (premultiplied * back + 127) >> 8) << shift;
   }

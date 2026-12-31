@@ -1,5 +1,6 @@
+// GL's names for Stage3D's depth, blend and stencil states, and what a face's stencil test is.
+
 import type { CompareMode, StencilAction } from "../backend.js";
-import { Context3DError } from "../errors.js";
 
 export const DEPTH_FUNCTIONS = {
   always: "ALWAYS",
@@ -49,17 +50,5 @@ export class StencilState {
       this.depthFail !== "keep" ||
       this.stencilFail !== "keep"
     );
-  }
-}
-
-export function range(start: number, count: number, length: number): void {
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(count) ||
-    start < 0 ||
-    count < 0 ||
-    start > length - count
-  ) {
-    throw new Context3DError("range", "Context3D experiment: range outside resource");
   }
 }

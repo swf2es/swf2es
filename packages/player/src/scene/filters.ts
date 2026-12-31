@@ -15,7 +15,7 @@ import {
   SHADER,
   type TextureHandle,
 } from "@swf2es/render";
-import { type BitmapStore, rgbaOf } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import {
   blurBox,
   channelWeights,
@@ -28,7 +28,8 @@ import {
   paddedDistance,
 } from "../bitmap/filters.js";
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
-import { type BitmapEdges, NO_EDGES } from "../display/bounds.js";
+import { rgbaOf } from "../bitmap/pixel-format.js";
+import { type BitmapEdges, NO_EDGES } from "../display/bitmap-edges.js";
 import { emptyKernel, type Filter as FilterRecord, filterOffset } from "../display/filters.js";
 import { type Box, castsFar } from "./cast-cover.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
@@ -81,6 +82,10 @@ export interface FilterPlan {
   differsInDraws: boolean;
   /** How far adl's bitmap reaches past the layer's rectangles, which they were planned for (PlanFor). */
   edges: BitmapEdges;
+  /** Whether for a layer that covers that bitmap as it is (PlanFor). */
+  boxed: boolean;
+  /** The pixels they run at to a unit, where they go by them (PlanFor). */
+  texels: number;
   /** Whether one is cast so far that their layer covers what can show alone (castCover). */
   far: boolean;
   /** That layer's rectangle, in target pixels: x, y, width and height; null for a padded one. */
@@ -96,6 +101,14 @@ export interface FilterPlan {
 export interface PlanFor {
   drawing?: boolean;
   edges?: BitmapEdges;
+  /** Whether the layer covers that bitmap as it is, no pixel past it (SceneList.boxes). */
+  boxed?: boolean;
+  /**
+   * The pixels the filters run at to a unit of the target (texelsOf): a
+   * convolution's matrix is of those, so that its reach in units is as
+   * much less.
+   */
+  texels?: number;
   /**
    * How far in from the layer's left, top, right and bottom edges the
    * object lies, in units, where it is not their padding: a layer that
@@ -127,6 +140,14 @@ export function needsBitmapEdges(records: readonly FilterRecord[]): boolean {
   }
 
   return false;
+}
+
+/**
+ * Whether one of `records` is a colour matrix, which maps the last pixels
+ * of a row by how wide adl's bitmap is, though none of it shows there.
+ */
+export function mapsRows(records: readonly FilterRecord[]): boolean {
+  return records.some((f) => f.kind === "colorMatrix");
 }
 
 /**
@@ -165,16 +186,19 @@ export function planFilters(
   planFor: PlanFor = {},
 ): FilterPlan | null {
   const drawing = planFor.drawing ?? false;
+  const texels = planFor.texels ?? 1;
   // adl's bitmap of a Shape reaches a pixel past the object right and down, and a container's
   // past it where a Shape in it reaches its edge: past the layer's rectangle, which it pads for.
   const edges = planFor.edges ?? NO_EDGES;
   const pixel = Math.ceil(units) || 0;
-  const extra = edgesPadding(edges, units);
+  const extra = needsBitmapEdges(records) ? edgesPadding(edges, units) : 0;
   const planned: Planned[] = [];
+  let differsInDraws = false;
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      const wanted = paddingOf(kind, record, units, extra);
+      const wanted = paddingOf(kind, record, units, texels, extra, drawing);
+      differsInDraws ||= wanted !== paddingOf(kind, record, units, texels, extra, !drawing);
       planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0, box: [] });
     }
   }
@@ -206,19 +230,21 @@ export function planFilters(
       : edges.edge[1] * units;
   const grown = [0, 0, right, bottom];
   const other = [0, 0, right, bottom];
-  let differsInDraws = false;
   for (const p of planned) {
     p.box = grown.map((g, side) => (planFor.sides ? planFor.sides[side] : inset) - g);
-    differsInDraws ||= readsBox(p.kind) && grown.some((g, side) => g !== other[side]);
-    const growth = growthOf(p, units, drawing);
-    const otherGrowth = growthOf(p, units, !drawing);
+    differsInDraws ||=
+      p.kind === GRADIENT || (readsBox(p.kind) && grown.some((g, side) => g !== other[side]));
+    const growth = growthOf(p, units, texels, drawing);
+    const otherGrowth = growthOf(p, units, texels, !drawing);
     for (let side = 0; side < 4; side++) {
       grown[side] += growth[side];
       other[side] += otherGrowth[side];
     }
   }
 
-  const passes = planned.map((p) => passOf(p, units, inset, right, bottom));
+  // The pixel some passes add of their own, taken back where the box is the bitmap's.
+  const own = planFor.boxed ? units : 0;
+  const passes = planned.map((p) => passOf(p, units, inset, right + own, bottom + own));
   for (const pass of passes) {
     pass.texture = pass.colors ? sameColors(pass.colors, previous) : null;
   }
@@ -232,9 +258,31 @@ export function planFilters(
     drawing,
     differsInDraws,
     edges,
+    boxed: planFor.boxed ?? false,
+    texels,
     far: castsFar(passes),
     cover: null,
   };
+}
+
+/**
+ * The pixels `records` run at to a unit, for planFilters, at `resolution`
+ * of them and `units` to a stage pixel: 1 where none is a convolution, as
+ * the others go by units alone and their plan is the same at any.
+ */
+export function texelsOf(
+  records: readonly FilterRecord[],
+  resolution: number,
+  units: number,
+): number {
+  for (const f of records) {
+    if (f.kind === "convolution") {
+      const texels = resolution / units;
+      return Number.isFinite(texels) && texels > 0 ? texels : 1;
+    }
+  }
+
+  return 1;
 }
 
 /** Whether a filter of `kind` reads its box (Planned.box): where its input lies in the layer. */
@@ -261,7 +309,7 @@ export function filtersPadding(records: readonly FilterRecord[], units: number, 
   for (const record of records) {
     const kind = drawnKind(record);
     if (kind > 0) {
-      padding += paddingOf(kind, record, units, extra);
+      padding += paddingOf(kind, record, units, 1, extra, true);
     }
   }
 
@@ -400,9 +448,18 @@ function evenGrowth(kind: number, f: FilterRecord): boolean {
  * its blur's passes and the distance it is cast; a convolution its taps'
  * and the pixel right and down adl's bitmap of the object has; a colour
  * matrix none, but the pixel past the object a Shape's bitmap has
- * (`extra`), which it maps. A reach that is no number pads nothing.
+ * (`extra`), which it maps. In a draw (`drawing`) no less than its rect
+ * grows, which a small shadow's does by more. A reach that is no number
+ * pads nothing.
  */
-function paddingOf(kind: number, f: FilterRecord, units: number, extra: number): number {
+function paddingOf(
+  kind: number,
+  f: FilterRecord,
+  units: number,
+  texels: number,
+  extra: number,
+  drawing: boolean,
+): number {
   const blur = (f.quality * Math.max(f.blurX, f.blurY)) / 2;
   let reach: number;
   switch (kind) {
@@ -418,14 +475,17 @@ function paddingOf(kind: number, f: FilterRecord, units: number, extra: number):
         reach =
           blur +
           Math.abs(paddedDistance(kind === BEVEL || f.kind === "dropShadow" ? f.distance || 0 : 0));
+        if (drawing && !isInner(f)) {
+          reach = Math.max(reach, ...filterGrowth(f));
+        }
       }
 
       break;
     case CONVOLUTION:
-      return Math.max(f.matrixX >> 1, f.matrixY >> 1) + 1;
+      return Math.ceil(Math.max(f.matrixX >> 1, f.matrixY >> 1) / texels) + 1;
     case DISPLACEMENT:
       // Its colour mode's fill round the object, and the pixel right and down adl's bitmap has.
-      return Math.max(...displacementGrowth(f)) + 1;
+      return Math.ceil(Math.max(...displacementGrowth(f)) * units) + 1;
     case SHADER:
       reach = Math.max(...f.extensions);
       break;
@@ -447,7 +507,7 @@ function paddingOf(kind: number, f: FilterRecord, units: number, extra: number):
  * taps' reach, a ShaderFilter's by its extensions, each its side, an inner
  * one's and a colour matrix by nothing, the rest by their padding.
  */
-function growthOf(p: Planned, units: number, drawing: boolean): number[] {
+function growthOf(p: Planned, units: number, texels: number, drawing: boolean): number[] {
   switch (p.kind) {
     case COLOR_MATRIX:
       return [0, 0, 0, 0];
@@ -466,7 +526,7 @@ function growthOf(p: Planned, units: number, drawing: boolean): number[] {
       });
     case CONVOLUTION: {
       const reach = [p.record.matrixX >> 1, p.record.matrixY >> 1];
-      return [0, 1, 0, 1].map((axis) => Math.min(p.padding, Math.ceil(reach[axis] * units) || 0));
+      return [0, 1, 0, 1].map((axis) => Math.min(p.padding, reach[axis] / texels || 0));
     }
 
     case SHADER:
@@ -561,14 +621,9 @@ function passOf(
     }
 
     case COLOR_MATRIX: {
-      // Column-major for GLSL: column j is input channel j's part of each output.
       const values = new Float32Array(24);
-      for (let row = 0; row < 4; row++) {
-        for (let col = 0; col < 4; col++) {
-          values[col * 4 + row] = f.matrix[row * 5 + col] || 0;
-        }
-
-        values[16 + row] = (f.matrix[row * 5 + 4] || 0) / 255;
+      for (let k = 0; k < 20; k++) {
+        values[k] = f.matrix[k] || 0;
       }
 
       values.set(p.box, 20);
@@ -606,17 +661,17 @@ function passOf(
       pass.values = Float32Array.from([
         ...channelWeights(f.componentX),
         ...channelWeights(f.componentY),
-        f.scaleX || 0,
-        f.scaleY || 0,
+        (f.scaleX || 0) * units,
+        (f.scaleY || 0) * units,
         ["wrap", "clamp", "ignore", "color"].indexOf(f.mode),
         ...rgb(f.color).map((c) => c * alpha),
         alpha,
-        ...displacementGrowth(f),
+        ...displacementGrowth(f).map((g) => g * units),
         ...plainBox,
-        f.mapPoint[0],
-        f.mapPoint[1],
-        map.width,
-        map.height,
+        f.mapPoint[0] * units,
+        f.mapPoint[1] * units,
+        map.width * units,
+        map.height * units,
       ]);
       pass.map = map;
       break;

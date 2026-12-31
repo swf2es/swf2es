@@ -7,8 +7,8 @@
 // where Ruffle works in floats and twips.
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { pixelBox } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
+import { pixelBox } from "../../display/target-bounds.js";
 import { unitsAt, unitsMatrix } from "../../display/twips.js";
 import { integer } from "./fills.js";
 import {

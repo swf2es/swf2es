@@ -1,5 +1,21 @@
+// What a call names held to what there is: a range of any resource, and the indices and vertices a
+// draw reads, which are looked at once for as long as neither changes.
+
 import { Context3DError } from "../errors.js";
 import type { BufferState, VertexBinding } from "./buffers.js";
+
+/** Refuses entries from `start`, `count` of them, that are not all within `length`. */
+export function range(start: number, count: number, length: number): void {
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(count) ||
+    start < 0 ||
+    count < 0 ||
+    start > length - count
+  ) {
+    throw new Context3DError("range", "Context3D experiment: range outside resource");
+  }
+}
 
 // Small ranges cost less to scan; changing ranges must not grow a buffer's cache without bound.
 const MIN_RANGE = 128;

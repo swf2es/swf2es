@@ -9,12 +9,12 @@ import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { decodeLossless, readSwf, zlibCompress } from "@swf2es/format";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { rgbaOf } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import {
-  BitmapStore,
   characterStore,
-  rgbaOf,
   symbolStore,
-} from "../../../../packages/player/dist/bitmap/bitmap.js";
+} from "../../../../packages/player/dist/bitmap/symbol-stores.js";
 import {
   type BitmapCharacter,
   heldPixels,

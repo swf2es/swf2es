@@ -8,8 +8,9 @@
 export { fileAttributes } from "@swf2es/format";
 export { nativeMemory } from "@swf2es/native/memory";
 export { AIR_DEFINITIONS } from "./air-definitions.js";
-export { Avm1, type Avm1Options } from "./avm1/avm1.js";
+export { Avm1 } from "./avm1/avm1.js";
 export type { Avm1Type } from "./avm1/describe.js";
+export type { Avm1Options } from "./avm1/options.js";
 export {
   type Avm1Call,
   type Avm1Clip,
@@ -129,6 +130,7 @@ export {
   playerglobalLibrary,
   Scripting,
 } from "./scripting.js";
+export type { StageLayout, StageScaleMode } from "./stage.js";
 export {
   canvasFonts,
   type DeviceFontBox,

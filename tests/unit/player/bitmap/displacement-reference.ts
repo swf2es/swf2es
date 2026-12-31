@@ -3,11 +3,8 @@
 // displacement map, as adl computes it, which native-displace.test.ts holds
 // the kernel to, bit for bit. What it shares with the player (the store's
 // premultiply and unmultiply) it takes from there.
-import {
-  type BitmapStore,
-  premultiply,
-  unmultiply,
-} from "../../../../packages/player/dist/bitmap/bitmap.js";
+import type { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { premultiply, unmultiply } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import type { PixelRect } from "../../../../packages/player/dist/bitmap/pixel-rect.js";
 import type { Filter } from "../../../../packages/player/dist/display/filters.js";
 

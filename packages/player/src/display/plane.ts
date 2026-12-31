@@ -7,9 +7,9 @@
 import type { Matrix } from "@swf2es/format";
 import { filterRect } from "../bitmap/filters.js";
 import type { PixelRect } from "../bitmap/pixel-rect.js";
-import { bounds, paintBounds, toStage } from "./bounds.js";
+import { bounds, paintBounds } from "./bounds.js";
 import { backgrounds, type DisplayObject } from "./displayobject.js";
-import { apply, concat, isProjective, type Rect, union } from "./geometry.js";
+import { apply, concat, isProjective, type Rect, toStage, union } from "./geometry.js";
 import { holdsBackground, ownBox, PLANE_MARGIN } from "./opaque-box.js";
 
 /**

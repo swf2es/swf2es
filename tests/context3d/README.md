@@ -498,14 +498,19 @@ The tested AIR D3D backend rounds indices to nearest, with ties to even, before
 adding the immediate offset; out-of-range reads return zero. The shader uses
 `roundEven` and checks bounds before converting to an integer. Fractional and
 negative indices, ties, first/last registers and matrix rows beyond the last
-register are covered. Offsets are restricted to 0–127, vertex constants to 128
-registers, and index registers to their ordinary baseline ranges. Fragment
-indirection, larger/signed offsets, nonfinite/extreme indices and cross-driver
-rounding parity remain unverified and are not claimed.
+register are covered. Index registers keep to their ordinary baseline ranges.
+Fragment indirection, nonfinite/extreme indices and cross-driver rounding parity
+remain unverified and are not claimed.
+
+`IndirectRange.as` asks which of the context's 250 vertex constants an indexed read
+reaches, by 15 addresses and 13 offsets, from an attribute and a temporary and as the
+rows of an `m44`, in AGAL 1, 2 and 3: all of them, in each version. An offset past 127
+reads zero whatever its address, and a matrix whose offset is within 127 reads rows
+past it. The registers from 250 up are left out, as AIR keeps constants of its own there.
 
 Shaders using indirection share one uniform bank for direct and indexed reads.
-Each draw uploads the existing 2 KiB Float32Array once; direct-only shaders retain
-their sparse uploads. There are no new per-draw arrays, GPU handles or uniform
+Each draw after a change uploads it up to the last register the script ever set, from
+the context's own Float32Array; direct-only shaders retain their sparse uploads. There are no new per-draw arrays, GPU handles or uniform
 location queries. Browser checks verify storage identity across 32 draws, constant
 updates, optimized-away indexed reads, failed uploads, direct/indirect replacement,
 resize and disposal. Seventeen AGAL unit tests cover accepted and rejected encodings.
@@ -1147,7 +1152,7 @@ lower and higher operands and at -0, branches over a varying, nested, with
 `kil` and `tex` inside, partial writes in both branches, `ddx` and `ddy` into
 the back buffer and a texture, `od` in front of and behind a second draw and
 clamped, the last register of each file, stream 15 against `iid`, indirect reads
-past 128, which read 0 in AGAL 1 and 2 alike, and AGAL's own wraps. AIR's
+by offsets past 127, which read 0 in AGAL 1 and 2 alike, and AGAL's own wraps. AIR's
 fragment comparisons are not compared (`Comparisons.as` says why), so `sne`'s
 are not either: AIR takes it in AGAL 1 already. `TextureFormats.as` uploads
 bitmaps and bytes to the packed and half-float formats, 2D, rectangle and cube,

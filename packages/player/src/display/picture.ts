@@ -5,7 +5,7 @@
 import type { Matrix } from "@swf2es/format";
 import type { DisplayObject } from "./displayobject.js";
 import type { Drawing } from "./drawing.js";
-import { concat, invert, type Rect, shifted } from "./geometry.js";
+import { concat, IDENTITY, invert, type Rect, shifted } from "./geometry.js";
 import type { ShapeCharacter } from "./timeline.js";
 
 /**
@@ -86,6 +86,11 @@ export function stageMade(stage: DisplayObject, frame: Rect, avm1: boolean): voi
   } else {
     stage.unpictured();
   }
+}
+
+/** `stage` shows another `frame` now, its SWF another's in place of the first. */
+export function stageFramed(stage: DisplayObject, frame: Rect): void {
+  stageFrames.set(stage, frame);
 }
 
 /** The frame of the stage `d` is on; undefined off the list, and on a stage no player made. */
@@ -284,8 +289,12 @@ export function drawnPlace(d: DisplayObject): Matrix {
   return d.scroll ? shifted(matrix, d.scroll) : matrix;
 }
 
-/** toStage (bounds.ts), as it was drawn. */
+/** toStage (geometry.ts), as it was drawn. */
 export function drawnToStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
+  if (d === stage) {
+    return IDENTITY;
+  }
+
   let m = drawnPlace(d);
   for (let p = d.parent; p && p !== stage; p = p.parent) {
     m = concat(m, drawnPlace(p));

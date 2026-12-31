@@ -3,6 +3,7 @@ import { avm2 } from "@swf2es/runtime";
 import { type FileFilter, FileReference, type SelectedFile } from "../../../files.js";
 import type { FetchRequest } from "../../../hosts.js";
 import { dispatchEvent } from "../../../scripting/events.js";
+import { fetchRequest } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { fileEntry } from "../filesystem/File.js";
 
@@ -24,8 +25,8 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
   const services = {
     host: s.fileHost,
     signal: s.fileLifetime.signal,
-    defer: (deliver: () => void) => s.loads.deferHostEvent(deliver),
-    track: (task: Promise<void>) => s.loads.trackRequest(task),
+    defer: (deliver: () => void) => s.hostEvents.defer(deliver),
+    track: (task: Promise<void>) => s.hostEvents.track(task),
     fetch: (request: FetchRequest, signal: AbortSignal) =>
       s.fetch ? s.fetch({ ...request, purpose: "data" }, signal) : Promise.reject(),
     error: (id: number): never => {
@@ -46,24 +47,11 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
             event = response ? s.httpResponseStatus(response, text ?? "") : null;
             break;
           case "progress":
-            event = s.rt.construct(
-              s.rt.classNamed("flash.events::ProgressEvent"),
-              type,
-              false,
-              false,
-              loaded,
-              total,
-            );
+            event = s.progressEvent(loaded ?? 0, total ?? 0);
             break;
           case "ioError":
             target.$fileInto = null;
-            event = s.rt.construct(
-              s.rt.classNamed("flash.events::IOErrorEvent"),
-              type,
-              false,
-              false,
-              text,
-            );
+            event = s.ioErrorEvent(text ?? "");
             break;
           case "uploadCompleteData":
             event = s.rt.construct(
@@ -201,7 +189,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
     }
 
     download(request: Value, name: Value = null): void {
-      const outgoing = s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: false });
+      const outgoing = fetchRequest(s, requestOf(request), s.url, { requestHeaders: false });
       const suggested =
         name == null
           ? outgoing.url.split(/[?#]/, 1)[0].split("/").pop() || "download"
@@ -210,7 +198,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
     }
 
     upload(request: Value, field: Value = "Filedata", test: Value = false): void {
-      const outgoing = s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: false });
+      const outgoing = fetchRequest(s, requestOf(request), s.url, { requestHeaders: false });
       if (field === null || field === undefined) {
         throw s.rt.error("TypeError", 2007, "uploadDataFieldName");
       }
@@ -229,7 +217,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
 
     uploadUnencoded(request: Value): void {
       state(this).upload(
-        s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: "all" }),
+        fetchRequest(s, requestOf(request), s.url, { requestHeaders: "all" }),
         null,
       );
     }

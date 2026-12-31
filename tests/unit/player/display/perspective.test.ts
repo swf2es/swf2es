@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import { bounds, hitsPoint } from "../../../../packages/player/dist/display/bounds.js";
+import { bounds } from "../../../../packages/player/dist/display/bounds.js";
 import { BitmapObject, Container } from "../../../../packages/player/dist/display/display.js";
 import {
   apply,
@@ -16,6 +16,7 @@ import {
   setStageSize,
   stagePoint3D,
 } from "../../../../packages/player/dist/display/perspective.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 
 const near = (a: number, b: number, within = 1e-6) =>
   assert.ok(Math.abs(a - b) < within, `${a} is not ${b}`);

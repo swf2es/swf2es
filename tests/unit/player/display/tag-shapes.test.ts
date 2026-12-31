@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { readShape, readSwf, zlibCompress } from "@swf2es/format";
 import { Tessellator } from "@swf2es/native/render";
-import { hitsPoint } from "../../../../packages/player/dist/display/bounds.js";
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { graphicsData } from "../../../../packages/player/dist/display/graphicsdata.js";
 import { axis, sliceLayers } from "../../../../packages/player/dist/display/scale9.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { framePassed } from "../../../../packages/player/dist/display/shapeobject.js";
 import { type ShapeLayer, shapeLayers } from "../../../../packages/player/dist/display/shapes.js";
 import {

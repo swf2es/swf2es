@@ -37,6 +37,36 @@ compiler's API; besides `identity`, `epoch`, `abcVersion`, `usage` and
 - `context`, `revision`, `compileModuleLogged` and `replay` serve a cache
   of modules (see [Caching modules](modules.md#caching-modules)).
 
+### The wrapper's parts
+
+`createCodegen` (`packages/codegen/src/index.ts`) puts together the parts
+below, each the only writer of what it owns, and gives `Codegen`'s methods
+over them; `api.ts` has `Codegen` itself and its types, `zig.ts` the
+exports of `codegen.wasm` bound as functions.
+
+- `instances.ts` owns the instance in use, which a move, a compaction or a
+  recovery replaces, and the spare made ahead for it. The others ask it for
+  the instance at each call and keep none, since one kept is tens of
+  megabytes held.
+- `journal.ts` owns the calls that made the domain since its last
+  checkpoint, that checkpoint (`checkpoint.ts` saves and loads one), and
+  which ABC and which application domain is whose. It says whether they can
+  be replayed, and replays them.
+- `rebuilds.ts` owns the move under way, the revivals left to moves and
+  what came of them, and does each of the three rebuilds: in place, in the
+  spare in one call, and by a move. `move.ts` is one move, from its
+  snapshot to the spare's having caught up, a part at a time.
+- `compaction.ts` decides which rebuild is due, and how long a slice of a
+  move goes on (`compact`, `compactStep`); `revivals.ts` how an evicted
+  domain is made live again (`reviveDomain`). Neither keeps state.
+- `recovery.ts` wraps each method: after a panic it makes the domain again
+  from the journal in another instance, or owns that it is lost.
+- `held-swfs.ts` owns the copies of the SWFs whose action blocks compile
+  alone; `keys.ts` the digests a module's key chains, and `module-key.ts`
+  writes the keys' texts.
+
+### Modules, a part at a time
+
 A module is written a part at a time, a call each, each part's arena
 given back and its text decoded before the next is asked for:
 verifying an ABC's methods and writing all their entries in one call
@@ -248,17 +278,18 @@ listeners are gone, including after an attachment failure.
 Web teardown disposes the display-list scene before the renderer so cached font
 measurements cannot retain the scene through text style listeners.
 A page that turns Stage3D off reports Context3D unavailable. The
-desktop configures its own factory; its View menu turns Stage3D off and on,
-saved as `stage3DChoice` in settings.json only once chosen (the opt-in's old
-`stage3D` key was saved with every setting, so its `false` is ignored).
-Changing it reloads the page and current movie. The desktop configures a
-loader, `{ load }`, rather than a factory: the session asks for it through the
-host's optional `ready()`, which the player awaits before creating a context
-(Flash delivers `context3DCreate` later anyway), so the backend is imported at
-a SWF's first `requestContext3D` and never for a SWF that does not ask. A
-failed load gives that SWF's requests #3702. The web session's own module is
-imported alongside codegen and the libraries. The desktop's surface factory inherits the backend's
-independent per-type resource counts and AIR-backed buffer/texture byte limits.
+desktop plays with the built-in backend too; its View menu turns Stage3D off
+and on, saved as `stage3DChoice` in settings.json only once chosen (the
+opt-in's old `stage3D` key was saved with every setting, so its `false` is
+ignored). Changing it reloads the page and current movie. The built-in backend
+is a loader, `{ load }`, rather than a factory: the session asks for it through
+the host's optional `ready()`, which the player awaits before creating a
+context (Flash delivers `context3DCreate` later anyway), so the backend is
+imported at a SWF's first `requestContext3D` and never for a SWF that does not
+ask. A failed load gives that SWF's requests #3702. The web session's own
+module is imported alongside codegen and the libraries. The built-in surface
+factory inherits the backend's independent per-type resource counts and
+AIR-backed buffer/texture byte limits.
 Composition, AS3 Stage layout, loss/recovery and teardown use the web host.
 The demo site's player and its scripting playground turn Stage3D on by default
 with `stage3D: true`, beside Sharp Bitmaps and Smooth Animation, the three
@@ -329,7 +360,7 @@ which they reach the player's display list. An object's `valueOf` and
 (`player/src/avm1/avm1.ts`) prepares lazy blocks as `start` loads a main
 AVM1 SWF, compiles each on first execution with the same codegen
 (`player/src/avm1/compile.ts`), gives each clip, button and text field
-its AS2 face (`player/src/avm1/globals/MovieClip.ts`, a `DisplayNative`
+its AS2 face (`player/src/avm1/clip-native.ts`, a `DisplayNative`
 of the runtime's), plays the clips the newest first and runs the blocks
 their frames queue, in Flash's order: a `Player` given one, as the web
 element and the test page give an AVM1 SWF with actions, runs them; an

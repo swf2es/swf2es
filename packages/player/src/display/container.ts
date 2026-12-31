@@ -3,7 +3,6 @@
 // placed, by depth, which is how SWF tags address them; a child the
 // timeline places goes before the first child of a greater depth.
 import type { ChildNames } from "../avm1/paths.js";
-import type { HeldBox } from "./bounds.js";
 import type { Held } from "./box-hits.js";
 import {
   advancing,
@@ -19,6 +18,7 @@ import {
 } from "./displayobject.js";
 import type { Rect } from "./geometry.js";
 import { reparenting } from "./picture.js";
+import type { HeldBox } from "./reported-bounds.js";
 import type { Library } from "./timeline.js";
 import type { WalkList } from "./walk.js";
 
@@ -58,7 +58,7 @@ export class Container extends DisplayObject {
   testBoundsAt = 0;
   /** What a script's hit tests by bounds keep of all in it (box-hits.ts); null until one asks. */
   hitHeld: Held | null = null;
-  /** The boxes `width`, getBounds and hit tests keep of all in it (bounds.ts); null until one asks. */
+  /** The boxes `width`, getBounds and hit tests keep of all in it (reported-bounds.ts); null until one asks. */
   heldBoxes: HeldBox[] | null = null;
   /** Counts the children put on the list, for removeAtDepth to see whether a listener put one back. */
   protected puts = 0;
@@ -201,7 +201,7 @@ export class Container extends DisplayObject {
     }
 
     // An AVM1 clip with an unload handler stays, drawn, at a depth below
-    // the timeline's until the next frame, as Flash keeps one (avm1/avm1.ts).
+    // the timeline's until the next frame, as Flash keeps one (avm1/removals.ts).
     if (this.library?.avm1?.keeps(child)) {
       this.depths.delete(depth);
       this.keepBelow(child, -depth - 1);

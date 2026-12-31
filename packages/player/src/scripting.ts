@@ -88,6 +88,7 @@ import {
   playerNatives,
 } from "./playerglobal/index.js";
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
+import { Avm1Movies } from "./scripting/avm1-movies.js";
 import { playState, putState, showState } from "./scripting/button-states.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
@@ -109,8 +110,10 @@ import {
 } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
+import { HostEvents } from "./scripting/host-events.js";
 import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
+import { LoaderInfos } from "./scripting/loader-infos.js";
 import { Loads } from "./scripting/loads.js";
 import { Symbols } from "./scripting/symbols.js";
 import { Timers } from "./scripting/timers.js";
@@ -158,8 +161,14 @@ export class Scripting {
   readonly imports = new Imports(this);
   /** What happens to display objects as they come and go: their events, and the orphans. */
   readonly lifecycle = new Lifecycle(this);
-  /** What Loaders, URLStreams and host callbacks asked for, till the frame it comes in. */
-  readonly loads: Loads;
+  /** What the host tells between frames, till the frame it comes in. */
+  readonly hostEvents = new HostEvents(this);
+  /** What Loaders asked for, till the frame it comes in. */
+  readonly loads = new Loads(this);
+  /** The AVM1 movies its Loaders hold. */
+  readonly avm1Movies = new Avm1Movies(this);
+  /** The LoaderInfo of each SWF and image. */
+  readonly loaderInfos: LoaderInfos;
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
   /** The system's clipboard as scripts see it, and when they may read or write it. */
@@ -749,7 +758,7 @@ export class Scripting {
     this.loadPolicyFile = options.loadPolicyFile ?? null;
     this.avm1Warnings = options.avm1Warnings ?? false;
     this.base = options.base ?? null;
-    this.loads = new Loads(this, options);
+    this.loaderInfos = new LoaderInfos(this, options.parameters ?? {});
     this.storage = options.storage ?? defaultStorage();
     this.platform = { ...platformCapabilities(), ...options.platform };
     this.maxTouchPoints = Math.max(0, Math.floor(options.maxTouchPoints ?? hostTouchPoints()) || 0);
@@ -829,7 +838,7 @@ export class Scripting {
   halt(): void {
     this.halted = true;
     stopAllSounds(this);
-    this.loads.haltAvm1();
+    this.avm1Movies.halt();
     this.workers.stopAll();
   }
 
@@ -856,7 +865,7 @@ export class Scripting {
     this.stopped.abort();
     this.gameInputs?.destroy();
     this.captureSession.destroy();
-    this.loads.destroyAvm1();
+    this.avm1Movies.destroy();
     this.workers.stopAll();
     this.code.recorder?.drop();
     this.localConnections.destroy(this);
@@ -941,6 +950,28 @@ export class Scripting {
   /** A flash.events.Event of `type`. */
   event(type: string, bubbles = false): AsObject {
     return this.rt.construct(this.rt.classNamed("flash.events::Event"), type, bubbles, false);
+  }
+
+  /** A flash.events.ProgressEvent of `type`: `loaded` bytes of `total`. */
+  progressEvent(loaded: number, total: number, type = "progress"): AsObject {
+    const cls = this.rt.classNamed("flash.events::ProgressEvent");
+    return this.rt.construct(cls, type, false, false, loaded, total);
+  }
+
+  /**
+   * A flash.events.ErrorEvent of the error `id`, its text AIR's whole message, in debugger
+   * players and release ones alike.
+   */
+  errorEvent(id: number): AsObject {
+    const cls = this.rt.classNamed("flash.events::ErrorEvent");
+    const text = `Error #${id}: ${avm2.errorMessages[id] ?? ""}`;
+    return this.rt.construct(cls, "error", false, false, text, id);
+  }
+
+  /** A flash.events.IOErrorEvent of `text`, and of the error `id` where it has a number. */
+  ioErrorEvent(text: string, id = 0): AsObject {
+    const cls = this.rt.classNamed("flash.events::IOErrorEvent");
+    return this.rt.construct(cls, "ioError", false, false, text, id);
   }
 
   /**
@@ -1067,7 +1098,7 @@ export class Scripting {
     }
 
     // Then the loaded AVM1 movies' Stage.onResize (Flash Player 32).
-    this.loads.stageResized();
+    this.avm1Movies.stageResized();
   }
 
   /** A script's scale mode, one of AS3's names: the host lays the stage out again for a new one. */

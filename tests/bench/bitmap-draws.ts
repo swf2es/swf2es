@@ -30,6 +30,7 @@ if (!dirA || !dirB) {
 interface Build {
   composite: typeof import("../../packages/player/dist/bitmap/composite.js");
   bitmap: typeof import("../../packages/player/dist/bitmap/bitmap.js");
+  premultiply: typeof import("../../packages/player/dist/bitmap/pixel-format.js").premultiply;
   /** Null in a checkout from before it. */
   kernel: typeof import("../../packages/player/dist/bitmap/kernel.js") | null;
 }
@@ -38,9 +39,12 @@ async function load(dir: string): Promise<Build> {
   const dist = `${resolve(dir)}/packages/player/dist/bitmap`;
   // A checkout from before composite.ts has drawBitmap in ops.ts.
   const composite = existsSync(`${dist}/composite.js`) ? "composite" : "ops";
+  // And one from before pixel-format.ts has premultiply in bitmap.ts.
+  const format = existsSync(`${dist}/pixel-format.js`) ? "pixel-format" : "bitmap";
   return {
     composite: await import(`${dist}/${composite}.js`),
     bitmap: await import(`${dist}/bitmap.js`),
+    premultiply: (await import(`${dist}/${format}.js`)).premultiply,
     kernel: existsSync(`${dist}/kernel.js`) ? await import(`${dist}/kernel.js`) : null,
   };
 }
@@ -119,10 +123,10 @@ function copyOften(): void {
     // An opaque bitmap may hold alpha, as one a colour transform wrote does.
     const holds = !transparent && i === 5;
     const pixels = Array.from({ length: width * height }, pixel);
-    return builds.map(({ bitmap }) => {
+    return builds.map(({ bitmap, premultiply }) => {
       const s = new bitmap.BitmapStore(width, height, transparent, 0);
       s.pixels.set(
-        pixels.map((v) => bitmap.premultiply(transparent || holds ? v : (v | 0xff000000) >>> 0)),
+        pixels.map((v) => premultiply(transparent || holds ? v : (v | 0xff000000) >>> 0)),
       );
       s.holdsAlpha = holds;
       return s;
@@ -247,7 +251,7 @@ for (let c = 0; c < cases && !copies; c++) {
     ay: below(4),
   };
 
-  const results = builds.map(({ composite, bitmap }) => {
+  const results = builds.map(({ composite, bitmap, premultiply }) => {
     const store = (
       width: number,
       height: number,
@@ -257,9 +261,7 @@ for (let c = 0; c < cases && !copies; c++) {
     ) => {
       const s = new bitmap.BitmapStore(width, height, transparent, 0);
       for (let i = 0; i < pixels.length; i++) {
-        s.pixels[i] = bitmap.premultiply(
-          transparent || hold ? pixels[i] : (pixels[i] | 0xff000000) >>> 0,
-        );
+        s.pixels[i] = premultiply(transparent || hold ? pixels[i] : (pixels[i] | 0xff000000) >>> 0);
       }
 
       s.holdsAlpha = hold;

@@ -2,8 +2,8 @@
 // them, over the player's render-ordered list.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { drawsAt } from "../../../display/bounds.js";
 import { Container, type DisplayObject, MovieClip, pickWork } from "../../../display/display.js";
+import { drawsAt } from "../../../display/shape-hits.js";
 import type { Scripting } from "../../../scripting.js";
 import { textSnapshotOf } from "../text/TextSnapshot.js";
 

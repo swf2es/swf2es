@@ -1,0 +1,20 @@
+off: one two | <P ALIGN="LEFT"><FONT FACE="Times New Roman" SIZE="20" COLOR="#FF0000" LETTERSPACING="0" KERNING="0">one <FONT COLOR="#00FF00"><B>two</B></FONT></FONT></P>
+  16711680 20 false 0 12
+another: one two | <p>one <span class='a'>two</span></p>
+  255 12 false 0 12
+off, text: plain | <P ALIGN="LEFT"><FONT FACE="Times New Roman" SIZE="12" COLOR="#000000" LETTERSPACING="0" KERNING="0">plain</FONT></P>
+  0 12 false 0 12
+again: one two | <p>one <span class='a'>two</span></p>
+  255 20 false 0 12
+appended: one two | <p>one <span class='a'>two</span></p>
+  255 20 false 255 20
+default format: one two | <p>one <span class='a'>two</span></p>
+  255 33 false 6636321 33
+read off: second | <P ALIGN="LEFT"><FONT FACE="Times New Roman" SIZE="12" COLOR="#000000" LETTERSPACING="0" KERNING="0">second</FONT></P>
+  0 12 false 0 12
+read again: first | <P ALIGN="LEFT"><FONT FACE="Times New Roman" SIZE="12" COLOR="#000000" LETTERSPACING="0" KERNING="0">first</FONT></P>
+  0 12 false 0 12
+empty again:  | 
+  null null null 0 12
+empty given: one two | <p>one <span class='a'>two</span></p>
+  255 20 false 0 12

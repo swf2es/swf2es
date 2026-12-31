@@ -850,7 +850,8 @@ compiles, and is the same domain by determinism; the load that panicked
 is left out. If the replay itself panics or traps, or a compile's log
 does not replay, there is no second attempt: the domain is lost, and a
 fresh instance goes on for a reset and the calls that read no domain,
-the domain's throwing until the next reset. Dropping a domain leaves placeholders for its ABC
+the domain's throwing until the next reset (`src/recovery.ts` recovers,
+from the journal `src/journal.ts` keeps). Dropping a domain leaves placeholders for its ABC
 indices. Ancestor resolutions survive a child being dropped. A successful
 rebuild replaces the earlier journal with a checkpoint. Its retained
 bytes and the measured journal size are described in stage 6 below. Running out of memory is not a panic: it is

@@ -2,7 +2,8 @@
 // the stores' pixels: the player's Paints and the renderer's uploads over a
 // GL that keeps each texture's bytes, refusing an upload GL would.
 import assert from "node:assert/strict";
-import { type BitmapStore, rgbaInto } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import type { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { rgbaInto } from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import { Paints } from "../../../../packages/player/dist/scene/paints.js";
 import { Textures } from "../../../../packages/render/dist/index.js";
 import { GpuTextures } from "../../../../packages/render/dist/webgl/gpu-textures.js";

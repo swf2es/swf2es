@@ -51,6 +51,10 @@ or a class's method by its name, `legacy.hook("game.Hero", "walk", hook)`.
 `legacy.describe(legacy.root.hero)` lists what an object has. Set `preloadavm1="true"` before
 loading a timeline with no code of its own.
 
+Without a SWF file, `await movie.load({ width: 760, height: 480 })` plays an
+[empty movie](https://swf2es.dev/docs/scripting-a-movie/) for your script
+to fill, in ActionScript 3 or, with `actionScript: 2`, in ActionScript 1 and 2.
+
 Or turn a page's Flash `<object>` and `<embed>` tags into players:
 
 ```js

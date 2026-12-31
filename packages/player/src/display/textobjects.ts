@@ -180,7 +180,7 @@ export class TextObject extends DisplayObject {
   /**
    * Told as a script, new text or the caret may have moved its scroll or
    * how far it scrolls: an AVM1 field's onScroller comes as the frame ends,
-   * if they moved since it last came (Avm1.tellScrollers).
+   * if they moved since it last came (TextFields.tellScrollers).
    */
   scrollTold: ((field: TextObject) => void) | null = null;
   /** scrollV, maxScrollV, scrollH and maxScrollH as onScroller last told them. */
@@ -188,8 +188,11 @@ export class TextObject extends DisplayObject {
   /** The selection, from the end it was started at to the caret, as text indices; empty, a caret alone. */
   private anchorAt = 0;
   private caretAt = 0;
-  /** Whether it has the keyboard's focus, an input field then showing its caret. */
-  focused = false;
+  private hasFocus = false;
+  /** Whether its blinking caret shows now, where it has one (CaretBlink). */
+  caretShown = true;
+  /** Whether its selection is of AIR's colours, not of Flash Player's. */
+  airSelection = false;
   /** The StyleSheet its HTML is styled by, or null. */
   styleSheet: avm2.AsObject | null = null;
   /** Under a sheet, the HTML a script last set, which htmlText gives back as it was set. */
@@ -556,6 +559,24 @@ export class TextObject extends DisplayObject {
     return (this.model.formats[0] ?? this.model.defaultFormat).align;
   }
 
+  /** Whether it has the keyboard's focus, an input field then showing its caret, at once. */
+  get focused(): boolean {
+    return this.hasFocus;
+  }
+
+  set focused(focused: boolean) {
+    this.hasFocus = focused;
+    this.caretShown = true;
+  }
+
+  /** Its caret shown where it was not, or not where it was. */
+  blinkCaret(): void {
+    if (this.type === "input" && this.anchor === this.caret) {
+      this.caretShown = !this.caretShown;
+      this.invalidate(CONTENT);
+    }
+  }
+
   /** The end the selection was started at, within the text as it is now, which a script may have shortened. */
   get anchor(): number {
     return Math.min(this.anchorAt, this.model.text.length);
@@ -736,6 +757,7 @@ export class TextObject extends DisplayObject {
 
     this.anchorAt = a;
     this.caretAt = c;
+    this.caretShown = true;
     if (shown !== null && this.focused) {
       this.scrollTo(shown);
     }

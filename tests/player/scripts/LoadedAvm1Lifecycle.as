@@ -1,4 +1,4 @@
-// The AS3 host of tests/unit/player/scripting/avm1-movie.test.ts: it loads
+// The AS3 host of tests/unit/player/scripting/avm1-movies.test.ts: it loads
 // movie.swf, an AVM1 SWF (tests/avm1-lifecycle.ts), by URL or from its
 // bytes, and does what the test asks through control(), at once or,
 // through later(), in its next ENTER_FRAME or EXIT_FRAME, commands parted
@@ -8,6 +8,7 @@ package
 	import flash.display.Loader;
 	import flash.display.Sprite;
 	import flash.events.Event;
+	import flash.events.FullScreenEvent;
 	import flash.media.Sound;
 	import flash.media.SoundChannel;
 	import flash.media.SoundMixer;
@@ -168,6 +169,14 @@ package
 					break;
 				case "quality":
 					stage.quality = words[1];
+					break;
+				case "fullScreen":
+					stage.addEventListener(FullScreenEvent.FULL_SCREEN, function(e:FullScreenEvent):void
+						{
+							log("event " + e.fullScreen + " " + stage.displayState);
+						});
+					stage.displayState = words[1];
+					log("fullScreen " + stage.displayState);
 					break;
 				case "scaleMode":
 					stage.scaleMode = words[1];

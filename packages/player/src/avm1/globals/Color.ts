@@ -6,10 +6,10 @@
 // one, the multipliers in 8.8 fixed point and the offsets whole, 16 bits
 // each, wrapped.
 import { avm1 } from "@swf2es/runtime";
+import { IDENTITY_COLOR } from "../../display/color.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
 import { integer } from "./fills.js";
 import { int16 } from "./geom.js";
-import { IDENTITY_COLOR as IDENTITY } from "./MovieClip.js";
 
 /** What Color reads of the movie. */
 export interface ColorHost {
@@ -44,14 +44,14 @@ export function colorClass(realm: avm1.Realm, host: ColorHost): avm1.Avm1Object 
       return undefined;
     }
 
-    const c = d.colorTransform ?? IDENTITY;
+    const c = d.colorTransform ?? IDENTITY_COLOR;
     return (c.rAdd << 16) | (c.gAdd << 8) | c.bAdd;
   });
   method("setRGB", (self, args, v) => {
     const d = target(self, v);
     if (d !== null) {
       const rgb = avm1.toNumber(args[0], v) | 0;
-      const c = d.colorTransform ?? IDENTITY;
+      const c = d.colorTransform ?? IDENTITY_COLOR;
       d.colorTransform = {
         ...c,
         rMul: 0,
@@ -74,7 +74,7 @@ export function colorClass(realm: avm1.Realm, host: ColorHost): avm1.Avm1Object 
       return undefined;
     }
 
-    const c = d.colorTransform ?? IDENTITY;
+    const c = d.colorTransform ?? IDENTITY_COLOR;
     const out = new avm1.Avm1Object(realm.objectProto);
     const values: [string, number][] = [
       ["ra", c.rMul * 100],
@@ -102,7 +102,7 @@ export function colorClass(realm: avm1.Realm, host: ColorHost): avm1.Avm1Object 
 
     const t = realm.box(args[0], v);
 
-    const c = { ...(d.colorTransform ?? IDENTITY) };
+    const c = { ...(d.colorTransform ?? IDENTITY_COLOR) };
     const field = (name: string) => {
       const p = t.own(name, v);
       return p === undefined ? null : avm1.toNumber(avm1.get(t, name, v), v);

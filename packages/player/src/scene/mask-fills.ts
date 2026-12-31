@@ -259,8 +259,8 @@ class MaskCover {
       crossed += group.crossed;
       group.layer ??= filled([pieces]);
       layers.push(group.layer);
-      for (const i of numbers) {
-        taken[i] = 1;
+      for (let i = 0; i < numbers.length; i++) {
+        taken[numbers[i]] = 1;
       }
     }
 
@@ -325,7 +325,8 @@ function outlineOf(line: Line, path: Path, through: readonly number[]): Piece {
     const m: Matrix = { a: a * FINE, b: b * FINE, c: c * FINE, d: d * FINE, tx: 0, ty: 0 };
     outlinePath(w, path, line, m, (strokeWidth(line, a, b, c, d, least) / 2) * FINE * TWIPS);
     let at = 0;
-    for (const command of w.commands) {
+    for (let i = 0; i < w.commands.length; i++) {
+      const command = w.commands[i];
       if (command === MOVE) {
         contours.push([]);
       }

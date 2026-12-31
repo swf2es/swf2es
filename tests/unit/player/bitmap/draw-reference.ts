@@ -1,7 +1,8 @@
 // A slow reference for a BitmapData drawn without a layer. Build a full
 // supersampled mask, then sample and blend a pixel at a time. Kept separate
 // from the player's scanlines, row scratch and native draw kernel.
-import { BitmapStore, over } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { over } from "../../../../packages/native/dist/render/index.js";
+import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { colorTransform } from "../../../../packages/player/dist/bitmap/ops.js";
 import type { PixelRect } from "../../../../packages/player/dist/bitmap/pixel-rect.js";
 

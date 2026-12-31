@@ -4,7 +4,7 @@
 // Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import type { Matrix } from "@swf2es/format";
 import type { DisplayObject } from "./display.js";
-import { halfEven, invert, type Rect } from "./geometry.js";
+import { halfEven, invert, newBox, type Rect } from "./geometry.js";
 
 /**
  * A matrix as Flash keeps one: a, b, c and d single floats, the
@@ -20,6 +20,9 @@ export interface TwipsMatrix {
 }
 
 const f32 = Math.fround;
+
+/** A matrix that leaves everything where it is, for others to be written into. */
+export const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
 /** `m`, in pixels, as Flash keeps it. */
 export const twipsMatrix = (m: Matrix): TwipsMatrix => ({
@@ -277,12 +280,7 @@ export function rectTwips(r: Rect, m: TwipsMatrix | null): Rect {
     };
   }
 
-  const box = {
-    xMin: Number.POSITIVE_INFINITY,
-    yMin: Number.POSITIVE_INFINITY,
-    xMax: Number.NEGATIVE_INFINITY,
-    yMax: Number.NEGATIVE_INFINITY,
-  };
+  const box = newBox();
   joinTwips(box, r, m);
   return box;
 }

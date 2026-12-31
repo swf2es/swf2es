@@ -3,6 +3,7 @@
 // slot, their frames, and its uniforms' values, as the backend's runner
 // (webgl/filters.ts) draws them. Pure, so that a frame's chains can be
 // planned all at once and their passes run in any order their slots allow.
+import { MATRIX_INTS, matrixInts } from "./color-matrix.js";
 import {
   BEVEL,
   BLUR,
@@ -13,6 +14,7 @@ import {
   type Filters,
   GLOW,
   GRADIENT,
+  pixelEdge,
   SHADER,
 } from "./filters.js";
 import {
@@ -41,18 +43,16 @@ export const HALVE_PASS = 11;
 export const BACK_PASS = 12;
 
 /**
- * How a uniform's values are set: one to four floats, an array of vec4s, a
- * 4 by 4 matrix, an array of ivec4s, a sampler, its value the texture of
- * the frame's it reads, or a sampler of a line of floats, its values, for a
- * shader that reads them at a varying index (as a uniform array read so
- * hangs some GPUs).
+ * How a uniform's values are set: one to four floats, an array of vec4s,
+ * an array of ivec4s, a sampler, its value the texture of the frame's it
+ * reads, or a sampler of a line of floats, its values, for a shader that
+ * reads them at a varying index (as a uniform array read so hangs some GPUs).
  */
 export const FLOATS = 1;
 export const VEC4S = 2;
-export const MATRIX4 = 3;
-export const IVEC4S = 4;
-export const SAMPLER = 5;
-export const FLOAT_LINE = 6;
+export const IVEC4S = 3;
+export const SAMPLER = 4;
+export const FLOAT_LINE = 5;
 
 /** A pass's blurred input (FilterPass.blurred): none read, or the pass's input itself. */
 export const NO_BLUR = -2;
@@ -265,6 +265,8 @@ export interface KernelObject {
  * and its output is drawn back over the layer's frame, each texel its
  * pixel's, which the averaging then gives back as it is. Flash filters a
  * bitmap's or the screen's pixels, a pixel covered in part once.
+ * `cutLeft` and `cutRight` are the texels the target cut off the layer's
+ * object, whose rows a colour matrix maps from their own start.
  */
 export function planChain(
   plan: FilterPlan,
@@ -277,6 +279,8 @@ export function planChain(
   links: (fragment: string) => boolean = () => true,
   object: KernelObject | null = null,
   pixel = 1,
+  cutLeft = 0,
+  cutRight = 0,
 ): void {
   plan.reset(width, height, resolution);
   let w = width;
@@ -315,6 +319,8 @@ export function planChain(
             w,
             h,
             hasTexture,
+            cutLeft / pixel / resolution,
+            cutRight / pixel / resolution,
           );
   }
 
@@ -340,6 +346,8 @@ function planFilter(
   width: number,
   height: number,
   hasTexture: (id: number) => boolean,
+  cutLeft: number,
+  cutRight: number,
 ): number {
   switch (kind) {
     case BLUR:
@@ -351,7 +359,7 @@ function planFilter(
     case GRADIENT:
       return hasTexture(texture) ? gradient(plan, v, at, texture, input, width, height) : input;
     case COLOR_MATRIX:
-      return colorMatrix(plan, v, at, end, input, width, height);
+      return colorMatrix(plan, v, at, end, input, width, height, cutLeft, cutRight);
     case CONVOLUTION:
       return convolution(plan, v, at, input, width, height);
     case DISPLACEMENT:
@@ -492,7 +500,8 @@ function gradient(
   height: number,
 ): number {
   const units = v[at + 3];
-  const texels = plan.resolution * units;
+  const res = plan.resolution;
+  const texels = res * units;
   const blurred = blurredOf(
     plan,
     input,
@@ -518,15 +527,22 @@ function gradient(
   plan.uniform(
     "uRegion",
     4,
-    v[at + 10] - v[at + 14] * units,
-    v[at + 11] - v[at + 15] * units,
-    width / plan.resolution - v[at + 12] + units + v[at + 16] * units,
-    height / plan.resolution - v[at + 13] + units + v[at + 17] * units,
+    pixelEdge((v[at + 10] - v[at + 14] * units) * res),
+    pixelEdge((v[at + 11] - v[at + 15] * units) * res),
+    pixelEdge(width + 1 + (v[at + 16] * units - v[at + 12]) * res),
+    pixelEdge(height + 1 + (v[at + 17] * units - v[at + 13]) * res),
   );
   return out;
 }
 
-/** A colour matrix over its box (filters.ts), the whole layer where its record has none. */
+/** A colour matrix's ints on their way to a plan (matrixInts). */
+const matrix = new Int32Array(MATRIX_INTS);
+
+/**
+ * A colour matrix over its box (filters.ts), the whole layer where its
+ * record has none, its rows starting and ending as far past it as the
+ * layer was cut.
+ */
 function colorMatrix(
   plan: FilterPlan,
   v: Float32Array,
@@ -535,26 +551,36 @@ function colorMatrix(
   input: number,
   width: number,
   height: number,
+  cutLeft: number,
+  cutRight: number,
 ): number {
   const boxed = end - at >= 24;
   const out = plan.slot(width, height);
   plan.pass(MATRIX_PASS, input, width, height, out, width, height);
-  plan.uniformFrom("uMatrix", MATRIX4, v, at, 16);
-  plan.uniformFrom("uOffset", FLOATS, v, at + 16, 4);
+  const left = boxed ? v[at + 20] : 0;
+  const right = width / plan.resolution - (boxed ? v[at + 22] : 0);
   plan.uniform(
     "uBox",
     4,
-    boxed ? v[at + 20] : 0,
+    left,
     boxed ? v[at + 21] : 0,
-    width / plan.resolution - (boxed ? v[at + 22] : 0),
+    right,
     height / plan.resolution - (boxed ? v[at + 23] : 0),
   );
+  const column = pixelEdge(left - cutLeft);
+  matrixInts(v, at, column, pixelEdge(right + cutRight) - column, matrix);
+  plan.uniformInts("uMatrix", matrix, 0, MATRIX_INTS);
+  plan.uniformFrom("uFloats", VEC4S, v, at, 20);
   return out;
 }
 
 /** A convolution's weights, its matrix by rows padded to the shader's line. */
 const weights = new Float32Array(CONVOLUTION_FLOATS);
 
+/**
+ * A convolution, its matrix over the input's texels: the screen's pixels,
+ * which Flash runs it over whatever the stage's scale.
+ */
 function convolution(
   plan: FilterPlan,
   v: Float32Array,
@@ -563,6 +589,7 @@ function convolution(
   width: number,
   height: number,
 ): number {
+  const res = plan.resolution;
   const columns = v[at];
   const rows = v[at + 1];
   weights.fill(0);
@@ -580,15 +607,19 @@ function convolution(
   plan.uniform(
     "uBox",
     4,
-    v[at + 11],
-    v[at + 12],
-    width / plan.resolution - v[at + 13],
-    height / plan.resolution - v[at + 14],
+    pixelEdge(v[at + 11] * res),
+    pixelEdge(v[at + 12] * res),
+    pixelEdge(width - v[at + 13] * res),
+    pixelEdge(height - v[at + 14] * res),
   );
   return out;
 }
 
-/** A displacement map: each of the object's pixels read from where its map, texture `id`, moves it. */
+/**
+ * A displacement map: each of the object's pixels read from where its map,
+ * texture `id`, moves it. As Flash runs it, at the screen's pixels, the map
+ * shown as much larger as the stage is and its moves as much longer.
+ */
 function displacement(
   plan: FilterPlan,
   v: Float32Array,
@@ -598,30 +629,31 @@ function displacement(
   width: number,
   height: number,
 ): number {
+  const res = plan.resolution;
   const out = plan.slot(width, height);
   const pass = plan.pass(DISPLACE_PASS, input, width, height, out, width, height);
   pass.texture = id;
   plan.uniformFrom("uComponentX", FLOATS, v, at, 4);
   plan.uniformFrom("uComponentY", FLOATS, v, at + 4, 4);
-  plan.uniformFrom("uScale", FLOATS, v, at + 8, 2);
+  plan.uniform("uScale", 2, v[at + 8] * res, v[at + 9] * res);
   plan.uniform("uMode", 1, v[at + 10]);
   plan.uniformFrom("uColor", FLOATS, v, at + 11, 4);
-  plan.uniformFrom("uGrow", FLOATS, v, at + 15, 2);
+  plan.uniform("uGrow", 2, pixelEdge(v[at + 15] * res), pixelEdge(v[at + 16] * res));
   plan.uniform(
     "uBox",
     4,
-    v[at + 17],
-    v[at + 18],
-    width / plan.resolution - v[at + 19] + 1,
-    height / plan.resolution - v[at + 20] + 1,
+    pixelEdge(v[at + 17] * res),
+    pixelEdge(v[at + 18] * res),
+    pixelEdge(width + 1 - v[at + 19] * res),
+    pixelEdge(height + 1 - v[at + 20] * res),
   );
   plan.uniform(
     "uMapAt",
     4,
-    v[at + 17] + v[at + 21],
-    v[at + 18] + v[at + 22],
-    v[at + 23],
-    v[at + 24],
+    pixelEdge(v[at + 17] * res) + pixelEdge(v[at + 21] * res),
+    pixelEdge(v[at + 18] * res) + pixelEdge(v[at + 22] * res),
+    v[at + 23] * res,
+    v[at + 24] * res,
   );
   return out;
 }

@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.77"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.78"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.77";
+import { configure } from "https://unpkg.com/swf2es@0.1.78";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,7 +121,7 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.77`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.78`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -485,8 +485,9 @@ await movie.load("another.swf");
 
 Events include `load`, `error`, `progress` and `fscommand`. `progress`
 is a `ProgressEvent` for the SWF's own download, with `loaded` and
-`total` bytes. `total` is 0 when the server sends no length. With Stage3D enabled,
-`stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
+`total` bytes. `total` is 0 when the server sends no length. `stagelayout`
+gives the stage's `scaleMode` and `align` in `event.detail` as a SWF with
+scripts starts and whenever they change.
 Call `movie.destroy()` when the player is no longer needed.
 
 ### Loading screen
@@ -669,7 +670,8 @@ The desktop app allows sound immediately.
 These attributes let a SWF request fullscreen from a click or key handler;
 Esc exits. AIR applications loaded with `loadAir()` need the gesture but not
 these attributes; standalone SWFs promoted to AIR still honour them.
-The SWF receives `FullScreenEvent` on entry and exit.
+The SWF receives `FullScreenEvent` on entry and exit, an AVM1 one its
+`Stage` listeners' `onFullScreen`.
 
 A page can also call `movie.requestFullscreen()` from a user gesture.
 Custom desktop hosts can supply `configure({ fullScreen })` instead.
@@ -764,7 +766,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.77";
+import { configure } from "https://unpkg.com/swf2es@0.1.78";
 
 configure({ stage3D: false });
 ```
@@ -816,7 +818,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.77/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.78/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -933,8 +935,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.77`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.77 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.78`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.78 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -992,7 +994,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -1023,7 +1025,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1061,9 +1063,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.77/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.78/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.77";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.78";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
@@ -1238,6 +1240,60 @@ hero.move(10, 0);
 const Hero = movie.getClass<{ created: number }>("game.Hero");
 ```
 
+### Start from an empty movie
+
+A page can do without a SWF file. Give `load` a size, and it plays an empty
+movie for your script to fill. Its scripting is ready without `preloadas3`
+or `preloadavm1`.
+
+```js
+import { scripting } from "@swf2es/web";
+
+const element = document.querySelector("swf2es-player");
+await element.load({ width: 760, height: 480, background: 0x203040 });
+const movie = scripting(element);
+
+const ball = movie.create("flash.display.Sprite");
+ball.graphics.beginFill(0xffcc00);
+ball.graphics.drawCircle(0, 0, 40);
+ball.graphics.endFill();
+ball.y = 240;
+movie.root.addChild(ball);
+movie.onFrame(() => {
+  ball.x = (ball.x + 4) % 760;
+});
+```
+
+Set `actionScript: 2` for [ActionScript 1 and 2](#actionscript-1-and-2)
+and their drawing methods.
+
+```js
+await element.load({ width: 760, height: 480, actionScript: 2 });
+const movie = scripting(element, "avm1");
+
+const box = movie.root.createEmptyMovieClip("box", 1);
+box.beginFill(0x3366ff);
+box.lineTo(100, 0);
+box.lineTo(100, 100);
+box.lineTo(0, 100);
+box.endFill();
+box.onRelease = movie.fn(() => {
+  box._x += 20;
+});
+```
+
+| Option | Default | What it is |
+|---|---|---|
+| `width`, `height` | required | The stage's size in pixels |
+| `frameRate` | 24 | Frames per second, below 256 |
+| `background` | `0xffffff` | The stage's colour. The element's `bgcolor` and `wmode` still apply. |
+| `actionScript` | 3 | 3, or 2 for ActionScript 1 and 2 |
+| `version` | 43, or 8 for ActionScript 2 | The SWF version, which decides some of what ActionScript does, as in Flash. ActionScript 3 needs 9 or later. |
+
+`blankSwf`, from `@swf2es/web` or `@swf2es/format`, takes the same options
+and returns the SWF's bytes. Use it to [play one in node](#play-in-node) or
+to save it as a file.
+
 ### Inspect a class or object
 
 `movie.getDefinitionNames()` lists the main movie's own definitions without
@@ -1364,10 +1420,33 @@ returns is `undefined` to ActionScript.
 
 ### Follow movie frames
 
-`movie.onFrame(fn)` calls `fn` once per movie tick after frame scripts
-and before drawing. Several ticks can share a draw. Extra frames from
+`movie.onFrame(fn)` calls `fn` once for each frame the movie plays, as the
+last step before drawing, so what it changes shows in that frame. Call the
+returned function to unsubscribe.
+
+A frame of an ActionScript 3 movie goes in this order:
+
+1. `enterFrame`, then the timers that are due
+2. `frameConstructed`, once the frame's new children are made
+3. the frame's scripts
+4. `exitFrame`
+5. your `onFrame` functions
+6. `render`, where a script called `stage.invalidate()`, then drawing
+
+`onFrame` is closest to `exitFrame`. For another point in the frame, listen
+to its event with `movie.on`:
+
+```js
+const off = movie.on(movie.root, "frameConstructed", () => {
+  // the frame's children exist, and its scripts have not run
+});
+```
+
+In ActionScript 1 and 2, `onFrame` comes after the frame's actions,
+`onEnterFrame` and the timers.
+
+Several frames can share a draw. Extra frames from
 [Smooth Animation](#smooth-animation-experimental) add no calls.
-Call the returned function to unsubscribe.
 
 In both VMs, loading another SWF or calling `destroy()` removes the
 listeners and hooks and invalidates the old references. Get fresh controls after
@@ -1809,6 +1888,20 @@ The handle has `player` and `scripting` once ready, `frames` played,
 - `fetch`, `socket`, `storage` (memory by default), `platform`,
   `quality`, `apiVersion`, `base` and `url` (the SWF's, where it is
   given as bytes) are as for `Scripting`.
+
+To run code of your own with no SWF file, give it an
+[empty movie](#start-from-an-empty-movie):
+
+```ts
+import { blankSwf } from "@swf2es/format";
+import { playInNode } from "@swf2es/player-hosts/node-play";
+
+const play = playInNode(blankSwf({ width: 760, height: 480, actionScript: 2 }), {
+  avm1(movie) {
+    movie.root.createEmptyMovieClip("hero", 1);
+  },
+});
+```
 
 `flash.system.System.totalMemory` and `totalMemoryNumber` report V8's
 heap in use and its array buffers, `freeMemory` the heap V8 holds and

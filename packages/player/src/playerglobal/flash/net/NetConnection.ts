@@ -309,9 +309,9 @@ export function netConnectionNatives(s: Scripting): avm2.Natives {
       (result) => result,
       () => ({ bytes: null, status: 0, headers: [] }),
     );
-    s.loads.trackRequest(
+    s.hostEvents.track(
       request.then((result) => {
-        s.loads.deferHostEvent(() => {
+        s.hostEvents.defer(() => {
           try {
             answered(o, remote, result.bytes, result.status);
           } finally {

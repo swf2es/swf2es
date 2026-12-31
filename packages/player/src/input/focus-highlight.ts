@@ -1,12 +1,12 @@
 // The yellow rectangle Flash draws around what the keyboard's focus is on
-// (docs/architecture/input.md, "The focus's rectangle"): the frame of its
+// (docs/architecture/input.md, "Keyboard and focus"): the frame of its
 // bounds on the stage, a button's hit area's, three screen pixels wide
 // inside them, over everything, margins and all.
 
-import { bounds, toStage } from "../display/bounds.js";
+import { bounds } from "../display/bounds.js";
 import { ButtonObject, Container, type DisplayObject, parentage } from "../display/display.js";
 import { CLEAN } from "../display/displayobject.js";
-import { concat, type Rect, transformRect } from "../display/geometry.js";
+import { concat, type Rect, toStage, transformRect } from "../display/geometry.js";
 
 /** What a view draws for the focus (RenderView.highlight): the frame's outer edges on the stage, in pixels. */
 export type FocusHighlight = Rect;

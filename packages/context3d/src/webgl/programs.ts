@@ -1,7 +1,12 @@
+// A context's programs: made, their AGAL translated and linked, and what their draws read of them;
+// and the program that copies a texture into multisampled storage.
+
 import { type SamplerSource, type ShaderSource, translateShader } from "../agal.js";
-import type { Profile } from "../backend.js";
+import type { Profile, Program3D } from "../backend.js";
 import { linkProgram as link, ShaderError } from "../device/programs.js";
 import { Context3DError } from "../errors.js";
+
+import type { WebGLContext3D } from "./context.js";
 
 export interface ProgramState {
   handle: WebGLProgram | null;
@@ -50,7 +55,7 @@ export interface CopyProgram {
   face: WebGLUniformLocation | null;
 }
 
-export function uploadProgram(
+function uploadProgram(
   gl: WebGL2RenderingContext,
   state: ProgramState,
   vertex: Uint8Array,
@@ -114,11 +119,7 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
  * derivatives: a draw found them filtering between mip levels or anisotropic, which their
  * flags said they were not (ShaderSource.level). Its uniforms start afresh, as an upload's.
  */
-export function deriveSamplers(
-  gl: WebGL2RenderingContext,
-  state: ProgramState,
-  mask: number,
-): void {
+function deriveSamplers(gl: WebGL2RenderingContext, state: ProgramState, mask: number): void {
   const agal = state.agal;
   if (!agal) {
     return;
@@ -131,6 +132,31 @@ export function deriveSamplers(
   agal.derivatives = derivatives;
   state.level &= ~mask;
   install(gl, state, agal.vertex, fs);
+}
+
+/**
+ * A program whose conditionals read samplers at level 0 alone, held to the samplers' state:
+ * one that now filters between mip levels or is anisotropic has it linked again to read
+ * them so, once, and it stays so whatever their state comes to. One that does not link so
+ * is not tried again.
+ */
+export function relinkForSamplerStates(ctx: WebGLContext3D, state: ProgramState): void {
+  let mask = 0;
+  for (let i = 0; i < state.samplers.length; i++) {
+    const slot = state.samplers[i].source.index;
+    const sampler = ctx.samplerStates[slot];
+    if (state.level & (1 << slot) && (sampler >>> 5 !== 0 || ((sampler >>> 2) & 7) > 1)) {
+      mask |= 1 << slot;
+    }
+  }
+
+  if (!mask) {
+    return;
+  }
+
+  // As an upload: the program it replaces may be the one current.
+  ctx.drawState.forget();
+  deriveSamplers(ctx.gl, state, mask);
 }
 
 /** `state` as the program of `vs` and `fs`, linked; the program it was if they do not link. */
@@ -216,6 +242,87 @@ function linkProgram(gl: WebGL2RenderingContext, vertex: string, fragment: strin
         throw new Context3DError("nativeShader", `Context3D link: ${e.log}`);
     }
   }
+}
+
+export function allocateProgram(ctx: WebGLContext3D): Program3D {
+  ctx.alive();
+  if (ctx.programs.size >= ctx.limits.maxPrograms) {
+    throw new Context3DError("limit", "Context3D experiment: program limit");
+  }
+
+  const state: ProgramState = {
+    handle: null,
+    targetY: null,
+    targetYValue: Number.NaN,
+    attributes: [],
+    attributeMask: 0,
+    vertex: [],
+    vertexBank: null,
+    outputs: 1,
+    fragment: [],
+    samplers: [],
+    samplerMask: 0,
+    samplersSet: false,
+    level: 0,
+    agal: null,
+    vertexVersions: new Float64Array(0),
+    fragmentVersions: new Float64Array(0),
+    vertexValues: new Uint32Array(0),
+    fragmentValues: new Uint32Array(0),
+    vertexVersion: -1,
+    fragmentVersion: -1,
+  };
+  const program: Program3D = {
+    get outputs() {
+      return state.outputs;
+    },
+    get attributes() {
+      return state.attributeMask;
+    },
+    upload: (vertex, fragment) => {
+      ctx.alive();
+      ctx.program(program);
+      ctx.drawState.forget();
+      uploadProgram(ctx.gl, state, vertex, fragment, ctx.profile);
+
+      if (ctx.selected === program) {
+        ctx.setProgram(program);
+      }
+    },
+    dispose: () => {
+      if (!ctx.programs.delete(program)) {
+        return;
+      }
+
+      // WebGL keeps a deleted program alive while it is still current.
+      ctx.drawState.forget();
+      if (ctx.gl.getParameter(ctx.gl.CURRENT_PROGRAM) === state.handle) {
+        ctx.gl.useProgram(null);
+      }
+
+      ctx.gl.deleteProgram(state.handle);
+      state.handle = null;
+      state.targetY = null;
+      state.attributes.length = 0;
+      state.attributeMask = 0;
+      state.vertex.length = 0;
+      state.vertexBank = null;
+      state.fragment.length = 0;
+      state.samplers.length = 0;
+      state.samplerMask = 0;
+      state.level = 0;
+      state.agal = null;
+      state.vertexVersions = new Float64Array(0);
+      state.fragmentVersions = new Float64Array(0);
+      state.vertexValues = new Uint32Array(0);
+      state.fragmentValues = new Uint32Array(0);
+      if (ctx.selected === program) {
+        ctx.selected = null;
+      }
+    },
+  };
+  ctx.programs.set(program, state);
+  return program;
 }
 
 export function createCopyProgram(gl: WebGL2RenderingContext, cube: boolean): CopyProgram {

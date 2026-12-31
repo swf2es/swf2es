@@ -48,17 +48,15 @@ function storage(owned: Owned) {
     buffers: { size: number };
     programs: { size: number };
     textures: { size: number };
-    bufferBytes: number;
-    textureBytes: number;
-    targetDepthBytes: number;
+    allocated: { bufferBytes: number; textureBytes: number; targetDepthBytes: number };
   };
   return {
     buffers: c.buffers.size,
     programs: c.programs.size,
     textures: c.textures.size,
-    bufferBytes: c.bufferBytes,
-    textureBytes: c.textureBytes,
-    targetDepthBytes: c.targetDepthBytes,
+    bufferBytes: c.allocated.bufferBytes,
+    textureBytes: c.allocated.textureBytes,
+    targetDepthBytes: c.allocated.targetDepthBytes,
     handles: owned.live.size,
     created: owned.created,
   };

@@ -74,16 +74,12 @@ export type CopyOp =
       tables: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array];
     }
   | {
-      op: "bitmapMatrix";
+      op: "matrix";
       sourceTransparent: boolean;
       matrix: readonly number[];
-      empty: number;
-    }
-  | {
-      op: "matrix";
-      matrix: readonly number[];
-      near: PixelRegion | null;
-      empty: number;
+      /** Where the region starts across what is filtered, and how wide that is: the region alone by default. */
+      column?: number;
+      columns?: number;
     };
 
 // Enough for a pair of tile sheets and the scratch they share. Keep
@@ -422,30 +418,17 @@ export function copyRows(
         ok = wasm.palettePixels(at);
         break;
       }
-      case "bitmapMatrix":
-      case "matrix": {
-        // Only a display layer takes the clear colour outside its content.
-        const layer = op.op === "matrix";
-        if (layer) {
-          const near = op.near;
-          params.setInt32(32, sx, true);
-          params.setInt32(36, sy0, true);
-          params.setInt32(40, near?.x ?? 0, true);
-          params.setInt32(44, near?.y ?? 0, true);
-          params.setUint32(48, near?.width ?? 0, true);
-          params.setUint32(52, near?.height ?? 0, true);
-        }
-
-        params.setUint32(56, op.empty >>> 0, true);
-        params.setUint32(60, layer ? 0 : op.sourceTransparent ? 2 : 1, true);
+      case "matrix":
+        params.setUint32(32, op.column ?? 0, true);
+        params.setUint32(36, op.columns ?? w, true);
+        params.setUint32(40, op.sourceTransparent ? 1 : 0, true);
+        params.setUint32(44, 0, true);
         for (let k = 0; k < 20; k++) {
-          const v = op.matrix[k];
-          params.setFloat64(64 + k * 8, layer ? v : Math.fround(v || 0), true);
+          params.setFloat64(48 + k * 8, Math.fround(op.matrix[k] || 0), true);
         }
 
         ok = wasm.matrixPixels(at);
         break;
-      }
     }
 
     if (!ok) {

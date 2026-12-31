@@ -1,13 +1,17 @@
 // flash.net.Socket: DataInput/DataOutput over a host-provided TCP transport.
 import { avm2 } from "@swf2es/runtime";
-import type { As3, As3Classes } from "../../../as3/types.js";
+import type { As3 } from "../../../as3/types.js";
 import type { Scripting } from "../../../scripting.js";
+import {
+  type ByteArrayMethod,
+  registerDataInput,
+  registerDataOutput,
+} from "../utils/data-streams.js";
 import type { SocketConnections } from "./socket-connections.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
 type ByteArray = As3<"flash.utils::ByteArray">;
-type ByteArrayMethod = avm2.MethodName<As3Classes["flash.utils::ByteArray"]>;
 
 export function socketNatives(s: Scripting, sockets: SocketConnections): avm2.Natives {
   const natives: avm2.Natives = {};
@@ -24,7 +28,6 @@ export function socketNatives(s: Scripting, sockets: SocketConnections): avm2.Na
 
     return c;
   };
-  // The arguments go to the buffer's method as the socket's were given, which it checks.
   const input = (o: AsObject, method: ByteArrayMethod, ...args: Value[]): Value =>
     s.rt.callProp(active(o).input as ByteArray, method, ...(args as never));
   const output = (o: AsObject, method: ByteArrayMethod, ...args: Value[]): Value =>
@@ -128,84 +131,8 @@ export function socketNatives(s: Scripting, sockets: SocketConnections): avm2.Na
       }
     }
 
-    readBytes(bytes: Value, offset: Value, length: Value): void {
-      input(this, "readBytes", bytes, offset, length);
-    }
-    readBoolean(): Value {
-      return input(this, "readBoolean");
-    }
-    readByte(): Value {
-      return input(this, "readByte");
-    }
-    readUnsignedByte(): Value {
-      return input(this, "readUnsignedByte");
-    }
-    readShort(): Value {
-      return input(this, "readShort");
-    }
-    readUnsignedShort(): Value {
-      return input(this, "readUnsignedShort");
-    }
-    readInt(): Value {
-      return input(this, "readInt");
-    }
-    readUnsignedInt(): Value {
-      return input(this, "readUnsignedInt");
-    }
-    readFloat(): Value {
-      return input(this, "readFloat");
-    }
-    readDouble(): Value {
-      return input(this, "readDouble");
-    }
-    readUTF(): Value {
-      return input(this, "readUTF");
-    }
-    readUTFBytes(length: Value): Value {
-      return input(this, "readUTFBytes", length);
-    }
     readMultiByte(length: Value, charset: Value): Value {
       return input(this, "readMultiByte", length, charset);
-    }
-    readObject(): Value {
-      return input(this, "readObject");
-    }
-
-    writeBytes(bytes: Value, offset: Value, length: Value): void {
-      output(this, "writeBytes", bytes, offset, length);
-    }
-    writeBoolean(value: Value): void {
-      output(this, "writeBoolean", value);
-    }
-    writeByte(value: Value): void {
-      output(this, "writeByte", value);
-    }
-    writeShort(value: Value): void {
-      output(this, "writeShort", value);
-    }
-    writeInt(value: Value): void {
-      output(this, "writeInt", value);
-    }
-    writeUnsignedInt(value: Value): void {
-      output(this, "writeUnsignedInt", value);
-    }
-    writeFloat(value: Value): void {
-      output(this, "writeFloat", value);
-    }
-    writeDouble(value: Value): void {
-      output(this, "writeDouble", value);
-    }
-    writeMultiByte(value: Value, charset: Value): void {
-      output(this, "writeMultiByte", value, charset);
-    }
-    writeUTF(value: Value): void {
-      output(this, "writeUTF", value);
-    }
-    writeUTFBytes(value: Value): void {
-      output(this, "writeUTFBytes", value);
-    }
-    writeObject(value: Value): void {
-      output(this, "writeObject", value);
     }
 
     get objectEncoding(): Value {
@@ -230,5 +157,7 @@ export function socketNatives(s: Scripting, sockets: SocketConnections): avm2.Na
   }
 
   avm2.registerNativeClass(natives, "flash.net::Socket", SocketNatives);
+  registerDataInput(natives, "flash.net::Socket", input);
+  registerDataOutput(natives, "flash.net::Socket", output);
   return natives;
 }

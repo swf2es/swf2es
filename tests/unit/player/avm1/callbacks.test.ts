@@ -1,4 +1,4 @@
-// What the callbacks that come between frames remove (avm1/avm1.ts'
+// What the callbacks that come between frames remove (avm1/callbacks.ts'
 // `unqueued`), each measured alone in Flash Player 32's projector, driven
 // over VNC, or in adl: a clip with an onUnload that a timer's, LoadVars' or
 // a listener's code removes is there until the code returns, then gone, and

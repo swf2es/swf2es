@@ -8,7 +8,6 @@
 // moves, drags while the button is down, a press, and a release or a
 // release outside.
 import { ClipEvent } from "@swf2es/format";
-import { clippedAt, hitsOwnPoint, hitsPoint, probeAt, toStage } from "../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
@@ -18,8 +17,12 @@ import {
   parentage,
   TextObject,
 } from "../display/display.js";
-import { apply, invert } from "../display/geometry.js";
+import { apply, invert, toStage } from "../display/geometry.js";
+import { clippedAt } from "../display/mask-hits.js";
 import { pictureDrawn } from "../display/picture.js";
+import { hitsOwnPoint, pointerHits } from "../display/pointer-hits.js";
+import { probeAt } from "../display/probe.js";
+import { hitsPoint } from "../display/shape-hits.js";
 import { type Drag, dragTo } from "../input/drag.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
@@ -613,10 +616,10 @@ export class Avm1Pointer implements Pointer {
    * all, and a hidden clip only those of the pointer leaving it, its roll
    * out, drag out and release outside, as Flash Player 32 sends them
    * where Ruffle's filter_clip_event sends the last alone; one disabled
-   * gets none, a button going up unless the event is to over, and the
-   * pointer letting go of it, so that enabled again under the pointer it
-   * gets its roll over (Avm1Button's). Then the cursor follows what is
-   * under it.
+   * gets none, a button going up whatever the event, a clip staying on its
+   * frame (Flash Player 32), and the pointer letting go of it, so that
+   * enabled again under the pointer it gets its roll over (Avm1Button's).
+   * Then the cursor follows what is under it.
    */
   private send(events: ButtonEvent[], now = true): void {
     const kept: ButtonEvent[] = [];
@@ -628,10 +631,7 @@ export class Avm1Pointer implements Pointer {
       }
 
       if (!this.avm1.input.flag(d, "enabled")) {
-        if (button) {
-          this.letGo(button, e);
-        }
-
+        this.letGo(d);
         continue;
       }
 
@@ -646,21 +646,20 @@ export class Avm1Pointer implements Pointer {
     this.updateCursor();
   }
 
-  /** A disabled button let go of, up unless the event would show it over. */
-  private letGo(button: ButtonObject, e: number): void {
-    if (this.hover === button) {
+  /** A disabled button or clip let go of, the button up. */
+  private letGo(d: DisplayObject): void {
+    if (this.hover === d) {
       this.hover = null;
       this.hoverAt = null;
     }
 
-    if (this.pressed === button) {
+    if (this.pressed === d) {
       this.pressed = null;
       this.pressedAt = null;
     }
 
-    const over = e === ClipEvent.rollOver || e === ClipEvent.release || e === ClipEvent.dragOut;
-    if (!over && button.state !== "up") {
-      button.setState("up", false);
+    if (d instanceof ButtonObject && d.state !== "up") {
+      d.setState("up", false);
       this.redraws++;
     }
   }
@@ -685,7 +684,7 @@ export class Avm1Pointer implements Pointer {
       d = d.parent;
     }
 
-    return d === null || this.avm1.levelOf(d) !== null ? null : d;
+    return d === null || this.avm1.levels.levelOf(d) !== null ? null : d;
   }
 
   /** Whether this movie has a button or a clip in button mode under the host's pointer, not a field. */
@@ -769,7 +768,7 @@ export class Avm1Pointer implements Pointer {
       area.parent = d;
       parentage.changes++;
       try {
-        const hit = hitsPoint(area, x, y, true, this.stage, this.avm1.quality, "all");
+        const hit = pointerHits(area, x, y, this.stage, this.avm1.quality, "all");
         return hit && (mode === "content" || !this.clipped(d, x, y)) ? d : null;
       } finally {
         area.parent = parent;
@@ -790,7 +789,7 @@ export class Avm1Pointer implements Pointer {
     if (mode !== "wheel" && !drawing && this.avm1.input.buttonMode(d)) {
       const area = this.avm1.input.hitArea(d);
       const { quality } = this.avm1;
-      const hit = hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "area" : "shown");
+      const hit = pointerHits(area ?? d, x, y, this.stage, quality, area ? "area" : "shown");
       if (hit && !this.clipped(d, x, y)) {
         return d;
       }
@@ -870,7 +869,7 @@ export class Avm1Pointer implements Pointer {
       d.visible &&
       d.clipDepth === 0 &&
       !d.maskOf &&
-      hitsPoint(d, x, y, true, this.stage, this.avm1.quality, "shown")
+      pointerHits(d, x, y, this.stage, this.avm1.quality, "shown")
     );
   }
 

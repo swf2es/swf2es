@@ -15,7 +15,7 @@ import {
   scriptWork,
 } from "./displayobject.js";
 import { sameLinear } from "./geometry.js";
-import { construct, displayFor } from "./instantiate.js";
+import { construct, displayFor, isDisplayCharacter } from "./instantiate.js";
 import {
   ACTIONS,
   EMPTY_STORE,
@@ -27,7 +27,14 @@ import {
 } from "./places.js";
 import { cached, ShapeObject, StaleCache } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
-import type { Character, DisplayCharacter, Library, ShapeCharacter, Timeline } from "./timeline.js";
+import type {
+  Character,
+  DisplayCharacter,
+  Library,
+  ShapeCharacter,
+  Timeline,
+  TimelineActions,
+} from "./timeline.js";
 import { VideoObject } from "./videoobject.js";
 
 /**
@@ -119,6 +126,7 @@ function replaceOnRewind(
   character: Character | undefined,
   places: Places,
   i: number,
+  avm1: TimelineActions | null | undefined,
 ): void {
   const { character: was, ratio } = existing;
   const before = existing[LOCAL_MATRIX];
@@ -127,6 +135,7 @@ function replaceOnRewind(
   }
 
   existing.applyPlace(places, i);
+  avm1?.rewound(existing, places, i);
   if (!(existing instanceof ShapeObject || existing instanceof StaticTextObject)) {
     return;
   }
@@ -174,7 +183,7 @@ export class MovieClip extends Container {
   declare library: Library;
   /**
    * In an AVM1 movie, its latest frame entry, which its queued blocks are
-   * of (avm1/avm1.ts); 0 before.
+   * of (avm1/events.ts); 0 before.
    */
   avm1Entry = 0;
   private frame = 0;
@@ -540,13 +549,7 @@ export class MovieClip extends Container {
         }
       }
 
-      if (
-        !character ||
-        character.type === "binary" ||
-        character.type === "font" ||
-        character.type === "fontCff" ||
-        character.type === "sound"
-      ) {
+      if (!isDisplayCharacter(character)) {
         existing?.applyPlace(places, place);
         continue;
       }
@@ -854,7 +857,7 @@ export class MovieClip extends Container {
       const id = place >= 0 ? scratch.character(place) : -1;
       if (existing && kept.has(depth) && place >= 0) {
         const character = id < 0 ? undefined : this.library.characters.get(id);
-        replaceOnRewind(existing, character, scratch, place);
+        replaceOnRewind(existing, character, scratch, place, this.library.avm1);
         continue;
       }
 
@@ -867,13 +870,7 @@ export class MovieClip extends Container {
       }
 
       const character = id < 0 ? null : this.library.characters.get(id);
-      if (
-        !character ||
-        character.type === "binary" ||
-        character.type === "font" ||
-        character.type === "fontCff" ||
-        character.type === "sound"
-      ) {
+      if (!isDisplayCharacter(character)) {
         existing?.applyPlace(scratch, place);
         continue;
       }
@@ -895,12 +892,13 @@ export class MovieClip extends Container {
       ) {
         scratch.unnamed(place);
         existing.applyPlace(scratch, place);
+        this.library.avm1.rewound(existing, scratch, place);
         continue;
       }
 
       const same = existing?.character === character;
       if (existing && rewind && same) {
-        replaceOnRewind(existing, character, scratch, place);
+        replaceOnRewind(existing, character, scratch, place, this.library.avm1);
         continue;
       }
 
@@ -1188,17 +1186,6 @@ function namesOf(importer: Library, id: number, named: boolean, depth = 0): numb
   }
 
   return count;
-}
-
-/** Whether a place of `character` makes a display object: data, a font or a sound, none. */
-function isDisplayCharacter(character: Character | undefined): character is DisplayCharacter {
-  return (
-    !!character &&
-    character.type !== "binary" &&
-    character.type !== "font" &&
-    character.type !== "fontCff" &&
-    character.type !== "sound"
-  );
 }
 
 /** The timeline depth AVM1's depths count from: a script's depths are from it, the timeline's below it. */

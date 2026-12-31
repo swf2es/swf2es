@@ -2,15 +2,26 @@
 // AVM1's hitTest: by the upright box on the stage around all an object
 // holds (docs/architecture/rendering.md, "Bounds and hit tests").
 import type { Matrix } from "@swf2es/format";
-import { cutToTwips, hitsPoint, joinHeld, newBox, shownBounds, sizeOf, toStage } from "./bounds.js";
 import { BitmapObject, Container, type DisplayObject, parentage, pickWork } from "./display.js";
-import { contains, overlaps, type Rect, transformRect, union } from "./geometry.js";
+import {
+  contains,
+  newBox,
+  overlaps,
+  type Rect,
+  sizeOf,
+  toStage,
+  transformRect,
+  union,
+} from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
 import { pictures } from "./picture.js";
+import { joinHeld, shownBounds } from "./reported-bounds.js";
+import { cutToTwips, hitsPoint } from "./shape-hits.js";
 import { testChecks } from "./test-bounds.js";
 import {
   isIdentity,
   joinTwips,
+  newMatrix,
   rectTwips,
   type TwipsMatrix,
   toStageQuartersInto,
@@ -172,8 +183,6 @@ const boxOf = (d: DisplayObject, stage: DisplayObject | null, whole: boolean): S
 
 /** Flash's Bitmap, of whatever SWF, goes by the renderer's whole pixels; what holds one by its own SWF. */
 const inWhole = (d: DisplayObject, whole: boolean): boolean => whole || d instanceof BitmapObject;
-
-const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
 function emptied(box: Rect): void {
   box.xMin = Number.POSITIVE_INFINITY;

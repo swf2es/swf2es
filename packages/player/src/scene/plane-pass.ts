@@ -186,6 +186,7 @@ function drawPlaneContent(
   view.resolution = 1;
   view.screenScale = 1;
   view.drawRoot = o;
+  view.bitmapRule = null;
   // Its scroll's rectangle at its bitmap's origin, as its bounds have it.
   const m = { a: texels, b: 0, c: 0, d: texels, tx: -left * texels, ty: -top * texels };
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;

@@ -547,7 +547,7 @@ export class DisplayObject {
   object: avm2.AsObject | null = null;
   /** A placed AMF3 value, consumed when the timeline constructs the object. */
   metaData: Uint8Array | null = null;
-  /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/avm1.ts); null otherwise. */
+  /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/faces.ts); null otherwise. */
   avm1: avm1.Avm1Object | null = null;
   /**
    * The root of an AVM1 movie, the main SWF's, a level's or one an AS3
@@ -1311,7 +1311,7 @@ export class DisplayObject {
     const name = places.name(i);
     if (name !== null && (this.parent === null || this.parent.library?.avm1)) {
       if (name !== this.name && this.parent !== null) {
-        // What is at a path is another object from now on (avm1/globals/MovieClip.ts).
+        // What is at a path is another object from now on (avm1/clip-native.ts).
         parentage.changes++;
       }
 
@@ -1362,7 +1362,7 @@ export class DisplayObject {
    * cacheAsBitmap, an opaque background; to one a script `transformed`, its
    * clip depth and cacheAsBitmap alone.
    */
-  private applyRare(places: Places, i: number, transformed: boolean): void {
+  applyRare(places: Places, i: number, transformed: boolean): void {
     const cacheAsBitmap = places.cacheAsBitmap(i);
     if (cacheAsBitmap !== null) {
       this.setCachedAsBitmap(cacheAsBitmap);
@@ -1450,6 +1450,30 @@ export function takeScrolls(set: Set<DisplayObject>): void {
   }
 
   set.clear();
+}
+
+/**
+ * BitmapData.draw takes `drawn`: the scrollRects set since the last render
+ * take effect as in one, but only in the tree it is in, all of the stage
+ * where it is on it (Flash Player 32).
+ */
+export function takeScrollsWith(set: Set<DisplayObject>, drawn: DisplayObject): void {
+  if (set.size === 0) {
+    return;
+  }
+
+  let top = drawn;
+  while (top.parent) {
+    top = top.parent;
+  }
+
+  for (const d of set) {
+    if (top.encloses(d)) {
+      d.scroll = d.scrollRect;
+      d.invalidate(TRANSFORM);
+      set.delete(d);
+    }
+  }
 }
 
 /** The root `d` is under, or is: the nearest display object up from it that carries a LoaderInfo; null under none, as for one a script made and did not add. */

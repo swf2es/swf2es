@@ -582,6 +582,13 @@ of its own.
 - A chain of `if`/`else if` that only compares one value with constants is
   a `switch` (cases that share a body stack their labels); keep `if`s where
   any branch tests something else.
+- In code that runs each frame, draw, pixel or vertex, loop over typed arrays
+  and arrays of numbers with an indexed `for`, and copy in bulk with `set`,
+  `slice` or a typed array's constructor, not `for...of`, `forEach`,
+  `Array.from` or a spread: an iterator is slower there and may box each number.
+  Such code makes no arrays only to loop over them, and no strings as keys
+  of our own caches. Elsewhere, and over lists of objects, `for...of` is
+  fine: indexing those was measured twice and gained nothing.
 - Separate logical steps inside a function with a blank line (after guard
   clauses, around loops, before the final `return`). Biome cannot enforce
   this, so keep it by hand.

@@ -8,12 +8,10 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
-import {
-  Avm1,
-  type Avm1Options,
-  avm1LabelFrame,
-} from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import { asciiLower } from "../../../../packages/player/dist/avm1/paths.js";
+import { avm1LabelFrame } from "../../../../packages/player/dist/avm1/timelines.js";
 import type { FrameName, Timeline } from "../../../../packages/player/dist/display/timeline.js";
 import { platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../packages/player/dist/player.js";
@@ -155,7 +153,7 @@ trace(System.useCodepage + " " + System.exactSettings);`,
       `${platform.os}|${platform.playerType}|${platform.language}`,
       "true",
       "number true",
-      "IME,security,useCodepage,exactSettings,capabilities",
+      "IME,setClipboard,security,useCodepage,exactSettings,capabilities",
       "34",
       "x",
       `true ${version >= 7 ? "function" : "undefined"} remote`,
@@ -225,6 +223,46 @@ trace($version != child.$version);
 `);
   assert.deepEqual(take(played), ["undefined", "true", "false", "child", "true", "true"]);
   played.player.destroy();
+});
+
+test("a set in a with goes past an object that only inherits a value of the name", async () => {
+  // As Flash Player 32's projector traced it, at SWF 5 to 9.
+  for (const version of [6, 8, 9]) {
+    const played = await playNet(
+      `createEmptyMovieClip("c", 1);
+c.createEmptyMovieClip("kid", 1);
+with (c) { enabled = false; kid = 5; gotoAndStop = 4; _x = 7; }
+trace(c.enabled + " " + _root.enabled + " " + typeof(c.kid) + " " + _root.kid);
+trace(typeof(c.gotoAndStop) + " " + typeof(_root.gotoAndStop) + " " + c._x + " " + _x);
+P = function () {};
+P.prototype.kept = 1;
+P.prototype.addProperty("made", function () { return "got " + this.m; }, function (v) { this.m = v; });
+o = new P();
+o.own = 1;
+with (o) { kept = 5; made = 5; own = 5; }
+trace(o.kept + " " + _root.kept + " " + o.made + " " + o.own);
+with (o) { kept += 2; }
+trace(o.kept + " " + _root.kept);
+with (o) { with (c) { own = 9; } }
+trace(o.own);
+function f() {
+  var enabled = 1;
+  with (c) { enabled = 2; }
+  trace(c.enabled + " " + enabled + " " + _root.enabled);
+}
+f();`,
+      {},
+      version,
+    );
+    assert.deepEqual(take(played), [
+      "true false movieclip 5",
+      "function number 7 0",
+      "1 5 got 5 5",
+      "1 3",
+      "9",
+      "true 2 false",
+    ]);
+  }
 });
 
 test("a tellTarget in or right after a with is the target from there on", async () => {
@@ -904,7 +942,7 @@ test("gotos that go back and forth in a frame keep no more than a few thousand o
   const { lines, avm1 } = await play(swf, 1);
 
   assert.deepEqual(lines, ["20000"]);
-  assert.ok((avm1 as unknown as { clips: unknown[] }).clips.length < 10000);
+  assert.ok(avm1.clips.list.length < 10000);
 });
 
 test("a clip the timeline removes, and its AVM1 object, are collected where no script keeps them", async () => {
@@ -1085,7 +1123,7 @@ test("a frame clock that stands still moves for a script waiting on getTimer", a
   assert.deepEqual(lines, ["true"]);
 });
 
-test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the first keyPress, and Key keeps its state", async () => {
+test("a key goes to the clips' keyDown, the newest first, then Key's listeners, then the first keyPress, and Key keeps its state", async () => {
   const keyDown = 1 << 6;
   const keyPress = 1 << 17;
   const traced = (source: string) => [...script(source, 6)(flashAssembler()).end().bytes()];
@@ -1106,6 +1144,7 @@ test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the 
         character: 1,
         name: "b",
         clipActions: w.clipActions(6, [
+          { events: keyDown, actions: traced(`trace("keyDown b");`) },
           { events: keyPress, key: 65, actions: traced(`trace("keyPress b");`) },
         ]),
       }),
@@ -1125,9 +1164,11 @@ test("a key goes to the clips' keyDown as drawn, then Key's listeners, then the 
   keyboard.handle("up", { keyCode: 65, charCode: 65 });
 
   assert.deepEqual(lines, [
+    "keyDown b",
     "keyDown a 65",
     "listener true 65",
     "keyPress a",
+    "keyDown b",
     "keyDown a 65",
     "listener true 65",
     "keyPress a",

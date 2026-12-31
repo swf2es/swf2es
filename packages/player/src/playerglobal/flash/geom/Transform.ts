@@ -6,7 +6,8 @@
 import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { coefficient } from "../../../bitmap/ops.js";
-import { bounds, boxIn, ownTwips, pixelBox } from "../../../display/bounds.js";
+import { bounds } from "../../../display/bounds.js";
+import { IDENTITY_COLOR } from "../../../display/color.js";
 import { Container, type DisplayObject, TRANSFORM } from "../../../display/display.js";
 import { concat } from "../../../display/geometry.js";
 import {
@@ -16,6 +17,8 @@ import {
   multiply3D,
   type Raw,
 } from "../../../display/matrix3d.js";
+import { ownTwips } from "../../../display/reported-bounds.js";
+import { boxIn, pixelBox } from "../../../display/target-bounds.js";
 import { unitsAt, unitsMatrix } from "../../../display/twips.js";
 import type { Scripting } from "../../../scripting.js";
 import { alwaysProjects, projectionFrom, projectionObject } from "./PerspectiveProjection.js";
@@ -38,19 +41,9 @@ type Color = Record<(typeof COLOR)[number][0], number>;
 // Made once: a script reads and writes a transform on every frame.
 const MATRIX_NAMES = MATRIX.map((k) => avm2.qname(avm2.publicNs, k));
 const COLOR_NAMES = COLOR.map(([, name]) => avm2.qname(avm2.publicNs, name));
-const IDENTITY_COLOR: Color = {
-  rMul: 1,
-  gMul: 1,
-  bMul: 1,
-  aMul: 1,
-  rAdd: 0,
-  gAdd: 0,
-  bAdd: 0,
-  aAdd: 0,
-};
 
 /** A new flash.geom.Matrix of `m`. */
-function matrixObject(s: Scripting, m: Linear): AsObject {
+export function matrixObject(s: Scripting, m: Linear): AsObject {
   return s.rt.construct(
     s.rt.classNamed("flash.geom::Matrix"),
     m.a,

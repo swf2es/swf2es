@@ -5,7 +5,6 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 import {
-  availableLocales,
   currencyOf,
   ILLEGAL_ARGUMENT_ERROR,
   type Locale,
@@ -13,12 +12,10 @@ import {
   nonNull,
   PARSE_ERROR,
   resolveLocale,
-  UNSUPPORTED_ERROR,
 } from "./locale.js";
-import { digit, NumberSettings, partsPattern } from "./NumberFormatter.js";
+import { digit, NumberSettings, partsPattern, registerNumberSettings } from "./NumberFormatter.js";
 
 type AsObject = avm2.AsObject;
-type Value = avm2.Value;
 
 // Windows' positive and negative currency formats: "$" the currency, "-" the negative symbol, "n" the number.
 const POSITIVE = ["$n", "n$", "$ n", "n $"];
@@ -189,26 +186,10 @@ export function currencyFormatterNatives(s: Scripting): avm2.Natives {
   class CurrencyFormatterNatives {
     declare $settings: CurrencySettings;
 
-    static getAvailableLocaleIDNames(): Value {
-      return availableLocales(s);
-    }
-
     "flash.globalization:CurrencyFormatter::ctor"(name: string | null): void {
       this.$settings = new CurrencySettings(
         resolveLocale(s, nonNull(s, name, "requestedLocaleIDName")),
       );
-    }
-
-    get lastOperationStatus(): string {
-      return settings(this).status;
-    }
-
-    get requestedLocaleIDName(): string {
-      return settings(this).locale.requested;
-    }
-
-    get actualLocaleIDName(): string {
-      return settings(this).locale.actual;
     }
 
     get currencyISOCode(): string {
@@ -259,64 +240,6 @@ export function currencyFormatterNatives(s: Scripting): avm2.Natives {
       ) as AsObject;
     }
 
-    get fractionalDigits(): number {
-      return settings(this).fractionalDigits;
-    }
-
-    set fractionalDigits(n: number) {
-      settings(this).setFractionalDigits(n);
-    }
-
-    get useGrouping(): boolean {
-      return settings(this).useGrouping;
-    }
-
-    set useGrouping(v: boolean) {
-      settings(this).set("useGrouping", v);
-    }
-
-    get groupingPattern(): string {
-      return settings(this).groupingPattern;
-    }
-
-    set groupingPattern(v: string | null) {
-      settings(this).setGroupingPattern(nonNull(s, v, "value"));
-    }
-
-    get digitsType(): number {
-      return settings(this).digitsType;
-    }
-
-    set digitsType(v: number) {
-      settings(this).setDigitsType(v);
-    }
-
-    get decimalSeparator(): string {
-      return settings(this).decimalSeparator;
-    }
-
-    set decimalSeparator(v: string | null) {
-      settings(this).setDecimalSeparator(nonNull(s, v, "value"));
-    }
-
-    get groupingSeparator(): string {
-      return settings(this).groupingSeparator;
-    }
-
-    set groupingSeparator(v: string | null) {
-      settings(this).setGroupingSeparator(nonNull(s, v, "value"));
-    }
-
-    get negativeSymbol(): string {
-      return settings(this).negativeSymbol;
-    }
-
-    // Windows keeps the locale's.
-    set negativeSymbol(v: string | null) {
-      nonNull(s, v, "value");
-      settings(this).status = UNSUPPORTED_ERROR;
-    }
-
     get negativeCurrencyFormat(): number {
       return settings(this).negativeCurrencyFormat;
     }
@@ -338,22 +261,6 @@ export function currencyFormatterNatives(s: Scripting): avm2.Natives {
         f.positiveFormat = n;
       }
     }
-
-    get leadingZero(): boolean {
-      return settings(this).leadingZero;
-    }
-
-    set leadingZero(v: boolean) {
-      settings(this).set("leadingZero", v);
-    }
-
-    get trailingZeros(): boolean {
-      return settings(this).trailingZeros;
-    }
-
-    set trailingZeros(v: boolean) {
-      settings(this).set("trailingZeros", v);
-    }
   }
 
   avm2.registerNativeClass(
@@ -361,5 +268,6 @@ export function currencyFormatterNatives(s: Scripting): avm2.Natives {
     "flash.globalization::CurrencyFormatter",
     CurrencyFormatterNatives,
   );
+  registerNumberSettings(natives, "flash.globalization::CurrencyFormatter", s);
   return natives;
 }

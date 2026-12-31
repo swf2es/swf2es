@@ -10,9 +10,9 @@ import { CONTENT, type DisplayObject, TextObject } from "../../display/display.j
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
 import type { Builtins } from "../builtins.js";
+import { scriptDepth } from "../depths.js";
 import { fillPrototype } from "../prototypes.js";
 import { filtersProperty } from "./filters.js";
-import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
 import { formatOf, newTextFormat, type TextFormatHost } from "./TextFormat.js";
 import type { SwfHost } from "./touch.js";
@@ -207,7 +207,8 @@ export function htmlTextOf(field: TextObject): string {
     return field.model.visibleText;
   }
 
-  return field.htmlSource ?? field.model.toHtml();
+  const styled = stateOf(field).styleSheet !== undefined;
+  return (styled ? field.htmlSource : null) ?? field.model.toHtml();
 }
 
 /** An index as Flash Player 32 takes one: wrapped to a signed 32 bits, a negative one before the text. */
@@ -700,19 +701,17 @@ function fieldProperties(realm: avm1.Realm, host: TextFieldHost, proto: Obj): vo
     },
   );
   // Any object but a clip, and nothing for anything else (Ruffle, whose clips are values of
-  // their own). The HTML a sheet styled is styled again by a new one, and forgotten with
-  // none (Ruffle's set_style_sheet).
+  // their own). The HTML a sheet styled, or what the first one found, is kept with none and
+  // styled again by a new one, in place of what was set since (Flash Player 32).
   property(
     "styleSheet",
     (field) => stateOf(field).styleSheet,
     (field, value) => {
       const sheet = value instanceof avm1.Avm1Object && value.typeOf() !== "movieclip";
       stateOf(field).styleSheet = sheet ? value : undefined;
-      if (stateOf(field).styleSheet === undefined) {
-        field.htmlSource = null;
-      } else if (field.htmlSource !== null) {
+      if (sheet) {
         resetHtmlFormat(field);
-        parseHtml(field, field.htmlSource);
+        parseHtml(field, field.htmlSource ?? field.model.toHtml());
       }
 
       changed(field);
