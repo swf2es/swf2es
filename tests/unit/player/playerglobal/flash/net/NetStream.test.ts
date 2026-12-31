@@ -131,7 +131,8 @@ var none:NetStream = new NetStream(nc); none.play("none.flv");`,
 fails("no connection", function():void { new NetStream(null); });
 fails("not connected", function():void { new NetStream(nc); });
 nc.connect(null); var ns:NetStream = new NetStream(nc);
-fails("no client", function():void { ns.client = null; });
+for each (var c:* in [null, undefined, 3, true, "abc"]) { fails("client " + c, function():void { ns.client = c; }); }
+ns.client = Sprite; log(ns.client);
 fails("no name", function():void { ns.play(); });
 fails("undefined", function():void { ns.play(undefined); });
 fails("true", function():void { ns.play(true); });
@@ -410,7 +411,10 @@ test("what a stream refuses, and what it says before it plays", { skip }, async 
   assert.deepEqual(bare(lines), [
     "no connection TypeError: Error #2007: Parameter connection must be non-null.",
     "not connected ArgumentError: Error #2126: NetConnection object must be connected.",
-    "no client TypeError: Error #2004: One of the parameters is invalid.",
+    ...["null", "undefined", "3", "true", "abc"].map(
+      (client) => `client ${client} TypeError: Error #2004: One of the parameters is invalid.`,
+    ),
+    "[class Sprite]",
     "no name ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
     "undefined went well",
     "true went well",

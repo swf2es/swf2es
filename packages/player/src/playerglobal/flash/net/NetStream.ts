@@ -282,7 +282,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
 
     set client(value: Value) {
-      if (value === null || value === undefined) {
+      if (value === null || !["object", "function"].includes(typeof value)) {
         throw s.rt.error("TypeError", 2004);
       }
 
