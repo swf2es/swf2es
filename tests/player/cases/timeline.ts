@@ -2923,6 +2923,26 @@ export const timelineCases: PlayerCase[] = [
     }),
   ),
   {
+    name: "stopped-orphans",
+    swf: (abc) =>
+      clipsOf(
+        abc,
+        [
+          [1, null, [[]]],
+          [2, "Kid", [[named(1, 1, "part")], [], [], []]],
+          [3, "Actor", [[named(1, 1, "part")], []]],
+        ],
+        [[]],
+      ),
+    script: "StoppedOrphans",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos.
+    frames: 200,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "goto-twice-9",
     swf: (abc) =>
       clipsOf(abc, [[1, null, [[], [], []]]], [[named(1, 1, "a"), named(2, 1, "b")]], 9),

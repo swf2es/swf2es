@@ -452,6 +452,27 @@ export class Lifecycle {
     }
   }
 
+  /**
+   * Whether `display` is under one a script took off the display list, or
+   * made and never put there, so long ago that it stopped (ORPHAN_FRAMES),
+   * so that no walk comes to it, though it be in a state of a button there.
+   * Not one its timeline took off: Flash takes such a clip to no other frame.
+   */
+  stopped(display: DisplayObject): boolean {
+    let top = display;
+    while (top.parent !== null) {
+      top = top.parent;
+    }
+
+    // A state has no parent where its button does not show it: a walk comes to it from there.
+    if (top.stateOf !== null) {
+      return top.stateOf.every((button) => this.stopped(button));
+    }
+
+    const entry = top.orphanEntry as Orphan | null;
+    return entry?.keep === true && !this.lives(entry);
+  }
+
   /** The orphans no longer live out of the list, the rest in their order. */
   private sweepOrphans(): void {
     const orphans = this.orphans;
@@ -674,7 +695,8 @@ export class Lifecycle {
  * may take minutes, through which a game's removed characters would play
  * on by the thousand, their scripts throwing for a stage they lack. The
  * player cannot see what a script holds, so one held stops too, unlike
- * Flash's, and plays on from there if put back; one that listens for a
+ * Flash's, and plays on from there if put back, though a goto it is sent
+ * by runs its scripts (`stopped`, gotoCycle); one that listens for a
  * frame's events plays on: a strong listener holds it in Flash as well,
  * and one with weak listeners only plays until it is collected. One that
  * sounds plays on until it is silent, dropped or held, as Flash's does: no

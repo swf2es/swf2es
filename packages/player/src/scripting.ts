@@ -260,6 +260,14 @@ export class Scripting {
   readonly lateRuns = new Map<MovieClip, number>();
   /** @internal How many late scripts all clips ran in the passes under way (lateRun). */
   lateTotal = 0;
+  /**
+   * The clips off the display list too long for a walk to come to them
+   * (Lifecycle.stopped) that a pass of frame scripts under way took a late
+   * script of: its rounds visit them before the stage, as due before the
+   * goto whose cycle it is, in Flash (`stopped-orphans`).
+   * @internal
+   */
+  readonly woken: MovieClip[] = [];
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
   /** @internal The frame of each clip a frame script took the frame's script from, cleared the same way. */
@@ -285,6 +293,7 @@ export class Scripting {
    * may have it: the characters made for the states of a button being
    * made, then the button while the clips of the state it shows play again
    * (button-states.ts). Those of a button inside another's come after it.
+   * And a clip long off the list, while a goto of its own has its cycle.
    * @internal
    */
   readonly unstated: DisplayObject[] = [];

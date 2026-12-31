@@ -1,0 +1,56 @@
+from a listener
+  one removed from 2
+    script 3 of one removed on 3
+  to 3
+  one in a pool from 2
+    script 3 of one in a pool on 3
+  to 3
+  a state of a button in it from 2
+    script 3 of a state of a button in it on 3
+  to 3
+a frame later
+from a frame script
+  one removed from 3
+    script 4 of one removed on 4
+  to 4
+  one in a pool from 3
+    script 4 of one in a pool on 4
+  to 4
+  a state of a button in it from 3
+    script 4 of a state of a button in it on 4
+  to 4
+  one removed from 4
+  to 2
+  one in a pool from 4
+    script 1 of one in a pool on 1
+  to 1
+  a state of a button in it from 4
+    script 1 of a state of a button in it on 1
+  to 1
+a frame later
+    script 1 of one put there playing on 1
+put in the pool on the frame it has played to
+  one put there playing from 2
+    script 4 of one put there playing on 4
+  to 4
+  one put there playing from 4
+    script 1 of one put there playing on 1
+  to 1
+a frame later
+given scripts by a frame script, which then sends one on the list
+  one put there playing from 1
+    script 2 of one removed on 2
+    script 1 of one in a pool on 1
+    script 1 of a state of a button in it on 1
+    script 3 of one put there playing on 3
+  to 3
+one on the list given a script, before one off it is sent
+  one removed from 2
+    script 3 of one put there playing on 3
+    script 4 of one removed on 4
+  to 4
+the same, one in a button's state
+  a state of a button in it from 1
+    script 3 of one put there playing on 3
+    script 4 of a state of a button in it on 4
+  to 4

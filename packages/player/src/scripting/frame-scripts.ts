@@ -54,6 +54,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
   }
 
   let ended = -1;
+  const woken = s.woken.length;
   takeLateScripts(s);
   const depth = s.scriptDepth++;
   const queue = s.scriptQueues[depth] ?? [];
@@ -80,6 +81,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
     }
   } finally {
     s.scriptDepth--;
+    s.woken.length = woken;
     // A frame lost while its clip made a button is lost for the frame's scripts alone.
     if (s.scriptDepth === 0) {
       for (const o of s.lostScripts) {
@@ -356,6 +358,10 @@ function takeLateScripts(s: Scripting): void {
     if (lateRun(s, o) && !held) {
       o.scriptAgain();
     }
+
+    if (s.lifecycle.stopped(o)) {
+      s.woken.push(o);
+    }
   }
 
   s.lateScripts.length = 0;
@@ -399,9 +405,10 @@ function pruning(s: Scripting): boolean {
 
 /**
  * The clips a round visits, in its order, into `queue`, from the orphans,
- * newest first, `root`, what scripts made, and what buttons being made or
- * shown have for their states (Scripting.unstated): every one with an AS3
- * object. `peeked` makes it change nothing (scriptChildren). The count.
+ * newest first, those stopped with a late script (Scripting.woken), `root`,
+ * what scripts made, and what buttons being made or shown have for their
+ * states (Scripting.unstated): every one with an AS3 object. `peeked` makes
+ * it change nothing (scriptChildren). The count.
  */
 function queueAll(
   s: Scripting,
@@ -441,6 +448,9 @@ function queueAll(
     }
   };
   s.lifecycle.eachOrphanRoot(visit);
+  for (let i = 0; i < s.woken.length; i++) {
+    visit(s.woken[i]);
+  }
 
   visit(root);
   for (const display of s.lifecycle.fresh) {
@@ -533,6 +543,10 @@ function queueDue(
       o.orphanEntry.due = false;
     }
   }, true);
+
+  for (let i = 0; i < s.woken.length; i++) {
+    visit(s.woken[i]);
+  }
 
   visit(root);
   for (const display of s.lifecycle.fresh) {
