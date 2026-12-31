@@ -1,6 +1,8 @@
 package
 {
 	import flash.display.MovieClip;
+	import flash.display.SimpleButton;
+	import flash.display.Sprite;
 
 	// A crowd, of clips without scripts and with one on their last frame, and
 	// a script that gives one of them a script as they play.
@@ -36,6 +38,25 @@ package
 		public function give(part:MovieClip, next:Boolean):void
 		{
 			part.addFrameScript(part.currentFrame - (next ? 0 : 1), run);
+		}
+
+		/** A clip in a state of one of two buttons, each of which is in the other's. */
+		public function crossed():MovieClip
+		{
+			const clip:MovieClip = new MovieClip();
+			const buttons:Array = [new SimpleButton(), new SimpleButton()];
+			for (var i:int = 0; i < 2; i++)
+			{
+				const state:Sprite = new Sprite();
+				state.addChild(buttons[1 - i]);
+				buttons[i].overState = state;
+				if (i == 0)
+				{
+					state.addChild(clip);
+				}
+			}
+
+			return clip;
 		}
 
 		public function takeAway(part:MovieClip):void

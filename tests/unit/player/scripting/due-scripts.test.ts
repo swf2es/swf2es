@@ -95,7 +95,13 @@ async function played() {
     };
   };
   play(2);
-  return { play, call, parts, display: (part: avm2.AsObject) => part.$display as MovieClip };
+  return {
+    play,
+    call,
+    parts,
+    display: (part: avm2.AsObject) => part.$display as MovieClip,
+    lifecycle: scripting.lifecycle,
+  };
 }
 
 test("a frame's scripts go by no clip that plays on without one", { skip }, async () => {
@@ -139,6 +145,13 @@ test("a clip that has played on without a script runs one it is given, for its f
   call("give", plain[7], true);
   assert.equal(play(1).ran, 2);
   assert.equal(play(1).ran, 1);
+});
+
+test("whether a clip has stopped is told of one in two buttons each in the other's state", {
+  skip,
+}, async () => {
+  const { call, display, lifecycle } = await played();
+  assert.equal(lifecycle.stopped(display(call("crossed") as avm2.AsObject)), false);
 });
 
 /**
