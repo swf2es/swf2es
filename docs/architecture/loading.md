@@ -74,8 +74,15 @@ a new object at each ask, as in Flash, so two are never `==`.
 
 The loaded SWF's code goes through `Codegen` and the runtime as the main
 SWF's does (`scripting/loads.ts`). Linking is asynchronous (its ABCs are hashed by `crypto.subtle`), so a load
-asked for is compiled and linked between frames, in the order asked, and
-each takes its place in the first frame after its code is linked; a host
+is compiled and linked between frames, and takes its place in the first
+frame after its code is linked, those ready for one frame in the order
+asked. No load waits for another's server: Flash's Loaders complete as
+their servers answer, and one that is slow or never answers holds no other
+(Flash Player 32's projector over HTTP, a server that stalls, answers late
+or trickles). So a load joins the chain in which AS3 SWFs link, one after
+another, only once its bytes have come, and those of the SWFs it imports,
+whose server Flash waits for alone too; images and AVM1 SWFs, which link
+nothing, are decoded beside it. A host
 that steps frames by hand awaits `Scripting.settled()` between them, as
 the tests do, to see Flash's frame. Flash has a `loadBytes`' content in
 the frame after the call whatever its size (the `loader-bytes-frames`
@@ -88,8 +95,8 @@ repeating one's lost ticks dropped, and the rest at their times after.
 Content counts on the content coming first, as a timer of a second set at
 the call that reads the `Loader`'s child. Compiling such an ABC takes a
 few hundred milliseconds here, seconds on a slow machine, so
-`Player.advance` holds the next frame while a load from bytes due next
-still compiles: the frames stop at the frame's slot and do not catch up
+`Player.advance` holds the next frame while a load from bytes still
+compiles: the frames stop at the frame's slot and do not catch up
 the time held; the timers count it, but none due after the slot fires
 until the held frame has played, its content made and `INIT` and
 `COMPLETE` told, the call in which the load came included. Each wait

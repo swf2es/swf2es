@@ -31,7 +31,7 @@ and the player's paths in this document are relative to it:
   names the ABCs it compiles, `events.ts` dispatches events to AS3
   listeners, `lifecycle.ts` tells display objects they were added or
   removed and keeps the orphans, `loads.ts` takes what Loaders ask for
-  through the host and gives it to a frame, in the order asked (a load's
+  through the host and gives it to a frame as it comes (a load's
   record is in `load.ts`, what its LoaderInfo hears as its bytes come in
   `load-progress.ts`, its content put in the Loader and taken out in
   `load-content.ts`), `loader-infos.ts` makes and fills LoaderInfos, the

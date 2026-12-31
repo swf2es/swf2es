@@ -26,6 +26,9 @@ interface Linked extends Imported {
 
 type Linking = Promise<Linked | null>;
 
+/** The SWFs an import needs, by URL, fetched and read and not yet linked. */
+export type ImportGraph = ReadonlyMap<string, { swf: Swf }>;
+
 /** The characters `swf` exports, by name, from its library; the first of a name. */
 function exportsOf(swf: Swf, library: Library): Map<string, Character> {
   const exports = new Map<string, Character>();
@@ -63,19 +66,16 @@ export class Imports {
 
   constructor(private readonly s: Scripting) {}
 
-  /**
-   * The imports of `swf`, at `url`, into `domain`, done before its code
-   * links: its library given their fonts and the characters it names. One
-   * that fails to link is left out, its error reported, and the importer
-   * plays on without it.
-   */
+  /** The imports of `swf`, at `url`, into `domain`, gathered and linked into it. */
   async resolve(swf: Swf, library: Library, domain: avm2.Domain, url: string): Promise<void> {
-    if (!definesImports(swf)) {
-      return;
+    if (definesImports(swf)) {
+      await this.linkInto(library, swf, domain, url, await this.gather(swf, domain, url));
     }
+  }
 
-    const made = (at: string) => this.linkedIn(domain, at);
-    const graph = await readImportGraph(
+  /** The SWFs that `swf`, at `url`, imports and `domain` has not linked, fetched and read, for linkInto. */
+  gather(swf: Swf, domain: avm2.Domain, url: string): Promise<ImportGraph> {
+    return readImportGraph(
       swf,
       url,
       async (at) => {
@@ -83,9 +83,24 @@ export class Imports {
 
         return read && { swf: read };
       },
-      (at) => made(at) !== undefined,
+      (at) => this.linkedIn(domain, at) !== undefined,
     );
+  }
 
+  /**
+   * The imports of `swf`, at `url`, linked into `domain` from the `graph`
+   * gathered, before its own code links: its library given their fonts and
+   * the characters it names. One that fails to link is left out, its error
+   * reported, and the importer plays on without it.
+   */
+  async linkInto(
+    library: Library,
+    swf: Swf,
+    domain: avm2.Domain,
+    url: string,
+    graph: ImportGraph,
+  ): Promise<void> {
+    const made = (at: string) => this.linkedIn(domain, at);
     const edges = walkImports(swf, url, graph, made, (at, read, imports) => {
       let urls = this.linked.get(domain);
       if (!urls) {

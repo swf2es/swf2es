@@ -58,18 +58,13 @@ test("a stalled URLStream does not hold up a later Loader load", { skip }, async
     scripting.rt.classNamed("flash.display::Loader"),
   ) as avm2.AsObject;
   scripting.loads.requestLoadUrl(loader, "inner.swf");
-  // settled() waits for both requests, but Loader's preparation must finish
+  // settled() waits for both requests, but the Loader's content must come
   // independently of the stream that never resolves.
-  const preparing = (scripting.loads as unknown as { preparing: Promise<void> }).preparing;
-  const finished = await Promise.race([
-    preparing.then(() => true),
-    new Promise<boolean>((resolve) => {
-      setTimeout(() => resolve(false), 3000).unref();
-    }),
-  ]);
-  assert.equal(finished, true);
+  for (let i = 0; i < 1000 && !loader.$content; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    player.tick();
+  }
 
-  player.tick();
   assert.ok(loader.$content);
 });
 
