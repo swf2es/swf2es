@@ -211,9 +211,13 @@ export class MovieClip extends Container {
    * (markDue).
    */
   scriptedFrame = 0;
-  /** Whether its frame is one a goto set as it takes children off (passFrame). */
-  private passing = false;
-  /** Whether that goto goes back, which has no script of its run till it has landed (passFrame). */
+  /**
+   * Whether a script was due as it came to its frame, or was till that was
+   * taken away: one is due there too, though the frame have none, as Flash
+   * keeps it due till its turn comes (scriptDue, `still-due`).
+   */
+  private stillDue = false;
+  /** Whether a goto that goes back takes children off, which has no script of its run till it has landed (passFrame). */
   private rewinding = false;
   /**
    * Whether its frame's script, registered while frame scripts ran and
@@ -228,12 +232,6 @@ export class MovieClip extends Container {
    * lost, as adl has it (`button-frame-order`); 0 for none.
    */
   scriptLost = 0;
-  /**
-   * The frame a script was taken from as frame scripts ran, 0 for none,
-   * till they end: one given to it since runs in the walk, if no round has
-   * been by the frame (Scripting.takenScripts).
-   */
-  scriptTaken = 0;
   /** Whether a frame script of its own is running, those of the gotos in it included. */
   scriptRuns = false;
   /** A goto asked for as its frame script ran, taken when that returns, as Flash defers it; null for none. */
@@ -377,10 +375,11 @@ export class MovieClip extends Container {
 
   set currentFrame(frame: number) {
     if (frame !== this.frame) {
+      // One with a script due is marked.
+      this.stillDue = this.scriptsDue && this.scriptDue;
       this.frame = frame;
       this.scriptLost = 0;
       this.scriptedFrame = 0;
-      this.passing = false;
       scriptWork.changes++;
       this.markDue();
 
@@ -397,6 +396,10 @@ export class MovieClip extends Container {
   /** Register `script` for frame `frame`, or, null, take the frame's away. */
   setFrameScript(frame: number, script: avm2.Value | null): void {
     if (script === null || script === undefined) {
+      if (frame === this.frame && this.scriptDue) {
+        this.stillDue = true;
+      }
+
       this.scripts.delete(frame);
     } else {
       if (this.scripts === NO_SCRIPTS) {
@@ -412,12 +415,9 @@ export class MovieClip extends Container {
     scriptWork.changes++;
   }
 
-  /**
-   * Whether its frame has a script no round has been by. One a goto passes
-   * over has one due, with a script or not, where the frame left had.
-   */
-  private get scriptDue(): boolean {
-    return this.scriptedFrame !== this.frame && (this.passing || this.scripts.has(this.frame));
+  /** Whether a frame script is due: no round has been by its frame, which has one, or it is stillDue. */
+  get scriptDue(): boolean {
+    return this.scriptedFrame !== this.frame && (this.stillDue || this.scripts.has(this.frame));
   }
 
   /** Due again: the next round runs its frame's script, though it ran on this frame. */
@@ -433,19 +433,15 @@ export class MovieClip extends Container {
 
   /**
    * Whether a round of frame scripts would do something for it, its frame
-   * not yet scripted: where the frame has a script; where its children are
-   * being made, as a round then keeps the frame for a script to come, or
-   * has the clip lose it (`button-frame-order`); where a goto with a script
-   * due passes over the frame, as none is due after a round; or where its
-   * script was taken as frame scripts ran (scriptTaken). On any other frame
-   * without a script a round would only note that it had been by, which
-   * nothing asks of such a frame, and a script given to it marks the clip
-   * then (setFrameScript).
+   * not yet scripted: where a script is due (scriptDue), though the frame
+   * have none now, as none is after a round; or where its children are being
+   * made, as a round then keeps the frame for a script to come, or has the
+   * clip lose it (`button-frame-order`). On any other frame without a script
+   * a round would only note that it had been by, which nothing asks of such
+   * a frame, and a script given to it marks the clip then (setFrameScript).
    */
   get wantsRound(): boolean {
-    return (
-      this.scripts.has(this.frame) || this.making || this.passing || this.scriptTaken === this.frame
-    );
+    return this.stillDue || this.making || this.scripts.has(this.frame);
   }
 
   /** Marked for the rounds of frame scripts, its frame not yet scripted, if it wants one. */
@@ -676,20 +672,17 @@ export class MovieClip extends Container {
   /**
    * On `frame` as a goto takes children off there. A listener of one of
    * them that sends another clip somewhere runs a cycle of frame scripts,
-   * which finds none of a frame passed by due, nor the landing frame's
-   * before its children are placed (`goto-listeners`), but where the clip
-   * had one due as it left: that is then the script of the frame it passes,
-   * and none is due after it (`goto-passes-due`). Going back, the landing
-   * frame's waits for its children all the same.
+   * which finds none of a frame passed by due (`goto-listeners`), but where
+   * the clip had one due as it left: that is then the script of the frame it
+   * passes, and none is due after it (`goto-passes-due`). Going back, the
+   * landing frame's waits for its children: Flash has them placed by then,
+   * and runs it in that cycle.
    */
   private passFrame(frame: number, rewind: boolean): void {
     const due = !rewind && this.scriptDue;
     this.currentFrame = frame;
-    this.passing = true;
     this.rewinding = rewind;
-    if (due) {
-      this.markDue();
-    } else {
+    if (!due) {
       this.scriptedFrame = frame;
     }
   }
@@ -891,7 +884,6 @@ export class MovieClip extends Container {
     // On the frame before its children are made: one constructed now sees it there, as in Flash.
     const due = this.scriptDue;
     this.currentFrame = Math.min(target, last);
-    this.passing = false;
     if (this.rewinding) {
       this.rewinding = false;
       this.scriptAgain();

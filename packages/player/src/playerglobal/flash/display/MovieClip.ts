@@ -152,7 +152,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       }
 
       const clip = this.$display;
-      const had = clip.frameScripts.has(clip.currentFrame);
+      const due = clip.scriptDue;
       let current = false;
       for (let i = 0; i < count; i += 2) {
         // What is no function, as a string, clears the frame's script, as null does in Flash.
@@ -165,9 +165,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
       // One call registers once, however many of its pairs name the frame (adl).
       if (current) {
-        s.frameScriptRegistered(clip, clip.currentFrame, had);
-      } else if (had && !clip.frameScripts.has(clip.currentFrame)) {
-        s.frameScriptTaken(clip);
+        s.frameScriptRegistered(clip, clip.currentFrame, due);
       }
     }
 
