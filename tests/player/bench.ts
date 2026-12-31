@@ -130,6 +130,12 @@
 // every fifth pulsing. What a crowded town's characters cost: new lines for
 // new stretches, filters and the frame's walks.
 //
+// --crowd N plays instead a crowd of N dressed figures on a stage of 1600 by 1000 (crowd.ts): twelve limbs
+// each, that turn or sway a little every frame, with some 70 parts a figure that glow, are blurred or
+// toned, or blended in add, overlay, multiply and screen, a third of them within others, and clips
+// of 7, 24 and 90 frames inside. Four fifths of those parts hold what they held the frame before,
+// moved by fractions of a pixel or turned: what drawing each through a layer of its own costs.
+//
 // --timelines N plays instead N sprites of their own, each a timeline of
 // --loop K frames (240) on which 12 parts move on every frame, every third
 // fading too, each named where first placed, as a SWF's tweened animations
@@ -344,7 +350,7 @@
 //     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
 //     [--blend-fresh] [--blend-after F]
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
-//     | --scripted N [--still] | --town N | --still-crowd N | --nested N [--depth D] [--moving M]
+//     | --scripted N [--still] | --town N | --crowd N | --still-crowd N | --nested N [--depth D] [--moving M]
 //     | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
@@ -395,6 +401,7 @@ import { benchNode } from "./bench-node.ts";
 import { stemFont } from "./cases.ts";
 import { formatCensus, framesFrom, summarise } from "./census.ts";
 import { benchPlayer, playPlayer } from "./chrome.ts";
+import { crowdSwf } from "./crowd.ts";
 import { DECK_BOX, deckContours } from "./deck.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compiler } from "./scripts.ts";
@@ -466,6 +473,7 @@ const blendFresh = args.includes("--blend-fresh");
 const scripted = option("scripted", 0);
 const pulse = option("pulse", 0);
 const town = option("town", 0);
+const crowd = option("crowd", 0);
 const timelines = option("timelines", 0);
 const stillCrowd = option("still-crowd", 0);
 const nested = option("nested", 0);
@@ -3129,108 +3137,110 @@ function within(profile: SampledProfile, from: number, ms: number): string[] {
 }
 
 const swf =
-  avatar > 0
-    ? avatarSwf(avatar, filtered, args.includes("--changing"), poseFrames)
-    : bitmaps > 0
-      ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
-      : deck > 0
-        ? deckSwf(deck, paint, ratioChange, deckTurn)
-        : vectors > 0
-          ? vectorsSwf(vectors)
-          : redraws > 0
-            ? redrawSwf(redraws)
-            : bursts > 0
-              ? burstSwf(bursts, burstEvery)
-              : pen > 0
-                ? penSwf(pen)
-                : texts > 0
-                  ? args.includes("--device")
-                    ? deviceTextSwf(texts, args.includes("--still"))
-                    : textSwf(texts, args.includes("--normal"))
-                  : triangles > 0
-                    ? trianglesSwf(triangles, args.includes("--culled"))
-                    : scrolled > 0
-                      ? scrollSwf(scrolled)
-                      : readback > 0
-                        ? readbackSwf(readback, args.includes("--opaque"))
-                        : stamps > 0
-                          ? stampsSwf(stamps)
-                          : town > 0
-                            ? townSwf(town)
-                            : timelines > 0
-                              ? timelinesSwf(
-                                  timelines,
-                                  option("loop", 240),
-                                  args.includes("--apart"),
-                                )
-                              : stillCrowd > 0
-                                ? stillCrowdSwf(stillCrowd)
-                                : stillShapes > 0
-                                  ? stillShapesSwf(stillShapes, option("change-every", 0))
-                                  : drawnOnce > 0
-                                    ? drawnOnceSwf(drawnOnce, shownPerFrame)
-                                    : toggleBranches > 0
-                                      ? branchSwf(toggleBranches)
-                                      : toggle > 0
-                                        ? toggleSwf(toggle)
-                                        : toggleStatic > 0
-                                          ? toggleStaticSwf(toggleStatic)
-                                          : scripted > 0
-                                            ? scriptedSwf(scripted, args.includes("--still"))
-                                            : pulse > 0
-                                              ? pulseSwf(
-                                                  pulse,
-                                                  option("loop", 96),
-                                                  option("line", 1),
-                                                  option("squash", 1),
-                                                )
-                                              : masks > 0
-                                                ? masksSwf(masks, args.includes("--unmasked"))
-                                                : maskedFilters > 0
-                                                  ? maskedFiltersSwf(
-                                                      maskedFilters,
-                                                      maskMode,
-                                                      maskOffset,
-                                                    )
-                                                  : blends > 0
-                                                    ? blendsSwf(
-                                                        blends,
-                                                        blendFills,
-                                                        blendClips,
-                                                        blendAfter,
-                                                        blendFresh,
+  crowd > 0
+    ? crowdSwf(crowd)
+    : avatar > 0
+      ? avatarSwf(avatar, filtered, args.includes("--changing"), poseFrames)
+      : bitmaps > 0
+        ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
+        : deck > 0
+          ? deckSwf(deck, paint, ratioChange, deckTurn)
+          : vectors > 0
+            ? vectorsSwf(vectors)
+            : redraws > 0
+              ? redrawSwf(redraws)
+              : bursts > 0
+                ? burstSwf(bursts, burstEvery)
+                : pen > 0
+                  ? penSwf(pen)
+                  : texts > 0
+                    ? args.includes("--device")
+                      ? deviceTextSwf(texts, args.includes("--still"))
+                      : textSwf(texts, args.includes("--normal"))
+                    : triangles > 0
+                      ? trianglesSwf(triangles, args.includes("--culled"))
+                      : scrolled > 0
+                        ? scrollSwf(scrolled)
+                        : readback > 0
+                          ? readbackSwf(readback, args.includes("--opaque"))
+                          : stamps > 0
+                            ? stampsSwf(stamps)
+                            : town > 0
+                              ? townSwf(town)
+                              : timelines > 0
+                                ? timelinesSwf(
+                                    timelines,
+                                    option("loop", 240),
+                                    args.includes("--apart"),
+                                  )
+                                : stillCrowd > 0
+                                  ? stillCrowdSwf(stillCrowd)
+                                  : stillShapes > 0
+                                    ? stillShapesSwf(stillShapes, option("change-every", 0))
+                                    : drawnOnce > 0
+                                      ? drawnOnceSwf(drawnOnce, shownPerFrame)
+                                      : toggleBranches > 0
+                                        ? branchSwf(toggleBranches)
+                                        : toggle > 0
+                                          ? toggleSwf(toggle)
+                                          : toggleStatic > 0
+                                            ? toggleStaticSwf(toggleStatic)
+                                            : scripted > 0
+                                              ? scriptedSwf(scripted, args.includes("--still"))
+                                              : pulse > 0
+                                                ? pulseSwf(
+                                                    pulse,
+                                                    option("loop", 96),
+                                                    option("line", 1),
+                                                    option("squash", 1),
+                                                  )
+                                                : masks > 0
+                                                  ? masksSwf(masks, args.includes("--unmasked"))
+                                                  : maskedFilters > 0
+                                                    ? maskedFiltersSwf(
+                                                        maskedFilters,
+                                                        maskMode,
+                                                        maskOffset,
                                                       )
-                                                    : branches > 0
-                                                      ? branchSwf(branches)
-                                                      : rig > 0
-                                                        ? rigSwf(
-                                                            rig,
-                                                            args.includes("--swap"),
-                                                            args.includes("--fresh"),
-                                                            args.includes("--blurred") ||
-                                                              filtered > 0,
-                                                            args.includes("--glide"),
-                                                          )
-                                                        : gradients > 0
-                                                          ? gradientsSwf(
-                                                              gradients,
-                                                              copies,
-                                                              tint,
-                                                              gradientSize,
+                                                    : blends > 0
+                                                      ? blendsSwf(
+                                                          blends,
+                                                          blendFills,
+                                                          blendClips,
+                                                          blendAfter,
+                                                          blendFresh,
+                                                        )
+                                                      : branches > 0
+                                                        ? branchSwf(branches)
+                                                        : rig > 0
+                                                          ? rigSwf(
+                                                              rig,
+                                                              args.includes("--swap"),
+                                                              args.includes("--fresh"),
+                                                              args.includes("--blurred") ||
+                                                                filtered > 0,
+                                                              args.includes("--glide"),
                                                             )
-                                                          : blendedDraws >= 0
-                                                            ? blendedDrawsSwf(blendedDraws, icons)
-                                                            : tiles > 0
-                                                              ? tilesSwf(tiles)
-                                                              : smallDraws > 0
-                                                                ? smallDrawsSwf(smallDraws)
-                                                                : nested > 0
-                                                                  ? nestedSwf(
-                                                                      nested,
-                                                                      nestedDepth,
-                                                                      nestedMoving,
-                                                                    )
-                                                                  : synthetic();
+                                                          : gradients > 0
+                                                            ? gradientsSwf(
+                                                                gradients,
+                                                                copies,
+                                                                tint,
+                                                                gradientSize,
+                                                              )
+                                                            : blendedDraws >= 0
+                                                              ? blendedDrawsSwf(blendedDraws, icons)
+                                                              : tiles > 0
+                                                                ? tilesSwf(tiles)
+                                                                : smallDraws > 0
+                                                                  ? smallDrawsSwf(smallDraws)
+                                                                  : nested > 0
+                                                                    ? nestedSwf(
+                                                                        nested,
+                                                                        nestedDepth,
+                                                                        nestedMoving,
+                                                                      )
+                                                                    : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
@@ -3291,67 +3301,69 @@ const stats = (values: number[]) => ({
 const tessellation = result.tessellation.slice(WARMUP);
 const summary = {
   shapes:
-    bitmaps > 0
-      ? `${bitmaps} bitmaps, ${drawnBitmaps} drawn${args.includes("--respawn") ? ", a new instance each frame" : ""}`
-      : deck > 0
-        ? `deck of ${deck} contours, ${paint}, ${ratioChange ? "a new ratio each frame" : "moving"}`
-        : vectors > 0
-          ? `${vectors} shapes built once, moving and turning`
-          : redraws > 0
-            ? `${redraws} shapes drawn anew each frame`
-            : bursts > 0
-              ? `${bursts} discs drawn anew ${burstEvery > 1 ? `every ${burstEvery} frames` : "each frame"} in add`
-              : pen > 0
-                ? `pen of ${pen}`
-                : texts > 0
-                  ? `${texts} text fields, ${args.includes("--device") ? (args.includes("--still") ? "device font, still" : "device font") : args.includes("--normal") ? "normal" : "advanced"}`
-                  : triangles > 0
-                    ? `${triangles} textured triangles drawn each frame${args.includes("--culled") ? ", culled" : ""}`
-                    : scrolled > 0
-                      ? `scrolled bitmap of ${scrolled}`
-                      : readback > 0
-                        ? `readback of ${readback} edges${args.includes("--opaque") ? ", opaque" : ""}`
-                        : town > 0
-                          ? `town of ${town}`
-                          : timelines > 0
-                            ? `${timelines} timelines of ${option("loop", 240)} frames${args.includes("--apart") ? ", apart" : ""}`
-                            : stillCrowd > 0
-                              ? `still crowd of ${stillCrowd}, one in 32 playing`
-                              : stillShapes > 0
-                                ? `${stillShapes} distinct shapes, standing still`
-                                : drawnOnce > 0
-                                  ? `${drawnOnce} distinct shapes, ${shownPerFrame} shown a frame, each once`
-                                  : toggleBranches > 0
-                                    ? `toggle of ${toggleBranches} branches`
-                                    : toggle > 0
-                                      ? `toggle of ${toggle}`
-                                      : toggleStatic > 0
-                                        ? `static toggle of ${toggleStatic}`
-                                        : scripted > 0
-                                          ? `scripted rig of ${scripted}${args.includes("--still") ? ", still" : ""}`
-                                          : pulse > 0
-                                            ? `pulsing rig of ${pulse}, loop of ${option("loop", 96)}, lines ${option("line", 1)} twips${pace > 0 ? `, ${pace} ms apart` : ""}`
-                                            : masks > 0
-                                              ? `${masks} masked lists${args.includes("--unmasked") ? ", unmasked" : ""}`
-                                              : maskedFilters > 0
-                                                ? `${maskedFilters} filtered sprites under masks, ${maskMode}${maskOffset ? `, ${maskOffset} px apart` : ""}`
-                                                : blends > 0
-                                                  ? `${blends} blended shapes${blendFills > 1 ? `, ${blendFills} fills to a coloured one` : ""}${blendClips || blendFresh ? ", each in a blended clip" : ""}${blendFresh ? " over the other in invert" : ""}`
-                                                  : branches > 0
-                                                    ? `${branches} branches`
-                                                    : rig > 0
-                                                      ? `rig of ${rig}${["swap", "fresh", "blurred", "glide"].map((o) => (args.includes(`--${o}`) ? `, ${o}` : "")).join("")}${filtered > 0 ? `, every ${ordinal(filtered)} part blurred` : ""}${added ? ", added" : ""}`
-                                                      : gradients > 0
-                                                        ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
-                                                        : blendedDraws >= 0
-                                                          ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into ${args.includes("--layer") ? "one bitmap" : "bitmaps"} in ${drawnIn} a frame and ${args.includes("--shown") ? "shown" : "read"}, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
-                                                          : tiles > 0
-                                                            ? `a scene of ${tiles} parts drawn at ${tileScale}x in tiles of ${tileSize}, each read, every ${tilesEvery} frames`
-                                                            : smallDraws > 0
-                                                              ? `${smallDraws} new objects drawn into small bitmaps every ${burstsEvery} frames, ${args.includes("--shown") ? "shown" : args.includes("--at-once") ? "each read at once" : "read one by one later"}`
-                                                              : nested > 0
-                                                                ? `${nested} hexagons, ${nestedDepth} empty containers under a parent each, ${nestedMoving} of the parents moving`
-                                                                : shapes,
+    crowd > 0
+      ? `crowd of ${crowd} figures`
+      : bitmaps > 0
+        ? `${bitmaps} bitmaps, ${drawnBitmaps} drawn${args.includes("--respawn") ? ", a new instance each frame" : ""}`
+        : deck > 0
+          ? `deck of ${deck} contours, ${paint}, ${ratioChange ? "a new ratio each frame" : "moving"}`
+          : vectors > 0
+            ? `${vectors} shapes built once, moving and turning`
+            : redraws > 0
+              ? `${redraws} shapes drawn anew each frame`
+              : bursts > 0
+                ? `${bursts} discs drawn anew ${burstEvery > 1 ? `every ${burstEvery} frames` : "each frame"} in add`
+                : pen > 0
+                  ? `pen of ${pen}`
+                  : texts > 0
+                    ? `${texts} text fields, ${args.includes("--device") ? (args.includes("--still") ? "device font, still" : "device font") : args.includes("--normal") ? "normal" : "advanced"}`
+                    : triangles > 0
+                      ? `${triangles} textured triangles drawn each frame${args.includes("--culled") ? ", culled" : ""}`
+                      : scrolled > 0
+                        ? `scrolled bitmap of ${scrolled}`
+                        : readback > 0
+                          ? `readback of ${readback} edges${args.includes("--opaque") ? ", opaque" : ""}`
+                          : town > 0
+                            ? `town of ${town}`
+                            : timelines > 0
+                              ? `${timelines} timelines of ${option("loop", 240)} frames${args.includes("--apart") ? ", apart" : ""}`
+                              : stillCrowd > 0
+                                ? `still crowd of ${stillCrowd}, one in 32 playing`
+                                : stillShapes > 0
+                                  ? `${stillShapes} distinct shapes, standing still`
+                                  : drawnOnce > 0
+                                    ? `${drawnOnce} distinct shapes, ${shownPerFrame} shown a frame, each once`
+                                    : toggleBranches > 0
+                                      ? `toggle of ${toggleBranches} branches`
+                                      : toggle > 0
+                                        ? `toggle of ${toggle}`
+                                        : toggleStatic > 0
+                                          ? `static toggle of ${toggleStatic}`
+                                          : scripted > 0
+                                            ? `scripted rig of ${scripted}${args.includes("--still") ? ", still" : ""}`
+                                            : pulse > 0
+                                              ? `pulsing rig of ${pulse}, loop of ${option("loop", 96)}, lines ${option("line", 1)} twips${pace > 0 ? `, ${pace} ms apart` : ""}`
+                                              : masks > 0
+                                                ? `${masks} masked lists${args.includes("--unmasked") ? ", unmasked" : ""}`
+                                                : maskedFilters > 0
+                                                  ? `${maskedFilters} filtered sprites under masks, ${maskMode}${maskOffset ? `, ${maskOffset} px apart` : ""}`
+                                                  : blends > 0
+                                                    ? `${blends} blended shapes${blendFills > 1 ? `, ${blendFills} fills to a coloured one` : ""}${blendClips || blendFresh ? ", each in a blended clip" : ""}${blendFresh ? " over the other in invert" : ""}`
+                                                    : branches > 0
+                                                      ? `${branches} branches`
+                                                      : rig > 0
+                                                        ? `rig of ${rig}${["swap", "fresh", "blurred", "glide"].map((o) => (args.includes(`--${o}`) ? `, ${o}` : "")).join("")}${filtered > 0 ? `, every ${ordinal(filtered)} part blurred` : ""}${added ? ", added" : ""}`
+                                                        : gradients > 0
+                                                          ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
+                                                          : blendedDraws >= 0
+                                                            ? `${blendedDraws} objects of ${option("parts", 40)} parts and ${icons} icons drawn into ${args.includes("--layer") ? "one bitmap" : "bitmaps"} in ${drawnIn} a frame and ${args.includes("--shown") ? "shown" : "read"}, ${args.includes("--kept") ? "the same" : "new"} each time${args.includes("--backdrop") ? `, over ${option("backdrop", 0)} ellipses` : ""}`
+                                                            : tiles > 0
+                                                              ? `a scene of ${tiles} parts drawn at ${tileScale}x in tiles of ${tileSize}, each read, every ${tilesEvery} frames`
+                                                              : smallDraws > 0
+                                                                ? `${smallDraws} new objects drawn into small bitmaps every ${burstsEvery} frames, ${args.includes("--shown") ? "shown" : args.includes("--at-once") ? "each read at once" : "read one by one later"}`
+                                                                : nested > 0
+                                                                  ? `${nested} hexagons, ${nestedDepth} empty containers under a parent each, ${nestedMoving} of the parents moving`
+                                                                  : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   ...(blendedDraws >= 0
