@@ -132,10 +132,10 @@ export interface RenderViewOptions {
    */
   bitmapResolutionBudget?: number;
   /**
-   * Whether a filtered or blended object that holds what it held is drawn
-   * once into a picture, which is then moved, turned, scaled and coloured
-   * in its place while its inside stands, rather than drawn again each
-   * frame as Flash does: many times faster for a crowd of such parts, and
+   * Whether what is in an object, above all a filtered or blended one, is
+   * drawn once into a picture, which is then moved, turned, scaled and
+   * coloured in place of every object that holds the same, rather than drawn
+   * again each frame as Flash does: many times faster for a crowd, and
    * not to Flash's pixel, its edges a little softer where it turns or lies
    * between pixels (scene/pictures.ts). False by default. WebGL's alone.
    */
@@ -383,7 +383,7 @@ export class RenderView implements Drawer {
   readonly displayBitmaps: DisplayBitmaps | null;
   /** @internal Whether the draw under way is of an object's picture (Pictures). */
   picturing = false;
-  /** @internal The pictures kept of parts that stand, under RenderViewOptions' `keepPictures`; null without. */
+  /** @internal The pictures kept of parts, under RenderViewOptions' `keepPictures`; null without. */
   readonly pictures: Pictures | null;
   /**
    * The filters' units a pixel of what they run on, where not the scale: a

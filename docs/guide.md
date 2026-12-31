@@ -420,10 +420,11 @@ for eligibility, replay and lifetime limits.
 configure({ keepPictures: true });
 ```
 
-Keeps the parts of an animation that glow, blur or blend as pictures while
-what they hold stays the same, and moves and turns those, instead of
-drawing each part again on every frame. It helps scenes of many animated
-figures. It is off by default, as the edges of moving parts are
+Keeps the parts of an animation as pictures, above all those that glow,
+blur or blend, and moves and turns those, instead of drawing each part
+again on every frame. A part that comes round to what it showed before,
+and another like it, are shown from one picture. It helps scenes of many
+animated figures. It is off by default, as the edges of moving parts are
 a little softer than Flash draws them. The pictures take up to 128 MB of GPU
 memory. See [kept pictures](architecture/compositing.md#kept-pictures) for
 which parts it takes.

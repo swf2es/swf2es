@@ -928,7 +928,9 @@ blended parts, most of which hold what they held the frame before but have moved
 pixel or turned: what a layer for each costs (`--crowd 100`: 7,000 such parts a frame, 17% of them
 still, 38% moved, 27% turned, 18% holding a clip that played on). `--pictures` plays any scene with
 pictures kept of such parts (compositing.md, "Kept pictures"), drawn over its first frames, which
-`--warm-up N` leaves out of the numbers. `--still-crowd N` is a large scene that mostly stands still: N clips of
+`--warm-up N` leaves out of the numbers. `--restless` has every part of the crowd hold something new on
+each frame, and no two figures alike: what looking for pictures costs where there are none to find.
+`--still-crowd N` is a large scene that mostly stands still: N clips of
 12 outlined shapes in 8 groups, one in 32 playing, moving a part and
 swapping another's shape each frame, about 1% of its objects changing, as
 on a busy real-content recording: what the walk costs with spans.

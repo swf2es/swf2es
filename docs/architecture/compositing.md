@@ -625,35 +625,57 @@ lifetime.
 ### Kept pictures
 
 A crowd of animated figures draws thousands of filtered and blended parts
-a frame, nearly all of which hold what they held the frame before and have
-only moved or turned. `RenderViewOptions`' `keepPictures` (the page's
+a frame, nearly all of which hold what they held the frame before, or what
+they or a figure like them held some frames ago, and have only moved or
+turned. `RenderViewOptions`' `keepPictures` (the page's
 `configure({ keepPictures: true })`), off by default as what it draws is
 not Flash's to the pixel, draws such a part once into a picture and shows
-that instead (`scene/pictures.ts`), on the WebGL view alone.
+that instead, on the WebGL view alone.
 
+- **What is one picture.** What is in an object has a number
+  (`scene/insides.ts`), made of what it draws itself and of its children in
+  order, each with its number, matrix, colour, visibility, blend mode,
+  filters and clip depth. Its own matrix, colour and all above it are left
+  out. A symbol's clips at one frame have one number, whichever figure
+  they are in and however often the frame comes round. A script's drawings
+  and its text fields are numbered by their object and its changes, and so
+  are never shared. A mask, a scroll rectangle, a 9-slice grid, 3D, a
+  video, a shader and a displacement map have none: what holds one is
+  drawn as ever. The numbers are made from the bottom up of what the dirty
+  flags say changed, so that what stands costs nothing. They have 62 bits;
+  under `checked` the words themselves are compared
+  (`scene/inside-check.ts`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
-  begin. Its inside stands while its flags but `TRANSFORM` are clean, as a
-  kept output's does. After two such frames (more for one whose pictures
-  were let go of soon after they were drawn) it waits for its picture,
-  drawn after the frame for the next, for up to 8 ms a frame. A part that
-  waits is drawn as ever, as is one with a mask, a scroll rectangle, a
-  9-slice grid, 3D, a video, a shader or a displacement map in it, and one
-  over 512 pixels a side.
-- **At what transform.** A part that stands still, or a filtered one that
-  does not turn, is drawn as it is on the screen and moved by whole pixels.
-  Any other is drawn by its transform's stretch alone (the root of its
-  square), up to a fifth larger, and turned as it is shown, smoothed: a
-  filter that looks the same turned (a blur or a glow as wide as high, a
-  colour matrix) then looks so on a slanted part too. Other filters keep
-  their part drawn as ever while it turns.
+  begin (`scene/pictures.ts`). What is seen a second time waits for its
+  picture, drawn after the frame for the next; what is seen once is only
+  noted, so that movement a script makes up costs little more than the
+  numbers. A part that stands for two frames waits for one too (for more,
+  where its pictures were let go of soon after they were drawn). Drawing
+  them takes up to 8 ms a frame, and past a stock of 2,000 to begin with
+  and a few a frame, no more are drawn than half of those shown. A plain container, neither filtered nor
+  blended, asks once what is in it stood for three frames, if it is of
+  four draws or more: its picture spares the walk of them.
+- **At what transform.** A part that stands still, or whose filters make
+  something else of it turned, or that holds text, is drawn as it is on
+  the screen and moved by whole pixels: a picture for each linear
+  transform. Any other is drawn by its transform's stretch alone (the root
+  of its square), up to a fifth larger, and turned as it is shown,
+  smoothed: a filter that looks the same turned (a blur or a glow as wide
+  as high, a colour matrix) then looks so on a slanted part too
+  (`scene/picture-draw.ts`).
 - **How it is shown.** As a quad of the fill program, in the runs of the
-  fills beside it. On an opaque stage ADD goes in the same run, and
-  MULTIPLY and SCREEN take a run of their own (`SceneList.draw`); any other
-  mode, or a picture in a layer, takes a layer of the one quad, drawn
-  straight onto what is below.
-- **Where it is kept.** In cells of pages of 2048 by 2048, 128 MB of them
-  at most (`keepPicturesBudget`); one not shown for 60 frames goes, and the
-  least lately shown where there is no room.
+  fills beside it, in the object's colour. On an opaque stage ADD goes in
+  the same run, and MULTIPLY and SCREEN take a run of their own
+  (`SceneList.draw`); any other mode, or a picture in a layer, takes a
+  layer of the one quad, drawn straight onto what is below.
+- **Where it is kept.** In cells of pages of 2048 by 2048
+  (`scene/picture-pages.ts`), 128 MB of them at most
+  (`keepPicturesBudget`), 512 pixels a side of one at most. With no room
+  left, one takes the place of those that cost more than twice its own
+  texels for each time they are shown, by how many frames pass between
+  two; else it is not kept, and its part drawn as ever. So a round of
+  more than there is room for is kept in part, and does not push itself
+  out. What was not shown for 600 frames goes.
 
 What differs from Flash: a turned or drifting picture is read between its
 texels, so its edges and hairlines are a little softer; a filter's blur is

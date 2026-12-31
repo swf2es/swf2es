@@ -225,10 +225,10 @@ export interface Configuration {
    */
   bitmapResolution?: "stage" | "display";
   /**
-   * Whether the parts of an animation that filters or blend modes draw are
-   * kept as pictures while what they hold stays the same, and those moved
-   * and turned, rather than drawn again each frame: many times faster for a
-   * crowd of such figures, and a little softer than Flash (an experiment;
+   * Whether the parts of an animation, above all those that filters or blend
+   * modes draw, are kept as pictures, moved and turned wherever a part holds
+   * the same again, rather than drawn again each frame: many times faster for
+   * a crowd of figures, and a little softer than Flash (an experiment;
    * RenderViewOptions' `keepPictures`). False by default.
    */
   keepPictures?: boolean;
