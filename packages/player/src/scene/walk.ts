@@ -674,6 +674,7 @@ function walkDrawn(
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;
+        view.passing += drawn ? 0 : 1;
         continue;
       }
 
@@ -725,6 +726,7 @@ function walkDrawn(
         // drawn as its stretches are, darker where they overlap.
         if (through && view.masks.full) {
           unsupported.masks++;
+          view.masks.past++;
           view.unkept++;
           for (let k = 0; !part.paint && k < through.length; k++) {
             view.scene.draw(through[k].id, placed, NORMAL);

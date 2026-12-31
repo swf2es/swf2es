@@ -114,8 +114,9 @@ export function drawPlanned(view: RenderView, o: DisplayObject, cell: Cell): boo
   view.backend.fillTexture(view.textures, id, cell.x, cell.y, cell.width, cell.height, 0);
   const samples = view.samples <= 1 ? 1 : width * height <= LARGEST * (LARGEST / 2) ? 4 : 2;
   const m = { a, b, c, d, tx: fx - left, ty: fy - top };
-  // Something in it still to come, or drawn by what no flag tells, would stand as it is now.
-  const passing = view.passing;
+  // Something in it still to come, or drawn by what no flag tells, would stand as it is now; and what
+  // is past the last mask there is room for is drawn whole, which the stage's layer cuts to its box.
+  const passing = view.passing + view.masks.past;
   const drawn = drawAlone(
     view,
     o,
@@ -127,7 +128,7 @@ export function drawPlanned(view: RenderView, o: DisplayObject, cell: Cell): boo
     1,
     units,
   );
-  return Boolean(drawn) && view.passing === passing;
+  return Boolean(drawn) && view.passing + view.masks.past === passing;
 }
 
 /** `box` grown by what `o` draws through a b c d tx ty, its own filters left out, those in it in. */
