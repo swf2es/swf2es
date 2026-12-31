@@ -364,8 +364,22 @@ with a POSIX host's paths in place of Windows'.
 ## AIR applications in the desktop app
 
 The desktop app (`apps/desktop`) runs an AIR application by its
-descriptor, adl's way (`app.xml [root-dir] [-- arguments...]`; the
-descriptor read in `main/descriptor.ts`, the launch in `main/air.ts`).
+descriptor, adl's way (`app.xml [root-dir] [-- arguments...]`; the launch
+in `main/air.ts`), or packed, an `.air` file or a ZIP of its folder
+(`main/air-package.ts`). `format` reads both, for the page too: the
+descriptor (`air-descriptor.ts`), and which file of a package is what
+(`air-package.ts`, over `zip.ts`). A package is unpacked rather than
+served from memory, so that `applicationDirectory.nativePath`, `file:`
+URLs and whatever else takes a path of the disk's work as for a folder.
+Each goes under `air-packages/` in the user data, into a directory named
+by the application's id, a number after it while that one still plays, as
+over a reload. `readAirPackage` leaves out a name that climbs out of the
+package, and each path is checked again before it is written. The
+directory goes as the next movie opens, on Close Movie and as the process
+exits, and a start removes what a crash left: one app at a time has a user
+data directory. The application's storage is elsewhere, by its id alone.
+A file is taken for an application by its name, never its bytes, since a
+SWF plays in a sandbox and an application in none.
 `@swf2es/web`'s `configure({ air })` makes the element play as AIR does:
 AIR's library loaded after playerglobal, `air: true`, the host's
 `AirApplication` and `FileSystemHost`, and Security.sandboxType
@@ -379,7 +393,7 @@ reads its content SWF),
 and its requests and sockets go unjudged, without policy files or a
 prompt, as AIR's application sandbox has them (`network.ts`'s
 "application" movie). `tests/desktop/smoke.ts` runs one in headless
-Electron.
+Electron, `tests/desktop/air-package.ts` one packed.
 
 ## Full screen
 

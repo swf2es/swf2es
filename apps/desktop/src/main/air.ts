@@ -1,7 +1,7 @@
 // An AIR application opened by its descriptor, as adl runs one
-// (`adl app.xml [root-dir] [-- arguments...]`): its launch, which the page
-// plays it with, and the file system its File reads and writes, while it
-// plays.
+// (`adl app.xml [root-dir] [-- arguments...]`), or packed (air-package.ts):
+// its launch, which the page plays it with, and the file system its File
+// reads and writes, while it plays.
 // Apart from Electron, so that node tests it (tests/desktop/air.test.ts).
 import {
   closeSync,
@@ -27,32 +27,50 @@ import { embeddingArguments } from "./embedding.ts";
 
 /** What the command line asks adl's way: the descriptor, the application's directory, the arguments. */
 export interface AirCommand {
+  /** The descriptor's path, or its package's (`.air`, or a ZIP of its folder). */
   descriptor: string;
+  /** Null for the descriptor's own, and for a package's. */
   root: string | null;
   arguments: string[];
 }
 
 /**
+ * Whether the file at `path` is an AIR application to run, not a SWF to
+ * play: by its name alone, as a SWF plays in a sandbox and an application
+ * in none, so a file named as a SWF must not turn out to be one.
+ */
+export function isAirFile(path: string): boolean {
+  return /\.(xml|air|zip)$/i.test(path);
+}
+
+/**
  * The AIR application `argv` names, from `cwd`: a descriptor (`.xml`), the
- * directory its content is under if one follows, and what follows `--`.
+ * directory its content is under if one follows, or a package (`.air`,
+ * `.zip`), and what follows `--`.
  */
 export function airCommand(given: string[], cwd: string): AirCommand | null {
   // A switch's value is no descriptor, though it may end in .xml.
   const argv = embeddingArguments(given).rest;
   const end = argv.indexOf("--");
   const own = (end < 0 ? argv : argv.slice(0, end)).filter((a) => !a.startsWith("-"));
-  const at = own.findIndex((a) => /\.xml$/i.test(a));
+  const at = own.findIndex((a) => isAirFile(a) && !/^https?:/i.test(a));
   if (at < 0) {
     return null;
   }
 
-  const next = own[at + 1];
+  const next = /\.xml$/i.test(own[at]) ? own[at + 1] : undefined;
   const root = next && statSync(resolve(cwd, next), { throwIfNoEntry: false })?.isDirectory();
   return {
     descriptor: resolve(cwd, own[at]),
     root: root ? resolve(cwd, next) : null,
     arguments: end < 0 ? [] : argv.slice(end + 1),
   };
+}
+
+/** The name of a directory of the application `id`'s own, whatever its descriptor makes of an id. */
+export function directoryName(id: string): string {
+  const name = id.replace(/[^\w.-]/g, "_");
+  return name === "" || name === "." || name === ".." ? "_" : name;
 }
 
 /** What opening `command` plays: the content SWF's path, its launch, and its window's title and size. */
@@ -82,10 +100,7 @@ export function airLaunch(
   const url = `app:${pathname.split("/").map(encodeURIComponent).join("/")}${suffix}`;
 
   // Each application's own, as AIR keeps one under the user's data by its id.
-  const sanitizedId = descriptor.id.replace(/[^\w.-]/g, "_");
-  const storageDir =
-    sanitizedId === "" || sanitizedId === "." || sanitizedId === ".." ? "_" : sanitizedId;
-  const applicationStorage = join(userData, "air", storageDir, "Local Store");
+  const applicationStorage = join(userData, "air", directoryName(descriptor.id), "Local Store");
   mkdirSync(applicationStorage, { recursive: true });
   return {
     content: resolveCase(join(application, pathname)),

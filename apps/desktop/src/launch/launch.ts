@@ -6,6 +6,7 @@
 //   npx @swf2es/desktop [--trace] [--log-network] [--flashvars=vars] [--param=name=value]...
 //                       [file.swf | https://host/movie.swf]
 //   npx @swf2es/desktop [--trace] app.xml [root-dir] [-- arguments...]
+//   npx @swf2es/desktop [--trace] App.air [-- arguments...]
 //   pnpm --filter @swf2es/desktop start ...        the same, in a checkout
 //
 // A relative path is the caller's: from the directory the command was run

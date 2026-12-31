@@ -1,6 +1,6 @@
 // What plays, and opening it: a SWF by its path or its URL, or an AIR
-// application by its descriptor, from the command line, the menu, a
-// dialog or a drop; and closing it. Only this module changes what plays;
+// application by its descriptor or its package, from the command line, the
+// menu, a dialog or a drop; and closing it. Only this module changes what plays;
 // the others read it.
 import { statSync } from "node:fs";
 import { open as openFile, realpath } from "node:fs/promises";
@@ -8,7 +8,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileAttributes, isSwf } from "@swf2es/format";
 import { app, dialog, safeStorage } from "electron";
 import type { OpenedMovie } from "../shared/api.js";
-import { type AirCommand, airLaunch, EncryptedItems } from "./air.ts";
+import { type AirCommand, airLaunch, EncryptedItems, isAirFile } from "./air.ts";
+import type { UnpackedAir } from "./air-package.ts";
 import type { AllowedSocket } from "./allowed-sockets.ts";
 import { resetCapture } from "./capture.ts";
 import { refuse } from "./dialogs.ts";
@@ -16,7 +17,16 @@ import { type Embedding, embeddingArguments, embeddingFor } from "./embedding.ts
 import { buildMenu } from "./menu.ts";
 import type { Movie } from "./network-types.ts";
 import { APP_ORIGIN } from "./protocol.ts";
-import { listening, pageGone, sandbox, settings, setWindowTitle, TITLE, window } from "./state.ts";
+import {
+  airPackages,
+  listening,
+  pageGone,
+  sandbox,
+  settings,
+  setWindowTitle,
+  TITLE,
+  window,
+} from "./state.ts";
 import { network } from "./switches.ts";
 
 /** What the network judges the movie playing as; null for none, or one without networking. */
@@ -39,6 +49,8 @@ export let deniedOnce = new Set<string>();
 const MAX_URL = 8192;
 /** The AIR application playing, as its command line asked for it; null for none. */
 export let air: AirCommand | null = null;
+/** Counts what is opened and closed, for a package still unpacking to tell that something came after it. */
+let turn = 0;
 /** The EncryptedLocalStore of the AIR application playing, if one is. */
 export let encryptedItems: EncryptedItems | null = null;
 /**
@@ -107,6 +119,36 @@ export function movieFromArguments(argv: string[], cwd = process.cwd()): string 
   );
 }
 
+/** The app's own switches that stand alone: what follows one is no value of its. */
+const FLAGS =
+  /^--(trace|log-network|log-sockets|ignore-certificate-errors|ignore-policy-files|no-http-cache|interpolate|software-gl)$/i;
+
+/**
+ * The file a command line names, from `cwd`, though neither a SWF
+ * (movieFromArguments) nor an AIR application (airCommand) by its name: to
+ * be opened or refused, rather than passed over. Its last argument that is
+ * no switch; one right after a switch that may take a value only where it is
+ * named as a SWF or such a file is there.
+ */
+export function otherFromArguments(argv: string[], cwd = process.cwd()): string | null {
+  const own = embeddingArguments(argv).rest.slice(process.defaultApp ? 2 : 1);
+  const end = own.indexOf("--");
+  const given = end < 0 ? own : own.slice(0, end);
+  const files = given.filter((a, i) => {
+    const before = i > 0 ? given[i - 1] : "";
+    const value = before.startsWith("-") && !before.includes("=") && !FLAGS.test(before);
+    return (
+      a !== "" &&
+      !a.startsWith("-") &&
+      (!value ||
+        /\.swf$/i.test(a) ||
+        statSync(resolve(cwd, a), { throwIfNoEntry: false })?.isFile())
+    );
+  });
+  const last = files.at(-1);
+  return last === undefined ? null : resolve(cwd, last);
+}
+
 /**
  * How much of a SWF the main process reads to choose its sandbox: far more than FileAttributes
  * takes compressed.
@@ -139,8 +181,9 @@ export async function readStart(
 
 /**
  * Open what the recent list, the command line or a reload names: a URL, a
- * SWF's path or a descriptor's; a SWF given `embedding` and allowed
- * `sockets` unasked, which the command line names.
+ * SWF's path, or an AIR application's descriptor's or package's; a SWF
+ * given `embedding` and allowed `sockets` unasked, which the command line
+ * names.
  */
 export function openEntry(
   entry: string,
@@ -151,8 +194,8 @@ export function openEntry(
     return openUrl(entry, embedding, sockets);
   }
 
-  // A descriptor reopened from the recent list or a reload, with the arguments it was run with.
-  if (/\.xml$/i.test(entry)) {
+  // An application reopened from the recent list or a reload, with the arguments it was run with.
+  if (isAirFile(entry)) {
     return openAir(
       air?.descriptor === entry ? air : { descriptor: entry, root: null, arguments: [] },
       process.cwd(),
@@ -198,31 +241,45 @@ function reloadGonePage(): void {
 }
 
 /**
- * Run the AIR application `command` names, as adl does: its content SWF in
- * the window, at the descriptor's size, in AIR's application sandbox, with
- * its launch (shared/api.ts AirLaunch), from `cwd`.
+ * Run the AIR application `command` names, as adl does, unpacked first if
+ * it is a package (air-package.ts): its content SWF in the window, at the
+ * descriptor's size, in AIR's application sandbox, with its launch
+ * (shared/api.ts AirLaunch), from `cwd`.
  */
 export async function openAir(command: AirCommand, cwd: string): Promise<void> {
   const name = basename(command.descriptor);
+  const own = ++turn;
+  let unpacked: UnpackedAir | null = null;
   let opened: ReturnType<typeof airLaunch>;
+  let content: string;
   try {
-    opened = airLaunch(command, cwd, app.getPath("userData"), {
+    if (!/\.xml$/i.test(command.descriptor)) {
+      unpacked = await airPackages.unpack(command.descriptor, () => turn === own);
+      if (!unpacked) {
+        return;
+      }
+    }
+
+    opened = airLaunch({ ...command, ...unpacked }, cwd, app.getPath("userData"), {
       documents: app.getPath("documents"),
       desktop: app.getPath("desktop"),
       cache: app.getPath("temp"),
     });
+    const head = await readStart(opened.content, START);
+    if (!head || !isSwf(head)) {
+      throw new Error(`its content, ${opened.url}, is ${head ? "not a SWF" : "not there"}`);
+    }
+
+    content = await realpath(opened.content);
   } catch (error) {
-    refuse(`${name} could not be opened.`, String(error));
+    if (unpacked) {
+      airPackages.remove(unpacked.root);
+    }
+
+    refuse(`${name} could not be opened.`, error instanceof Error ? error.message : String(error));
     return;
   }
 
-  const head = await readStart(opened.content, START);
-  if (!head || !isSwf(head)) {
-    refuse(`${name}'s content is not a SWF.`, opened.content);
-    return;
-  }
-
-  const content = await realpath(opened.content);
   sandbox.playApplication(content);
   air = command;
   // Beside its storage directory, by its id, as AIR keeps it; encrypted by the system's keychain where it has one.
@@ -244,12 +301,15 @@ export async function openAir(command: AirCommand, cwd: string): Promise<void> {
     { url: opened.url, name: opened.title, sandbox: "application", air: opened.launch },
     { kind: "application" },
     {},
+    [],
+    unpacked?.root ?? null,
   );
 }
 
 /**
  * Play `movie` in the window, in place of what plays: what the user opened,
- * as `entry`, given `embedding` and allowed `sockets` unasked.
+ * as `entry`, given `embedding` and allowed `sockets` unasked; an AIR
+ * application's package unpacked into `unpacked`.
  */
 function show(
   entry: string,
@@ -257,7 +317,10 @@ function show(
   onNetwork: Movie | null,
   embedding: Embedding,
   sockets: readonly AllowedSocket[] = [],
+  unpacked: string | null = null,
 ): void {
+  turn++;
+  airPackages.play(unpacked);
   const params = embeddingFor(embedding, movie.url);
   if (Object.keys(params).length > 0) {
     movie.params = params;
@@ -319,11 +382,11 @@ export async function openUrl(
 
 /**
  * Open the file the user chose in the dialog, dropped on the window or
- * opened with the app: an AIR application's descriptor (`.xml`) runs the
- * application, anything else is played as a SWF.
+ * opened with the app: an AIR application's descriptor (`.xml`) or package
+ * (`.air`, `.zip`) runs the application, anything else is played as a SWF.
  */
 export async function openChosen(path: string): Promise<void> {
-  if (!/\.xml$/i.test(path)) {
+  if (!isAirFile(path)) {
     return open(path);
   }
 
@@ -361,8 +424,13 @@ async function open(
   // Its start alone: the main process never decompresses a SWF whole, whose
   // header may name 4 GB. FileAttributes, the first tag, lies in it.
   const head = await readStart(path, START);
+  if (!head && !statSync(path, { throwIfNoEntry: false })?.isFile()) {
+    refuse(`${name} could not be opened.`, `There is no file ${path}.`);
+    return;
+  }
+
   if (!head || !isSwf(head)) {
-    refuse(`${name} is not a SWF.`, path);
+    refuse(`${name} is not a SWF or an AIR application.`, path);
     return;
   }
 
@@ -395,10 +463,12 @@ function playOnNetwork(movie: Movie | null): void {
 }
 
 export function closeMovie(): void {
+  turn++;
   resetBridges();
   current = null;
   air = null;
   sandbox.stop();
+  airPackages.play(null);
   playOnNetwork(null);
   buildMenu();
   setWindowTitle(TITLE);
