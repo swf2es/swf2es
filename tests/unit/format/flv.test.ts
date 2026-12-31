@@ -110,6 +110,16 @@ test("bytes that are no FLV are refused, and nothing more is read of them", () =
   text.feed(bytes(0x46, 0x4c));
   text.feed(bytes(0x4d));
   assert.deepEqual([text.header, text.refused], [null, true]);
+
+  // Nor is it cut short, wherever its pieces end.
+  for (const size of [1, 3, 9, 40]) {
+    const page = new FlvReader();
+    for (let at = 0; at < 40; at += size) {
+      page.feed(new Uint8Array(size).fill(0x3c));
+    }
+
+    assert.deepEqual([page.refused, page.cut], [true, false], `in pieces of ${size}`);
+  }
 });
 
 test("each number of a sound's codec has its name and its samples' own rate and channels", () => {

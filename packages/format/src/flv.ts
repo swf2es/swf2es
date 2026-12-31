@@ -192,6 +192,11 @@ export class FlvReader {
     // Told by the first three bytes, as Flash does: of a file of a few there may be no more.
     if (this.start === "header" && this.filled >= SIGNATURE.length) {
       this.refused = SIGNATURE.some((byte, i) => byte !== this.head[i]);
+      if (this.refused) {
+        // Nothing is being read, so nothing is cut short, wherever the piece ends.
+        this.filled = 0;
+        return piece.length;
+      }
     }
 
     if (this.filled === size) {
@@ -207,10 +212,6 @@ export class FlvReader {
   }
 
   private startFile(): void {
-    if (this.refused) {
-      return;
-    }
-
     const { head, view } = this;
     this.header = { version: head[3], sound: (head[4] & 4) !== 0, video: (head[4] & 1) !== 0 };
     this.skip = Math.max(0, view.getUint32(5) - FILE_HEADER);
