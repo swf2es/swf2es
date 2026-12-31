@@ -995,6 +995,29 @@ test("the mixer's stop silences a stream for good, and its reader stops too", as
   assert.equal(short.pass(3000).take(), "stop complete empty");
 });
 
+test("resume(), and a seek refused, cost a stream that plays none of its time", async () => {
+  const stage = await playing({ video: 3000 });
+  stage.pass(100);
+  const before = stage.stream.time;
+  for (let i = 0; i < 40; i++) {
+    // Scripts run some time after the look, and call it each frame.
+    stage.now += 10;
+    stage.stream.resume();
+    stage.stream.seek(-1);
+    stage.pass(10);
+  }
+  assert.equal(Math.round((stage.stream.time - before) * 1000), 800);
+
+  // What goes by while it is paused does not count.
+  stage.stream.pause();
+  const { time } = stage.stream;
+  stage.pass(100);
+  stage.now += 15;
+  stage.stream.resume();
+  stage.pass(5);
+  assert.equal(Math.round((stage.stream.time - time) * 1000), 5);
+});
+
 test("a stream is looked at only while something may come of it", async () => {
   const stage = await playing({ video: 1000 });
   assert.equal(stage.awake, true);

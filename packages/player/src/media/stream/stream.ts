@@ -192,7 +192,8 @@ export class NetStream {
     // An empty name is asked of nobody: it would be the SWF's own directory.
     const fetch = url === "" ? () => Promise.reject(new Error("no name")) : this.host.fetch;
     this.host.track(download.start(fetch));
-    this.wake();
+    this.looked = this.host.now();
+    this.host.wake(this);
   }
 
   /** Nothing plays any more; the last picture stays. */
@@ -236,12 +237,12 @@ export class NetStream {
       return;
     }
 
+    this.wake();
     this.paused = false;
     if (this.state === "playing") {
       this.sound?.play();
     }
 
-    this.wake();
     this.listener.status("Unpause.Notify", "status", { description: "Unpausing" });
   }
 
@@ -266,12 +267,12 @@ export class NetStream {
       return;
     }
 
+    this.wake();
     // What is still to be told is of where it was.
     this.queue = [];
     this.rest = null;
     this.target = target;
     this.sound?.pause();
-    this.wake();
     this.listener.status("SeekStart.Notify", "status", { description: `Start Seeking ${target}` });
   }
 
@@ -438,8 +439,12 @@ export class NetStream {
     this.queue.push(() => this.listener.status(code, level, more));
   }
 
+  /** It is to be looked at. What went by while it stood still does not count, but what it has played since its last look does. */
   private wake(): void {
-    this.looked = this.host.now();
+    if (this.paused || this.resting) {
+      this.looked = this.host.now();
+    }
+
     this.host.wake(this);
   }
 
