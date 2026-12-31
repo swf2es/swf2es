@@ -139,6 +139,32 @@ test("an MP3 read as it arrives, in pieces of any size, is the one read whole", 
   }
 });
 
+test("the frames taken as an MP3 arrives are the same, each at its place, and not kept", () => {
+  const junk = new Uint8Array(600).fill(0xff);
+  const bytes = concat(id3(new Uint8Array(100)), long, junk, tone);
+  const { whole = [] } = mp3Frames(bytes) ?? {};
+  for (const size of [7, 100, 1000, bytes.length]) {
+    const arriving = new ArrivingMp3();
+    const places: number[] = [];
+    const take = () => {
+      for (const { at, data } of arriving.take()) {
+        places.push(at, at + data.length);
+        assert.ok(data.every((byte, i) => byte === bytes[at + i]));
+      }
+    };
+    for (let at = 0; at < bytes.length; at += size) {
+      arriving.append(bytes.subarray(at, at + size));
+      take();
+      assert.ok(arriving.bytes.length < 1000 + size, `${arriving.bytes.length} left of ${size}`);
+    }
+
+    arriving.finish();
+    take();
+    assert.deepEqual(places, whole, `by ${size}`);
+    assert.deepEqual(arriving.take(), []);
+  }
+});
+
 test("a stream's last frame is left out where something that is no sound follows it", () => {
   const frames = (bytes: Uint8Array) => {
     const arriving = new ArrivingMp3();
