@@ -63,8 +63,6 @@ const FILTER_STRETCH = 1.08;
 /** Frames what is in a plain container stands, and the draws in it, before a picture is asked for. */
 const PLAIN_FRAMES = 3;
 const PLAIN_LEAVES = 4;
-/** Ms drawing pictures may take after a frame, past which the rest wait for the next. */
-const MAKE_MS = 8;
 /**
  * What drawing one costs in pictures shown, each of which spares a layer; the most that is saved up
  * of those; and what a frame is given for nothing. Of what is seen twice and never again, as two
@@ -154,9 +152,11 @@ export class Pictures {
   shown = 0;
   asked = 0;
 
+  /** In pages of `budget` bytes, drawing them for `time` ms after a frame, or as long as the last begun takes. */
   constructor(
     private readonly view: RenderView,
     budget: number,
+    private readonly time: number,
   ) {
     this.pages = new PicturePages(view, budget);
   }
@@ -436,7 +436,7 @@ export class Pictures {
     if (waiting.length > 0) {
       const start = drawClock();
       for (let i = 0; i < waiting.length && this.credit >= MAKE_COST; i++) {
-        if (i > 0 && drawClock() - start > MAKE_MS) {
+        if (i > 0 && drawClock() - start > this.time) {
           break;
         }
 

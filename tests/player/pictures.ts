@@ -119,29 +119,38 @@ function moving(alpha: number): Uint8Array {
 }
 
 /** `swf`'s frame `frame`, the frames before drawn too, whether anything changed in them or not. */
-async function shown(swf: Uint8Array, frame: number, pictures: boolean): Promise<Image> {
+async function shown(
+  swf: Uint8Array,
+  frame: number,
+  pictures: boolean,
+  antialias = false,
+): Promise<Image> {
   const capture = Array.from({ length: frame }, (_, i) => i + 1);
-  const job = { swf, frames: frame, capture, draw: true };
-  const [result] = await runPlayer([job], { pictures });
+  const job = { swf, frames: frame, capture, draw: true, antialias };
+  const [result] = await runPlayer([job], { pictures: pictures && "all" });
   assert.equal(result.error, null);
   return decodePng(result.images.get(frame) as Uint8Array);
 }
 
 const parts = still();
-const { counts, error } = await benchPlayer(parts, 40, { pictures: true });
+const { counts, error } = await benchPlayer(parts, 40, { pictures: "all" });
 assert.equal(error, null);
 assert.equal(counts.picturesShown, 17, "each part from its picture");
 const same = compareImages(await shown(parts, 40, true), await shown(parts, 40, false), 2);
 assert.equal(same.outliers, 0, `still parts differ by up to ${same.maxDifference}`);
 
-// One neither filtered nor blended, once it moves: from its picture, but for one faded, as Flash
-// fades each of its fills by itself.
+// One neither filtered nor blended, once it moves, on a multisampled stage: from its picture, but
+// for one faded, as Flash fades each of its fills by itself.
 for (const alpha of [1, 0.5]) {
   const swf = moving(alpha);
-  const plain = await benchPlayer(swf, 28, { pictures: true });
+  const plain = await benchPlayer(swf, 28, { pictures: "all", antialias: true });
   assert.equal(plain.error, null);
   assert.equal(plain.counts.picturesShown, alpha === 1 ? 1 : 0, `one of alpha ${alpha}`);
-  const near = compareImages(await shown(swf, 28, true), await shown(swf, 28, false), 48);
+  const near = compareImages(
+    await shown(swf, 28, true, true),
+    await shown(swf, 28, false, true),
+    48,
+  );
   assert.equal(near.outliers, 0, `alpha ${alpha}: differs by up to ${near.maxDifference}`);
   if (alpha < 1) {
     assert.equal(near.maxDifference, 0);
@@ -150,7 +159,7 @@ for (const alpha of [1, 0.5]) {
 
 // Figures that move, turn and flicker.
 const crowd = crowdSwf(4);
-const on = await benchPlayer(crowd, 60, { pictures: true, clock: true, metered: true });
+const on = await benchPlayer(crowd, 60, { pictures: "all", clock: true, metered: true });
 const off = await benchPlayer(crowd, 60, { clock: true, metered: true });
 assert.equal(on.error ?? off.error, null);
 const binds = [on, off].map((r) => r.meters[r.meters.length - 1].bindFramebuffer);

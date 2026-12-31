@@ -142,10 +142,17 @@ export interface RenderViewOptions {
   keepPictures?: boolean;
   /** The most bytes of texture those pictures take together: by default 128 MB. */
   keepPicturesBudget?: number;
+  /**
+   * The ms drawing them may take after a frame, past which the rest wait for the next: by default
+   * 8. Infinity draws all that a frame asked for, whatever the machine.
+   */
+  keepPicturesTime?: number;
 }
 
 /** keepPicturesBudget by default. */
 const PICTURES_BUDGET = 128 << 20;
+/** keepPicturesTime by default. */
+const PICTURES_TIME = 8;
 
 /** The bytes of texture stores shown at display resolution may take by default (bitmapResolutionBudget). */
 function displayBudget(): number {
@@ -494,7 +501,11 @@ export class RenderView implements Drawer {
         : null;
     this.pictures =
       options.keepPictures && !options.backend
-        ? new Pictures(this, options.keepPicturesBudget ?? PICTURES_BUDGET)
+        ? new Pictures(
+            this,
+            options.keepPicturesBudget ?? PICTURES_BUDGET,
+            options.keepPicturesTime ?? PICTURES_TIME,
+          )
         : null;
     this.background = options.background ?? 0xffffff;
     this.transparent = options.transparent ?? false;

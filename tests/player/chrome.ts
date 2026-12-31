@@ -132,8 +132,8 @@ export interface RunOptions {
   drawer?: "cpu" | "check" | "auto";
   /** Threads the CPU's or automatic drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
   threads?: number;
-  /** The view keeps pictures of the parts that stand (page.ts's ?pictures). */
-  pictures?: boolean;
+  /** The view keeps pictures of the parts that stand, "all" whatever time they take (page.ts's ?pictures). */
+  pictures?: boolean | "all";
 }
 
 const QUALITIES = ["low", "medium", "high", "best"];
@@ -335,7 +335,7 @@ export function pageUrl(url: string, { page = "", drawer, threads, pictures }: R
     ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
     ...(drawer ? [`drawer=${drawer}`] : []),
     ...(threads ? [`threads=${threads}`] : []),
-    ...(pictures ? ["pictures"] : []),
+    ...(pictures ? [pictures === "all" ? "pictures=all" : "pictures"] : []),
   ];
 
   return `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`;
@@ -742,7 +742,7 @@ export interface BenchOptions {
   /** Drawn multisampled. */
   antialias?: boolean;
   /** Pictures kept of parts that stand (RenderViewOptions' keepPictures). */
-  pictures?: boolean;
+  pictures?: boolean | "all";
   /** Sample the heap, keeping the profile at `profilePath` if given. */
   allocs?: boolean;
   profilePath?: string;
@@ -1006,7 +1006,7 @@ export function playPlayer(
     /** No wait for the GPU after each frame drawn. */
     pipelined?: boolean;
     /** Pictures kept of parts that stand (RenderViewOptions' keepPictures). */
-    pictures?: boolean;
+    pictures?: boolean | "all";
   } = {},
 ): Promise<PlayResult> {
   const {
