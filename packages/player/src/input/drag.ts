@@ -22,9 +22,9 @@ export interface Drag {
  * The drag's target moved with the pointer to (x, y) on the stage, in its
  * parent's space: its registration point there where it locks its centre,
  * else on by as much as the pointer moved, kept within its bounds and at
- * whole twips, as Flash keeps a translation. Whether it moved.
+ * whole twips, as Flash keeps a translation.
  */
-export function dragTo(stage: Container, drag: Drag, x: number, y: number): boolean {
+export function dragTo(stage: Container, drag: Drag, x: number, y: number): void {
   const d = drag.target;
   const parent = d.parent;
   const inverse = parent ? invert(toStage(parent, stage)) : null;
@@ -43,13 +43,10 @@ export function dragTo(stage: Container, drag: Drag, x: number, y: number): bool
   nextY = Math.round(nextY * 20) / 20;
   drag.lastX = x;
   drag.lastY = y;
-  if (nextX === d.matrix.tx && nextY === d.matrix.ty) {
-    return false;
+  if (nextX !== d.matrix.tx || nextY !== d.matrix.ty) {
+    d.setMatrix({ ...d.matrix, tx: nextX, ty: nextY });
+    d.touch();
   }
-
-  d.setMatrix({ ...d.matrix, tx: nextX, ty: nextY });
-  d.touch();
-  return true;
 }
 
 export function dropTargetOf(d: DisplayObject): DisplayObject | null {

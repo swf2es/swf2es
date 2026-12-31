@@ -81,7 +81,7 @@ import { LocalMessages } from "./local-messages.js";
 import { MainStage } from "./main-stage.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
-import type { Avm1Options } from "./options.js";
+import type { Avm1Options, Drawing } from "./options.js";
 import { PlayingClips } from "./playing-clips.js";
 import type { StageQuality } from "./quality.js";
 import { ActionQueue } from "./queue.js";
@@ -208,7 +208,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
-  private readonly drawing: { drawer: Drawer | null };
+  private readonly drawing: Drawing;
   /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
   readonly input = new Avm1Input(this);
   /** The pointer, where the host gives one: what drags a clip, and shows or hides itself. */
@@ -270,7 +270,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.stageQuality = options.quality ?? { quality: "HIGH" };
     this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
-    this.drawing = options.drawing ?? { drawer: null };
+    this.drawing = options.drawing ?? { drawer: null, redraws: 0 };
     this.scrollsSet = options.scrolled ?? new Set();
     this.localMessages = new LocalMessages(this, options.deferLocal ?? null);
     this.storage = options.storage ?? defaultStorage();
@@ -363,6 +363,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } catch {
       // The system's clipboard keeps what it had.
     }
+  }
+
+  /** How often a script's updateAfterEvent has asked for the stage to be drawn between frames. */
+  get redraws(): number {
+    return this.drawing.redraws;
+  }
+
+  redrawn(): void {
+    this.drawing.redraws++;
   }
 
   /** The host's renderer for BitmapData.draw and printing. */

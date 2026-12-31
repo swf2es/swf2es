@@ -60,15 +60,10 @@ cannot run at the required rate. Native Flash 32,
 with a 600 ms busy loop at 25 fps, ran the streamed timeline's frames
 6–20 back to back, including their actions, while the equivalent
 non-streamed movie resumed at ordinary pace. `advance` returns how
-many frames it ran, and `Player.changes` counts what may change the
-picture: each frame, each key, each call from the page into an
-ExternalInterface callback, each `updateAfterEvent`, and the pointer
-events that change what shows at once: a hover that moves on or off a
-button or a sprite in `buttonMode`, as Ruffle redraws for, and, more
-than Ruffle, any press, release or leave, which may move focus and a
-caret, and a drag selecting text. A plain move does not: what its
-listeners change shows at the next frame, as in Flash, so a fast mouse
-draws a 24 fps SWF 24 times a second, not at the screen's rate.
+many frames it ran, and `Player.changes` counts what has Flash draw the
+stage: each frame, each `updateAfterEvent`, each call from the page into
+an ExternalInterface callback, and the few events that draw between
+frames ("What draws between frames", below).
 An input's `updateAfterEvent` also has the stage render as its event has
 been dispatched, before the input's next one, a `mouseUp`'s before its
 `click`, and before a timer or a frame due then, as Flash Player 32 does
@@ -452,6 +447,35 @@ movie's button pressed and let go over an AS3 object or nothing calls
 `click`; one AS3 pressed and let go over a movie's button hears no
 `mouseUp`. Every movie's Mouse listeners hear each press and release
 first, as in a movie alone.
+
+### What draws between frames
+
+Flash draws the stage at each frame, and between two only for a few
+events. Which was measured in Flash Player 32 with SWFs of half a frame a
+second, their window read back after each input:
+
+| Input | AVM1 | AVM2 |
+| --- | --- | --- |
+| A key, typed text, a press's focus and caret, a selection | next frame | next frame |
+| A mouse move, press or release that listeners hear | next frame | next frame |
+| `updateAfterEvent` | at once in a clip's handler and `setInterval`, next frame in a `Mouse` or `Key` listener object | at once |
+| Roll over, press or release of a button | at once, after its handler | a `SimpleButton`'s new state at once, before its listeners |
+| The same of a clip with a button's handlers, or a sprite in `buttonMode` | at once, after its handler | next frame |
+| Tab's yellow rectangle | at once | at once |
+| `Stage.color` set | | next frame |
+| `startDrag` | next frame | next frame |
+
+Whatever draws shows all that scripts have changed by then. The rest wait,
+so a clip that a key's listener shows and the next frame hides again is
+never seen, a dragged clip moves at the SWF's frame rate, and a fast mouse
+draws a 24 fps SWF 24 times a second, not at the screen's rate.
+`Player.changes` counts by the same table. A page's hosts may still draw at
+any time, as they do when the player is resized.
+
+Two things differ. The host draws at its next animation frame, after the
+listeners of a `SimpleButton`'s event, so what they change shows with the
+new state. And Flash draws once more where a drag leaves the box it was
+drawn in, which a fast one does between frames.
 
 ## Touch
 

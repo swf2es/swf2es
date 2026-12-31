@@ -30,6 +30,14 @@ import type { ShownOn } from "./clip-native.js";
 import type { Avm1Navigate } from "./host.js";
 import type { RepeatOptions } from "./repeat.js";
 
+/** A player's renderer, and the redraws its AVM1 movies ask between frames. */
+export interface Drawing {
+  /** The host's renderer for BitmapData.draw and printing. */
+  drawer: Drawer | null;
+  /** How often a script's updateAfterEvent has asked for one. */
+  redraws: number;
+}
+
 export interface Avm1Options extends RepeatOptions {
   /** The LocalConnection registry shared with other VMs of this player. */
   localConnections?: LocalConnections;
@@ -84,8 +92,8 @@ export interface Avm1Options extends RepeatOptions {
   quality?: { quality: string };
   /** The stage of the AS3 player that loaded the movie, and its main SWF's root; its own without one. */
   shownOn?: ShownOn;
-  /** A loaded movie draws and prints with the AS3 player's current renderer. */
-  drawing?: { drawer: Drawer | null };
+  /** What a loaded movie draws and prints with, the AS3 player's; its own without one. */
+  drawing?: Drawing;
   /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
   scrolled?: Set<DisplayObject>;
   /**

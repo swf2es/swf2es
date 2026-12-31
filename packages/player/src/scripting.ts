@@ -182,8 +182,10 @@ export class Scripting {
   afterFrame: (() => void) | null = null;
   /** Calls and edits from the page that can change what shows between frames. */
   hostCalls = 0;
-  /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
+  /** Calls to an event's updateAfterEvent: a redraw asked for before the next frame. */
   updates = 0;
+  /** How often updateAfterEvent has asked for one in the AVM1 movies the Loaders hold. */
+  redraws = 0;
   /** Mirrors can change while a TextLine removes its old children.
    * Shared elements need one counter across all their text blocks. */
   mirrorChanges = 0;
