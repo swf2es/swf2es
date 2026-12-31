@@ -90,21 +90,28 @@ export class UncaughtErrors {
     try {
       this.errorEvent ??= rt.classNamed("flash.events::ErrorEvent");
       this.statusEvent ??= rt.classNamed("flash.events::NetStatusEvent");
+      return (
+        rt.isInstanceOf(event, this.errorEvent.$it) ||
+        (rt.isInstanceOf(event, this.statusEvent.$it) && this.statusOf(event, "level") === "error")
+      );
     } catch {
+      // Without the player's classes, or where a Proxy as a status's info fails.
       return false;
     }
-
-    return (
-      rt.isInstanceOf(event, this.errorEvent.$it) ||
-      (rt.isInstanceOf(event, this.statusEvent.$it) && this.statusOf(event, "level") === "error")
-    );
   }
 
-  /** What the info of `event`, a NetStatusEvent, says of `name`. */
-  private statusOf(event: AsObject, name: string): Value {
+  /**
+   * The string that the info of `event`, a NetStatusEvent, has as `name`,
+   * "" for none: a dynamic object's, its prototypes' too, as Flash reads it,
+   * never what a class declares, whose getter may throw.
+   */
+  private statusOf(event: AsObject, name: string): string {
     const { rt } = this.s;
-    const info = rt.prop(event as As3<"flash.events::NetStatusEvent">, "info");
-    return info && rt.getProperty(info, rt.publicName(name));
+    const info: Value = rt.prop(event as As3<"flash.events::NetStatusEvent">, "info");
+    const traits = info === null || info === undefined ? null : rt.traitsOf(info);
+    const mn = rt.publicName(name);
+    const value = traits?.dynamic && traits.find(mn) === 0 ? rt.getProperty(info, mn) : null;
+    return typeof value === "string" ? value : "";
   }
 
   /**
@@ -142,19 +149,26 @@ export class UncaughtErrors {
   private worded(event: AsObject): string {
     const { rt } = this.s;
     if (rt.isInstance(event, rt.classNamed("flash.events::NetStatusEvent"))) {
-      const [level, code] = ["level", "code"].map((name) =>
-        rt.toString(this.statusOf(event, name)),
-      );
+      const [level, code] = ["level", "code"].map((name) => this.statusOf(event, name));
       return `NetStatusEvent:. level=${level}, code=${code}`;
     }
 
-    const text = rt.toString(rt.prop(event as As3<"flash.events::ErrorEvent">, "text"));
+    const text = this.textOf(rt.prop(event as As3<"flash.events::ErrorEvent">, "text"));
     if (rt.isInstance(event, rt.classNamed("flash.events::AsyncErrorEvent"))) {
       const error = rt.prop(event as As3<"flash.events::AsyncErrorEvent">, "error");
-      return `AsyncErrorEvent:. text=${text} error=${rt.toString(error)}`;
+      return `AsyncErrorEvent:. text=${text} error=${this.textOf(error)}`;
     }
 
     return `${rt.toString(rt.prop(event as As3<"flash.events::ErrorEvent">, "type"))}:. text=${text}`;
+  }
+
+  /** `value` as a string, empty for one whose own toString throws: the script that dispatched the event did not call it. */
+  private textOf(value: Value): string {
+    try {
+      return this.s.rt.toString(value);
+    } catch {
+      return "";
+    }
   }
 
   /** Dispatch the event for `error` as `library`'s SWF's; whether the host is to report it. */
