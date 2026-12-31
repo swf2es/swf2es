@@ -3,7 +3,7 @@ import type { FetchProgress, FetchResult } from "../../../../../packages/player/
 import type { AudioHost } from "../../../../../packages/player/dist/media/audio.js";
 import { loadDecoders } from "../../../../../packages/player/dist/media/embedded-video.js";
 import { mixOf, type SoundHost } from "../../../../../packages/player/dist/media/sounds.js";
-import { NetStream } from "../../../../../packages/player/dist/media/stream/stream.js";
+import type { NetStream } from "../../../../../packages/player/dist/media/stream/stream.js";
 import { Streams } from "../../../../../packages/player/dist/media/stream/streams.js";
 import { numberOf } from "../../../../stream-media.ts";
 
@@ -50,15 +50,9 @@ export class Stage {
   readonly answers: Answer[] = [];
   /** Whether the streams asked for the time, as they do where one of them is awake. */
   private asked = false;
-  readonly streams = new Streams(
-    () => {
-      this.asked = true;
-      return this.now;
-    },
-    (error) => {
-      throw error;
-    },
-  );
+  readonly streams: Streams;
+  /** What scripts have of the stream. */
+  readonly object = {};
   readonly stream: NetStream;
   /** Called with each event, in its handler. */
   on: (event: string) => void = () => {};
@@ -85,16 +79,23 @@ export class Stage {
       this.told.push(event);
       this.on(event);
     };
-    this.stream = new NetStream(
-      {
-        sounds: this.sounds,
-        now: clock,
-        live,
-        fetch: (url, signal, progress) => this.fetch(url, signal, progress),
-        track: () => {},
-        wake: (stream) => this.streams.wake(stream, null),
-        warn: (message) => this.warnings.push(message),
+    this.streams = new Streams({
+      sounds: this.sounds,
+      now: () => {
+        this.asked = true;
+        return this.now;
       },
+      live,
+      fetch: (url, signal, progress) => this.fetch(url, signal, progress),
+      track: () => {},
+      warn: (message) => this.warnings.push(message),
+      failed: (error) => {
+        throw error;
+      },
+    });
+    this.stream = this.streams.make(
+      this.object,
+      null,
       {
         status: (code, level, more) => {
           this.infos.push({ code, level, ...more });

@@ -1,7 +1,6 @@
 import { avm2 } from "@swf2es/runtime";
 import { CONTENT, type VideoObject } from "../../../display/display.js";
 import { attachCamera } from "../../../media/camera.js";
-import { attachStream } from "../../../media/stream/streams.js";
 import type { Scripting } from "../../../scripting.js";
 import { streamOf } from "../net/NetStream.js";
 
@@ -74,7 +73,7 @@ export function videoNatives(s: Scripting): avm2.Natives {
       const source = (object && streamOf(object)?.source) || null;
       // A camera taken off leaves its last picture; a stream none.
       if (source || this.$display.attached === before) {
-        attachStream(this.$display, source, source && object);
+        s.streams.attach(this.$display, source, source && object);
       }
     }
 

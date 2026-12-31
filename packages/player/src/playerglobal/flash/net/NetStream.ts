@@ -1,12 +1,11 @@
 // flash.net.NetStream playing files, over the core in media/stream: its
 // calls passed on, its events made AS3's. A netStatus's info, the client's
 // methods and what is told where one fails are as Flash Player 32 has them.
-import type { SoundCodec, VideoCodec } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import type { SoundMix } from "../../../media/audio.js";
-import { mixOf, soundHostOf, updateTimelineMixes } from "../../../media/sounds.js";
-import { NetStream, type StreamListener } from "../../../media/stream/stream.js";
+import { mixOf, updateTimelineMixes } from "../../../media/sounds.js";
+import type { NetStream, StreamListener } from "../../../media/stream/stream.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
 import { fetchRequest, policyFile } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
@@ -16,28 +15,6 @@ import { Reader } from "./amf0.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
-
-/** What videoCodec and audioCodec say: FLV's numbers, and others where there is none. */
-const VIDEO_CODECS: Readonly<Partial<Record<VideoCodec, number>>> = {
-  sorenson: 2,
-  screen: 3,
-  vp6: 4,
-  vp6Alpha: 5,
-  screen2: 6,
-  h264: 7,
-};
-const SOUND_CODECS: Readonly<Partial<Record<SoundCodec, number>>> = {
-  adpcm: 1,
-  mp3: 2,
-  pcm: 3,
-  nellymoser: 6,
-  alaw: 7,
-  mulaw: 8,
-  aac: 10,
-  speex: 11,
-};
-const NO_VIDEO = 2048;
-const NO_SOUND = 128;
 
 /** A stream and what the class keeps beside it. */
 interface State {
@@ -57,8 +34,6 @@ export const streamOf = (o: AsObject): NetStream | null =>
 
 export function netStreamNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
-  /** What the console was told: once, however many files are in a codec. */
-  const warned = new Set<string>();
 
   /** The state of `o`, whose constructor may be a subclass's that has not called super() yet. */
   const stateOf = (o: unknown): State => {
@@ -76,30 +51,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     const object = new WeakRef(self);
     const owner = s.code.runningLibrary();
     const sound = { mix: mixOf(null) };
-    const stream = new NetStream(
-      {
-        sounds: soundHostOf(s),
-        now: () => s.timers.current(),
-        live: s.timers.realTime !== null,
-        fetch: (url, signal, progress) => {
-          const request = { url, method: "GET", headers: [], body: null };
-          return s.fetch
-            ? s.fetch({ ...request, purpose: "content", errorBody: true }, signal, progress)
-            : Promise.reject(new Error("the host fetches nothing"));
-        },
-        track: (task) => s.hostEvents.track(task),
-        wake: (stream) => s.streams.wake(stream, owner),
-        warn: (message) => {
-          if (!warned.has(message)) {
-            warned.add(message);
-            s.warn(message);
-          }
-        },
-      },
-      listenerOf(object),
-      () => sound.mix,
-    );
-    s.streams.tie(stream, self);
+    const stream = s.streams.make(self, owner, listenerOf(object), () => sound.mix);
     return {
       stream,
       connection,
@@ -355,11 +307,11 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
 
     get videoCodec(): number {
-      return VIDEO_CODECS[stateOf(this).stream.videoCodec ?? "unknown"] ?? NO_VIDEO;
+      return stateOf(this).stream.videoCodec;
     }
 
     get audioCodec(): number {
-      return SOUND_CODECS[stateOf(this).stream.soundCodec ?? "unknown"] ?? NO_SOUND;
+      return stateOf(this).stream.soundCodec;
     }
 
     get objectEncoding(): Value {

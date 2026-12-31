@@ -87,6 +87,28 @@ const LONG_TAIL = 2000;
 /** How long after Play.Stop a file of sound alone tells the rest, in ms. */
 const SOUND_END = 1000;
 
+/** What scripts read of a file's codecs: FLV's numbers, and others where there is none. */
+const VIDEO_NUMBERS: Readonly<Partial<Record<VideoCodec, number>>> = {
+  sorenson: 2,
+  screen: 3,
+  vp6: 4,
+  vp6Alpha: 5,
+  screen2: 6,
+  h264: 7,
+};
+const SOUND_NUMBERS: Readonly<Partial<Record<SoundCodec, number>>> = {
+  adpcm: 1,
+  mp3: 2,
+  pcm: 3,
+  nellymoser: 6,
+  alaw: 7,
+  mulaw: 8,
+  aac: 10,
+  speex: 11,
+};
+const NO_VIDEO = 2048;
+const NO_SOUND = 128;
+
 /** What a gap means to a user, by the packets' names of codecs. */
 const CODEC_NAMES: Readonly<Record<string, string>> = {
   h264: "H.264",
@@ -107,8 +129,8 @@ const readAhead = (buffer: number): number =>
 
 export class NetStream {
   /** What the last file's pictures and sound are in, told after it was closed too; null for none. */
-  videoCodec: VideoCodec | null = null;
-  soundCodec: SoundCodec | null = null;
+  private video: VideoCodec | null = null;
+  private audio: SoundCodec | null = null;
 
   private state: State = "idle";
   private paused = false;
@@ -175,8 +197,8 @@ export class NetStream {
     this.leave();
     this.pictures.clear();
     this.firstShown = Number.NaN;
-    this.videoCodec = null;
-    this.soundCodec = null;
+    this.video = null;
+    this.audio = null;
     this.paused = false;
     this.buffer ||= LEAST_BUFFER;
     if (url === null) {
@@ -218,10 +240,12 @@ export class NetStream {
     this.pictures.clear();
   }
 
-  /** Its SWF or its player is gone: closed, with nothing more told. */
+  /** Closed with nothing more told, not of the file's codecs either: its SWF or its player is gone, or AVM1's close(). */
   end(): void {
     this.close();
     this.queue = [];
+    this.video = null;
+    this.audio = null;
   }
 
   pause(): void {
@@ -303,6 +327,15 @@ export class NetStream {
   /** 0xffffffff until the file's length is known. */
   get bytesTotal(): number {
     return this.download?.total ?? 0;
+  }
+
+  /** FLV's number for what its pictures are in, and for its sound; Flash's own for none. */
+  get videoCodec(): number {
+    return (this.video && VIDEO_NUMBERS[this.video]) ?? NO_VIDEO;
+  }
+
+  get soundCodec(): number {
+    return (this.audio && SOUND_NUMBERS[this.audio]) ?? NO_SOUND;
   }
 
   /** The pictures shown a second, over the last one: 0 for the first half of it, and at the end as it was. */
@@ -488,8 +521,8 @@ export class NetStream {
       );
     };
     const { video, sound } = feed;
-    if (video && this.videoCodec === null) {
-      this.videoCodec = video.codec;
+    if (video && this.video === null) {
+      this.video = video.codec;
       if (playsVideo(video)) {
         prepare(prepareVideo());
       } else {
@@ -497,8 +530,8 @@ export class NetStream {
       }
     }
 
-    if (sound && this.soundCodec === null) {
-      this.soundCodec = sound.codec;
+    if (sound && this.audio === null) {
+      this.audio = sound.codec;
       if (!playsSound(sound)) {
         this.gap(sound.codec, "its sound is not heard");
       } else if (sound.codec === "mp3" && this.host.sounds.audio) {
