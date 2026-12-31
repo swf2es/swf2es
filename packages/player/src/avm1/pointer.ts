@@ -41,6 +41,12 @@ interface Spot {
 }
 
 export class Avm1Pointer implements Pointer {
+  /**
+   * How often it has the stage drawn before the next frame, as Flash
+   * Player 32 does once a button's or a clip's events have run, or a button
+   * shows another state: with all that scripts had changed by then. A drag,
+   * a selection and what Mouse's listeners change show at the next frame.
+   */
   redraws = 0;
   /** An AS3 host chooses which loaded movie may pick buttons; global mouse events still reach all. */
   pickable = true;
@@ -133,9 +139,7 @@ export class Avm1Pointer implements Pointer {
 
     const x = this.last?.x ?? 0;
     const y = this.last?.y ?? 0;
-    if (dragTo(this.stage, drag, x, y)) {
-      this.redraws++;
-    }
+    dragTo(this.stage, drag, x, y);
 
     if (drop && d instanceof MovieClip) {
       const visible = d.visible;
@@ -397,7 +401,6 @@ export class Avm1Pointer implements Pointer {
     const selection = this.selection;
     if (type === "move" && this.held && selection && this.onStage(selection.field)) {
       selection.field.select(selection.anchor, this.textPosition(selection.field, p.x, p.y));
-      this.redraws++;
     }
 
     if (left && type !== "move") {
@@ -409,14 +412,8 @@ export class Avm1Pointer implements Pointer {
     this.settle(p, left && type === "down");
     this.hovered(hovered);
 
-    // After the input and what it ran, as Ruffle resets the focus's highlight; a rectangle
-    // hidden so draws again, a move included.
-    const tracker = this.avm1.focusTracker;
-    const shown = tracker.highlight === "visible";
-    tracker.pointerInput(type, p.button ?? 0);
-    if (shown && tracker.highlight !== "visible") {
-      this.redraws++;
-    }
+    // After the input and what it ran, as Ruffle resets the focus's highlight.
+    this.avm1.focusTracker.pointerInput(type, p.button ?? 0);
   }
 
   private textPosition(field: TextObject, x: number, y: number): number {
@@ -639,7 +636,11 @@ export class Avm1Pointer implements Pointer {
     }
 
     if (kept.length > 0) {
-      this.redraws++;
+      // A text field's, a press on it that sets its caret, wait for the next frame.
+      if (kept.some(([d]) => !(d instanceof TextObject))) {
+        this.redraws++;
+      }
+
       this.avm1.input.buttonEvents(kept, now);
     }
 

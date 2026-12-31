@@ -39,8 +39,6 @@ interface Point {
 }
 
 export class TouchInput {
-  /** How many touch events may show before the next frame: a begin or an end, as a press. */
-  redraws = 0;
   private readonly points = new Map<number, Point>();
   /** Each point's latest move, handled at the next flush as the pointer's are. */
   private readonly moved = new Map<number, TouchState>();
@@ -309,7 +307,6 @@ export class TouchInput {
 
     this.hover(point, over, t, primary);
 
-    this.redraws++;
     if (type === "begin") {
       point.began = target;
       // A touch's begin and end are a user's gesture, as a press and a release are.

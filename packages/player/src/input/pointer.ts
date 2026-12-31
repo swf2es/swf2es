@@ -72,9 +72,11 @@ export class PointerInput implements Pointer {
   /** How many pointer events it has handled. */
   handled = 0;
   /**
-   * How many of them may show before the next frame: a button's state,
-   * focus or a selection changed. What a mouse listener changes otherwise
-   * shows at the next frame, as in Flash, unless it asks updateAfterEvent.
+   * How often one of them has the stage drawn before the next frame, as in
+   * Flash Player 32: a SimpleButton that shows another state, and what the
+   * AVM1 movies count (avm1/pointer.ts). All else, a press's focus and
+   * caret, a drag, what a listener changes, shows at the next frame, unless
+   * the listener asks updateAfterEvent.
    */
   redraws = 0;
   private hover: DisplayObject | null = null;
@@ -244,9 +246,7 @@ export class PointerInput implements Pointer {
     }
 
     const d = drag.target;
-    if (dragTo(this.stage, drag, x, y)) {
-      this.redraws++;
-    }
+    dragTo(this.stage, drag, x, y);
 
     let under = objectUnder(this.stage, x, y, d, this.scripting.quality);
     while (under && !under.object) {
@@ -373,7 +373,6 @@ export class PointerInput implements Pointer {
       // moves outside go on, to the stage, until the release.
       if (!this.held) {
         this.handled++;
-        this.redraws++;
         this.redraws += this.scripting.avm1Input?.leave(p) ?? 0;
         this.leave(p);
         this.updateCursor();
@@ -456,14 +455,6 @@ export class PointerInput implements Pointer {
       pictureDrawn();
     }
 
-    // What may show at once, rather than at the next frame: a hover that
-    // moves on or off a button or a sprite in buttonMode, as Ruffle redraws
-    // for, and more than Ruffle, any press or release, which may move focus
-    // and a caret, and a drag selecting text.
-    if (type !== "move" || (over !== this.hover && (buttonLike(over) || buttonLike(this.hover)))) {
-      this.redraws++;
-    }
-
     // The move a press or a release at a new point makes is the button's state before it.
     const moveDown = type === "move" ? down : this.held;
     if (moved) {
@@ -479,7 +470,6 @@ export class PointerInput implements Pointer {
         const m = invert(toStage(pressed, this.stage));
         if (m) {
           this.keyboard.dragged(pressed, ...apply(m, p.x, p.y));
-          this.redraws++;
         }
       }
     }
@@ -622,10 +612,6 @@ export class PointerInput implements Pointer {
       const over = target === this.stage ? null : target;
       if (over !== this.hover) {
         this.handled++;
-        if (buttonLike(over) || buttonLike(this.hover)) {
-          this.redraws++;
-        }
-
         this.hoverStates(this.hover, over, this.held);
         this.hoverTo(over, p, this.held);
       }
@@ -694,6 +680,7 @@ export class PointerInput implements Pointer {
 
     const next = d.enabled ? state : "up";
     if (d.state !== next) {
+      this.redraws++;
       d.enter(next, sound && d.enabled);
       try {
         this.scripting.showState(d);
@@ -1015,11 +1002,4 @@ function stateFrame(clip: MovieClip, state: ButtonState): void {
     clip.playing = false;
     clip.gotoFrame(label.frame, true);
   }
-}
-
-/** Whether `d` is a button, or a sprite in buttonMode, whose hover Ruffle redraws for. */
-function buttonLike(d: DisplayObject | null): boolean {
-  return (
-    d instanceof ButtonObject || !!(d?.object as { $buttonMode?: boolean } | null)?.$buttonMode
-  );
 }

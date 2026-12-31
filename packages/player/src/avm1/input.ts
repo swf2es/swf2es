@@ -202,6 +202,7 @@ export class Avm1Input implements InputState {
       // A key no keyPress took: Tab moves the focus, after what is queued runs; Enter and Space
       // press what has it.
       let used = pressed;
+      let handled = pressed;
       if (down && !pressed && keyCode === 9) {
         this.movie.queue.run();
         // A movie with nothing to tab to leaves Tab to the page.
@@ -209,9 +210,11 @@ export class Avm1Input implements InputState {
       } else if (down && !pressed && (keyCode === 13 || typed === 32)) {
         // A press it made keeps the page from acting on the key too: Space would scroll it.
         used = this.movie.focusTracker.activate();
+        handled = used;
       }
 
       this.movie.queue.run();
+      this.keyShown(handled);
       return used;
     } finally {
       this.movie.timers.end();
@@ -229,9 +232,17 @@ export class Avm1Input implements InputState {
       const pressed =
         this.queueKeyPress(press) || (press === 32 && this.movie.focusTracker.activate());
       this.movie.queue.run();
+      this.keyShown(pressed);
       return pressed;
     } finally {
       this.movie.timers.end();
+    }
+  }
+
+  /** A keyPress, or Enter or Space pressing what has the focus, draws at once as a button's events do. */
+  private keyShown(handled: boolean): void {
+    if (handled) {
+      this.movie.redrawn();
     }
   }
 

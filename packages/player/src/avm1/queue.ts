@@ -269,12 +269,16 @@ export class ActionQueue {
         const set = this.movie.sets.find((s) => s.keyFace === object || s.mouseFace === object);
         if (cx !== null && object !== null && set !== undefined) {
           const { realm, broadcastVersion } = set;
+          const { shared } = this.movie.rt;
+          const asked = shared.redrawAsked;
           this.movie.rt.call(cx, () => {
             avm1.broadcastMessage(realm, object, q.name, q.args, broadcastVersion, (listener) => {
               const display = listener.display;
               return display instanceof ClipNative && this.movie.removed(display.target);
             });
           });
+          // A listener's updateAfterEvent draws nothing, a clip's own does (Flash Player 32).
+          shared.redrawAsked = asked;
         }
         break;
       }
