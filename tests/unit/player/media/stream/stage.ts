@@ -11,7 +11,7 @@ import { numberOf } from "../../../../stream-media.ts";
 await loadDecoders();
 
 /** Lets what a promise's end asks for be done. */
-export const settled = async (times = 3): Promise<void> => {
+const settled = async (times = 3): Promise<void> => {
   for (let i = 0; i < times; i++) {
     await new Promise((done) => setImmediate(done));
   }

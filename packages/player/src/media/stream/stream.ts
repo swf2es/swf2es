@@ -299,7 +299,7 @@ export class NetStream {
     return this.download?.loaded ?? 0;
   }
 
-  /** UNKNOWN_TOTAL until the file's length is known. */
+  /** 0xffffffff until the file's length is known. */
   get bytesTotal(): number {
     return this.download?.total ?? 0;
   }

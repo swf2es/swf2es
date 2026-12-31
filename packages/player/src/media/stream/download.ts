@@ -5,7 +5,7 @@ import { loadWarning, noAnswer } from "../../load-warning.js";
 import { Feed } from "./feed.js";
 
 /** What bytesTotal says before a file's length is known. */
-export const UNKNOWN_TOTAL = 0xffffffff;
+const UNKNOWN_TOTAL = 0xffffffff;
 
 export class Download {
   readonly feed = new Feed();
