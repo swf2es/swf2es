@@ -23,6 +23,7 @@ import type { SoundMix } from "../audio.js";
 import type { MediaCodecs } from "../codecs.js";
 import type { SoundHost } from "../sounds.js";
 import type { VideoSource } from "../video.js";
+import { decodesAac } from "./aac.js";
 import { Download } from "./download.js";
 import type { Feed, Place } from "./feed.js";
 import { decodesH264 } from "./late-pictures.js";
@@ -33,7 +34,7 @@ import { playsSound, StreamSound } from "./sound.js";
 /** What a stream asks of its player. */
 export interface StreamHost {
   readonly sounds: SoundHost;
-  /** What decodes H.264; null for nothing. */
+  /** What decodes H.264 and AAC; null for nothing. */
   readonly codecs: MediaCodecs | null;
   /** The player's clock, in ms. */
   now(): number;
@@ -168,10 +169,14 @@ export class NetStream {
   private lost = false;
   /** Whether Seek.Complete is told with the first picture, which is still being decoded. */
   private seeking = false;
+  /** What AAC's decoder has to know for the sound read next. */
+  private soundSetup: Uint8Array | null = null;
   /** How long the pictures have played on since the sound ended, in ms. */
   private soundOut = 0;
   /** Whether a frame was read that nothing here decodes. */
   private unplayable = false;
+  /** The codecs of the file that it was told are not decoded. */
+  private readonly told = new Set<string>();
 
   /** A seek asked for, in ms. */
   private target: number | null = null;
@@ -509,14 +514,14 @@ export class NetStream {
 
   /** What plays is let go of, but for the picture. */
   private leave(): void {
-    this.sound?.pause();
-    this.sound = null;
+    this.dropSound();
     this.download?.drop();
     this.download = null;
     this.scripts.length = 0;
     this.target = null;
     this.rest = null;
     this.unplayable = false;
+    this.told.clear();
   }
 
   /** Playing goes on from `place`: nothing read before counts. */
@@ -531,9 +536,14 @@ export class NetStream {
     this.lost = false;
     this.seeking = false;
     this.soundOut = 0;
-    this.sound?.pause();
-    this.sound = null;
+    this.dropSound();
+    this.soundSetup = this.download?.feed.setupBefore("aac", index) ?? null;
     this.pictures.restart(index);
+  }
+
+  private dropSound(): void {
+    this.sound?.close();
+    this.sound = null;
   }
 
   /** A piece of `download` came: what its codecs need is loaded before it is played. */
@@ -568,6 +578,8 @@ export class NetStream {
       this.audio = sound.codec;
       if (!playsSound(sound)) {
         this.gap(sound.codec, "its sound is not heard");
+      } else if (sound.codec === "aac" && this.host.sounds.audio && !decodesAac(this.host.codecs)) {
+        this.undecoded("AAC", NO_CODECS, "its sound is not heard");
       } else if (sound.codec === "mp3" && this.host.sounds.audio) {
         prepare(prepareMp3());
       }
@@ -579,8 +591,13 @@ export class NetStream {
     this.host.warn(`swf2es: a NetStream's file is in ${name}, not supported yet: ${result}`);
   }
 
-  /** Nothing here decodes `codec`, for `reason`. */
-  private undecoded(codec: string, reason: string, result: string): void {
+  /** Nothing here decodes `codec`, for `reason`: told once a file, though each seek has a decoder of its own. */
+  private undecoded(codec: "H.264" | "AAC", reason: string, result: string): void {
+    if (this.told.has(codec)) {
+      return;
+    }
+
+    this.told.add(codec);
     this.host.warn(`swf2es: a NetStream's file is in ${codec}, and ${result}: ${reason}`);
   }
 
@@ -803,6 +820,12 @@ export class NetStream {
         this.scripts.push(packet);
         this.source.declared = sizeOf(packet.data) ?? this.source.declared;
         break;
+      case "setup":
+        if (packet.codec === "aac") {
+          this.soundSetup = packet.description;
+        }
+
+        break;
     }
   }
 
@@ -841,15 +864,17 @@ export class NetStream {
   }
 
   private takeSound(packet: SoundPacket): void {
-    const { sounds, live } = this.host;
+    const { sounds, live, codecs } = this.host;
     if (!this.sound) {
-      this.sound = new StreamSound(sounds, live, this.mix);
+      this.sound = new StreamSound(sounds, live, this.mix, codecs, (reason) =>
+        this.undecoded("AAC", reason, "its sound is not heard"),
+      );
       if (this.state === "playing" && !this.paused) {
         this.sound.play();
       }
     }
 
-    this.sound.append(packet);
+    this.sound.append(packet, this.soundSetup);
   }
 
   /** The script tags due by `time`, in the file's order. */

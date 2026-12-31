@@ -2,10 +2,12 @@
 // whole player stepped by hand, a frame each 50 ms, and what it traced.
 import type { FetchRequest } from "../../../../packages/player/dist/hosts.js";
 import type { AudioHost } from "../../../../packages/player/dist/media/audio.js";
+import type { MediaCodecs } from "../../../../packages/player/dist/media/codecs.js";
 import { loadDecoders } from "../../../../packages/player/dist/media/embedded-video.js";
 import { flv, flvTag } from "../../../flv-writer.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../stream-media.ts";
 import * as w from "../../../swf-writer.ts";
+import { CODED } from "../media/stream/late-codecs.ts";
 import { actions, files, type Played, playSwf, take } from "./network.ts";
 
 // Loaded once for all: a stream then waits for it no longer than for its file.
@@ -32,6 +34,7 @@ export const FILES: Record<string, Uint8Array> = {
     ],
   }),
   "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
+  "coded.flv": CODED,
   "broken.flv": flv([
     // A number, then an object whose second value is cut.
     flvTag(18, [
@@ -66,6 +69,7 @@ function open(who) { return hear(new NetStream(nc), who); }
 interface Options {
   version?: number;
   audio?: AudioHost | null;
+  codecs?: MediaCodecs | null;
   placed?: Uint8Array[];
   /** SWFs beside the streams' files. */
   swfs?: Record<string, Uint8Array>;
@@ -80,7 +84,7 @@ export interface Run extends Played {
 /** Plays `source` after HEAD. */
 export async function run(
   source: string,
-  { version = 8, audio = null, placed = [], swfs = {}, asked = [] }: Options = {},
+  { version = 8, audio = null, codecs = null, placed = [], swfs = {}, asked = [] }: Options = {},
 ): Promise<Run> {
   const swf = w.swf({
     version,
@@ -91,7 +95,7 @@ export async function run(
     tags: [...placed, actions(HEAD + source, version), w.showFrame(), w.end()],
   });
   const fetch = files({ ...FILES, ...swfs }, asked);
-  const played = await playSwf(swf, { audio, fetch, url: "http://example.test/app.swf" });
+  const played = await playSwf(swf, { audio, codecs, fetch, url: "http://example.test/app.swf" });
   const tick = async (frames: number) => {
     for (let i = 0; i < frames; i++) {
       await played.avm1.settled();
