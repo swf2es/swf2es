@@ -6,6 +6,7 @@
 import { isAs3, readSwf, readSwfHeader } from "@swf2es/format";
 import {
   type AirApp,
+  browserFetch,
   configure,
   filtersGreyOutFiles,
   openAirApp,
@@ -89,6 +90,19 @@ configure({
   interpolate: switches.choices().interpolate,
   // The page shows its own loading state, which says what loads.
   loadingScreen: false,
+  fetch: async (request, signal, progress) => {
+    try {
+      const result = await browserFetch(request, signal, progress);
+      if (result.status >= 400) {
+        missing(request.url, signal);
+      }
+
+      return result;
+    } catch (error) {
+      missing(request.url, signal);
+      throw error;
+    }
+  },
 });
 
 // --- The console panel --------------------------------------------------
@@ -192,6 +206,8 @@ let current: {
   /** The AIR application `bytes` is the content SWF of; null for a SWF. */
   air: AirApp | null;
 } | null = null;
+/** The first file a SWF opened from disk asked for that is not here; null until one does. */
+let missingFile: string | null = null;
 let loadGeneration = 0;
 let inputGeneration = 0;
 let downloadAbort: AbortController | null = null;
@@ -209,6 +225,47 @@ bindMeter(player, byId("meter-toggle"));
 function showStatus(message: string, isError = false): void {
   status.textContent = message;
   status.classList.toggle("error", isError);
+}
+
+/** The status line of `name` as it plays. */
+function showPlaying(name: string): void {
+  if (missingFile === null) {
+    showStatus(`Playing ${name}.`);
+  } else {
+    showStatus(missingMessage(name, missingFile), true);
+  }
+}
+
+function missingMessage(name: string, file: string): string {
+  return (
+    `${name} asked for ${file}, but a page sees only the file you open. The desktop app can play` +
+    " it with its folder. An AIR application also opens here, as its .air or a .zip of its folder."
+  );
+}
+
+/**
+ * A load of what plays failed: said once where it is a file beside a SWF
+ * opened from disk, whose relative URLs come to this site (playFile), where
+ * nothing of its folder is. Any other URL is one it named whole, whose
+ * failure is its server's.
+ */
+function missing(url: string, signal: AbortSignal): void {
+  if (signal.aborted || missingFile !== null || current?.facts.origin !== LOCAL || current.air) {
+    return;
+  }
+
+  const { origin, pathname } = new URL(url);
+  if (origin !== location.origin) {
+    return;
+  }
+
+  const beside = new URL("local/", SITE).pathname;
+  missingFile = decoded(pathname.startsWith(beside) ? pathname.slice(beside.length) : pathname);
+  write("warn", missingMessage(current.name, missingFile));
+  // While it starts, the status line says so; `play` then says this.
+  if (loading.hidden) {
+    showPlaying(current.name);
+  }
 }
 
 /**
@@ -296,6 +353,7 @@ async function play(
 
   const generation = ++loadGeneration;
   const choices = switches.choices();
+  missingFile = null;
   current = {
     bytes,
     name,
@@ -337,7 +395,7 @@ async function play(
 
     if (input === inputGeneration) {
       hideLoading();
-      showStatus(`Playing ${name}.`);
+      showPlaying(name);
       player.focus();
     }
   } catch (error) {
@@ -448,15 +506,18 @@ function swfUrl(url: string): URL | null {
   return absolute;
 }
 
+/** `path`, a URL's, as it reads, or as it is written where an escape in it is malformed. */
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /** The file name a URL ends in, or its host. */
 function fileName(url: URL): string {
-  const last = url.pathname.split("/").pop() || url.host;
-  try {
-    return decodeURIComponent(last);
-  } catch {
-    // A malformed escape: the name as it is written.
-    return last;
-  }
+  return decoded(url.pathname.split("/").pop() || url.host);
 }
 
 /** A size in bytes as the loading state gives it. */

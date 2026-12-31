@@ -2769,7 +2769,9 @@ application's id: a page has no keychain to encrypt them by, and the
 browser keeps them as it keeps the site's other data.
 The element is its one window, at the descriptor's size, and
 `flash.display.Screen` has the one screen the page is on (`window.screen`).
-The play page opens `.air` and `.zip` files too.
+The play page opens `.air` and `.zip` files too. A SWF opened there alone
+finds none of the files beside it on your disk, which a page cannot see:
+the page then says which it asked for.
 
 ### HTTP error responses
 
