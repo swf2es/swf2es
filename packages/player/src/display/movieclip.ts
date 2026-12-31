@@ -669,7 +669,7 @@ export class MovieClip extends Container {
     const from = this.past ? count : this.currentFrame;
     const rewind = target < from;
     const avm1 = this.library.avm1;
-    const due = this.scriptedFrame !== this.currentFrame;
+    const due = this.scriptedFrame !== this.currentFrame && this.scripts.has(this.currentFrame);
 
     // A goto past the last frame reads its definitions without queueing its frame actions (adl).
     if (target !== from) {
@@ -838,7 +838,8 @@ export class MovieClip extends Container {
       this.scriptAgain();
     }
 
-    // Past its last frame it has none to run a script of, but where one was due already the last's.
+    // Past its last frame it has none to run a script of, but where a script was due already, not
+    // only a frame without one entered, the last's (`past-unscripted`).
     this.past = !avm1 && frame > last;
     if (this.past && !due) {
       this.scriptedFrame = this.currentFrame;

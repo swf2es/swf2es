@@ -2899,6 +2899,29 @@ export const timelineCases: PlayerCase[] = [
       root: true,
     }),
   ),
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `past-unscripted-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, null, [[]]],
+            [2, "Kid", [[named(1, 1, "part")], [], [], [], [], []]],
+            [3, "Actor", [[named(1, 1, "part")], []]],
+          ],
+          [[]],
+          version,
+        ),
+      script: "PastUnscripted",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos, which version 9 has none of.
+      frames: version === 9 ? 160 : 260,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
   {
     name: "goto-twice-9",
     swf: (abc) =>
