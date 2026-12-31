@@ -3,7 +3,7 @@
 // uploaded, from a URL fetched here (where its server allows another
 // origin to), from ?swf=, or from the demos the build made. Its traces and
 // errors reach the page's console, which the panel shows.
-import { isAs3, readSwf, readSwfHeader } from "@swf2es/format";
+import { isAs3, madeForPhones, readSwf, readSwfHeader } from "@swf2es/format";
 import {
   type AirApp,
   browserFetch,
@@ -679,10 +679,12 @@ stage.addEventListener("keydown", (e) => {
 quality.addEventListener("change", () => player.setAttribute("quality", quality.value));
 scale.addEventListener("change", () => player.setAttribute("scale", scale.value));
 // A SWF that asks for noScale is shown at its own size, as a page embedding it at that size
-// shows it, not stretched across the box with the rest left empty.
+// shows it, not stretched across the box with the rest left empty. To an AIR application made
+// for phones the box is its screen, which it has laid itself out by before it asks: it stays.
 player.addEventListener("stagelayout", (e) => {
   const { scaleMode } = (e as CustomEvent<{ scaleMode: string }>).detail;
-  stage.classList.toggle("authored", scaleMode === "noScale");
+  const phone = !!current?.air && madeForPhones(current.air.xml);
+  stage.classList.toggle("authored", scaleMode === "noScale" && !phone);
 });
 
 function restart(): void {

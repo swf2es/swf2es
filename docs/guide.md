@@ -2773,6 +2773,19 @@ The play page opens `.air` and `.zip` files too. A SWF opened there alone
 finds none of the files beside it on your disk, which a page cannot see:
 the page then says which it asked for.
 
+### Applications made for phones
+
+A phone's application fills its screen, and many lay themselves out by its
+size. The player gives them its own box, the element's or the desktop
+window's, as `Stage.fullScreenWidth` and `fullScreenHeight` and
+`Capabilities.screenResolutionX` and `screenResolutionY`, and the new size
+as it changes. An application is a phone's where the first profile its
+descriptor's `supportedProfiles` names is `mobileDevice` or
+`extendedMobileDevice`, or, where it names none, where it has an
+`<android>` or `<iPhone>` part and its `initialWindow` no width or height.
+Any other has the monitor's size there. Give the element a phone's
+proportions, such as 360 by 640, for one that expects them.
+
 ### HTTP error responses
 
 A `URLLoader` or `URLStream` whose response tells an HTTP error (404, 500)

@@ -395,6 +395,25 @@ prompt, as AIR's application sandbox has them (`network.ts`'s
 "application" movie). `tests/desktop/smoke.ts` runs one in headless
 Electron, `tests/desktop/air-package.ts` one packed.
 
+## AIR applications made for phones
+
+adl runs an application in the first profile its `supportedProfiles`
+names. In `mobileDevice` and `extendedMobileDevice` it simulates a phone:
+measured in AIR 51.5's adl on a 1920 × 1080 monitor, `Stage.fullScreenWidth`
+and `fullScreenHeight` are the phone's (320 × 480, or `-screensize`'s), and
+so is the stage of a `fullScreen` window. In
+`desktop`, and with no profile named and no `-profile`, they are the
+monitor's. `madeForPhones` (`format`'s `air-descriptor.ts`) follows that,
+and takes one that names none for a phone's too where it has an `<android>`
+or `<iPhone>` part and its window no size: packaged for phones, it never
+ran as adl runs it by default. The element tells Scripting its box
+(`setScreenBox`), as it is laid out and before the first script runs, and
+for such an application alone the box is `screenCapabilities`' resolution.
+`Capabilities.screenResolutionX` and `Y` are the box too, as on a phone;
+adl leaves them the monitor's, as it does `Screen.mainScreen`, which stays
+so here. Of the rest adl simulates, nothing is: `NativeWindow` is
+supported, `displayState` starts normal and no orientation changes.
+
 ## Full screen
 
 `Stage.displayState` asks the host's `FullScreenHost` (`hosts.ts`):

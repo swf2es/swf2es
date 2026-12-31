@@ -1132,6 +1132,62 @@ async function check(): Promise<void> {
           },
         ],
         [
+          "an AIR application made for phones keeps the box it laid itself out by",
+          async () => {
+            const source = `package {
+  import flash.display.Sprite;
+  public class SitePhone extends Sprite {
+    public function SitePhone() {
+      trace("site phone: " + stage.fullScreenWidth + "x" + stage.fullScreenHeight);
+      stage.scaleMode = "noScale";
+      trace("site phone: laid out");
+    }
+  }
+}`;
+            const abc = compileScripts([{ name: "SitePhone", source }], `${out}scripts`).get(
+              "SitePhone",
+            ) as Uint8Array;
+            writeFileSync(
+              `${out}phone.air`,
+              zip([
+                {
+                  name: "META-INF/AIR/application.xml",
+                  data: `<application xmlns="http://ns.adobe.com/air/application/51.3"><id>org.example.phone</id><supportedProfiles>mobileDevice</supportedProfiles><initialWindow><content>SitePhone.swf</content></initialWindow></application>`,
+                },
+                {
+                  name: "SitePhone.swf",
+                  data: w.swf({
+                    width: 160,
+                    height: 240,
+                    frameRate: 30,
+                    frameCount: 1,
+                    tags: [
+                      w.fileAttributes(true),
+                      w.doAbc(abc, "SitePhone"),
+                      w.symbolClass([[0, "SitePhone"]]),
+                      w.showFrame(),
+                      w.end(),
+                    ],
+                  }),
+                },
+              ]),
+            );
+            const { result } = await send<{ result: { objectId: string } }>("Runtime.evaluate", {
+              expression: "document.getElementById('file')",
+            });
+            await send("DOM.setFileInputFiles", {
+              objectId: result.objectId,
+              files: [`${out}phone.air`],
+            });
+            await until(playing("phone.air"));
+            await until(logHas("site phone: laid out"));
+            const box = await value<string>(
+              "(({ clientWidth, clientHeight }) => clientWidth + 'x' + clientHeight)(document.getElementById('player'))",
+            );
+            assert.equal(await value<boolean>(logHas(`site phone: ${box}`)), true, box);
+          },
+        ],
+        [
           "a SWF opened from disk that asks for a file beside it says which, once",
           async () => {
             // It loads what its name lists in turn, each after the last has failed.

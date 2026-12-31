@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readAirDescriptor, readAirPackage, readZip, ZipError } from "@swf2es/format";
+import {
+  madeForPhones,
+  readAirDescriptor,
+  readAirPackage,
+  readZip,
+  ZipError,
+} from "@swf2es/format";
 import { zip } from "../../zip-writer.ts";
 
 const DESCRIPTOR = `<?xml version="1.0" encoding="utf-8" ?>
@@ -40,6 +46,39 @@ test("a descriptor's id, and its first window's content, title and size", () => 
     /no <id>/,
   );
   assert.throws(() => readAirDescriptor("<application><id>a</id></application>"), /no <content>/);
+});
+
+test("a phone's application is told by its first profile, else by its parts for phones", () => {
+  const app = (parts: string, window = "") =>
+    `<application><id>a</id>${parts}<initialWindow><content>a.swf</content>${window}</initialWindow></application>`;
+  const profiles = (names: string) => `<supportedProfiles>${names}</supportedProfiles>`;
+  const platforms = "<iPhone><InfoAdditions/></iPhone><android/>";
+  const size = "<width>640</width><height>480</height>";
+  // As adl, with no -profile, runs each: a phone's box, or the monitor.
+  for (const names of [
+    "mobileDevice",
+    "mobileDevice desktop",
+    "extendedMobileDevice mobileDevice",
+  ]) {
+    assert.equal(madeForPhones(app(profiles(names))), true, names);
+    assert.equal(madeForPhones(app(profiles(` ${names} `), size)), true, names);
+  }
+
+  for (const names of ["desktop", "desktop mobileDevice", "extendedDesktop", "tv mobileDevice"]) {
+    assert.equal(madeForPhones(app(profiles(names) + platforms)), false, names);
+  }
+
+  // None named: every profile is supported, and only a phone's packager needs a phone's part.
+  assert.equal(madeForPhones(app(platforms)), true);
+  assert.equal(
+    madeForPhones(app("<android>\n<x/></android>", "<fullScreen>true</fullScreen>")),
+    true,
+  );
+  assert.equal(madeForPhones(app(platforms, size)), false);
+  assert.equal(madeForPhones(app(`<!-- ${platforms} -->`)), false);
+  assert.equal(madeForPhones(app("", "<fullScreen>true</fullScreen>")), false);
+  assert.equal(madeForPhones(DESCRIPTOR), false);
+  assert.equal(madeForPhones(""), false);
 });
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);

@@ -352,6 +352,11 @@ fetch-electron` does so ahead, for the tests.
   removed when something else opens, on Close Movie and as the app quits;
   its storage directory stays, the same at each start. A package's
   signature is not checked.
+- **Applications made for phones**, by their descriptor's
+  `supportedProfiles` (`mobileDevice` first), or without one by an
+  `<android>` or `<iPhone>` part and no window size, have the player's box
+  as their screen: `Stage.fullScreenWidth` and `fullScreenHeight`, and
+  `Capabilities.screenResolutionX` and `Y`. A desktop's have the monitor's.
 - **Case in names.** Windows and macOS find a file whatever case its name
   is given in, so content made there names files as it likes. On Linux, a
   path a SWF or an AIR application names that is not there exactly is

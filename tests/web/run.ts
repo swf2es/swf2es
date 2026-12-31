@@ -94,6 +94,7 @@ const abcs = compileScripts(
     { name: "FullScreenTest", source: readFileSync(`${here}scripts/FullScreenTest.as`, "utf8") },
     { name: "AirWebTest", source: readFileSync(`${here}scripts/AirWebTest.as`, "utf8") },
     { name: "AirAloneTest", source: readFileSync(`${here}scripts/AirAloneTest.as`, "utf8") },
+    { name: "AirPhoneTest", source: readFileSync(`${here}scripts/AirPhoneTest.as`, "utf8") },
     { name: "UnmuteTest", source: readFileSync(`${here}scripts/UnmuteTest.as`, "utf8") },
     {
       name: "RelativeUrlsTest",
@@ -260,6 +261,23 @@ writeFileSync(
     { name: "data/hello.txt", data: "hello from the package", deflated: true },
   ]),
 );
+// One SWF packed for phones and for the desktop, which its descriptor's profiles tell apart.
+for (const profile of ["mobileDevice", "desktop"]) {
+  writeFileSync(
+    `${site}air-${profile}.air`,
+    zip([
+      {
+        name: "META-INF/AIR/application.xml",
+        data: `<application xmlns="http://ns.adobe.com/air/application/51.3"><id>org.swf2es.${profile}</id><supportedProfiles>${profile}</supportedProfiles><initialWindow><content>AirPhoneTest.swf</content><fullScreen>true</fullScreen></initialWindow></application>`,
+      },
+      {
+        name: "AirPhoneTest.swf",
+        data: bare(abcs.get("AirPhoneTest") as Uint8Array, 1, "AirPhoneTest", 640, 960),
+      },
+    ]),
+  );
+}
+
 // A SWF that names AIR's classes, served alone, with a file of its own beside it.
 writeFileSync(
   `${site}air-alone.swf`,
@@ -1596,6 +1614,21 @@ check("an AIR package plays as adl runs it, its files read from memory", async (
   // NativeApplication.exit stopped it, and the page heard the code.
   assert.equal(r.exit, 3);
   assert.equal(r.playing, false);
+});
+
+check("an AIR application made for phones has its box as its screen", async (evaluate) => {
+  const r = await call<{ phone: string[]; desktop: string[]; screen: string }>(
+    evaluate,
+    "airPhoneRun()",
+  );
+  // From its first script on, and as the box changes.
+  assert.deepEqual(r.phone, ["phone: start 240x320 240x320", "phone: resize 300x200 300x200"]);
+  // A desktop's has the monitor's, whatever its box.
+  assert.deepEqual(r.desktop, [
+    `phone: start ${r.screen} ${r.screen}`,
+    `phone: resize ${r.screen} ${r.screen}`,
+  ]);
+  assert.notEqual(r.screen, "240x320");
 });
 
 check("an AIR application finds what it wrote and kept when it plays again", async (evaluate) => {
