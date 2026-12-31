@@ -80,10 +80,11 @@ function as3Swf(name: string, url?: string): Uint8Array {
 /** A player whose fetches wait for `answer`, and what its Loaders' LoaderInfos and SWFs say. */
 async function loading() {
   const lines: string[] = [];
+  const warnings: string[] = [];
   const waiting = new Map<string, (result: FetchResult) => void>();
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
-    warn: () => {},
+    warn: (message) => warnings.push(message),
     url: "http://example.test/main.swf",
     decodeImage: async () => ({ width: 2, height: 1, rgba: new Uint8Array(8).fill(255) }),
     fetch: ({ url }) =>
@@ -126,6 +127,7 @@ async function loading() {
     player,
     scripting,
     lines,
+    warnings,
     load(url: string) {
       const loader = made(url);
       scripting.loads.requestLoadUrl(loader, url);
@@ -221,4 +223,31 @@ test("a load whose host never settles its closed fetch is let go of", { skip }, 
   scripting.loads.closeLoad(loader);
   player.tick();
   assert.equal((scripting.loads as unknown as { loads: unknown[] }).loads.length, 0);
+});
+
+test("the host's log is told of each load that brought nothing, and not of one closed", {
+  skip,
+}, async (t) => {
+  const { player, scripting, warnings, load, loadBytes, answer, until } = await loading();
+  t.after(() => player.destroy());
+  load("missing.swf");
+  load("busy.swf");
+  load("cut.swf");
+  scripting.loads.closeLoad(load("closed.swf"));
+  const whole = avm1Swf();
+  answer("missing.swf", null);
+  answer("busy.swf", new TextEncoder().encode("<html>busy</html>"));
+  answer("cut.swf", whole.slice(0, whole.length - 3));
+  answer("closed.swf", null);
+  await until("busy.swf failed");
+  await until("cut.swf complete");
+  loadBytes("bytes", new Uint8Array(9));
+  await until("bytes failed");
+
+  assert.deepEqual(warnings.sort(), [
+    "swf2es: http://example.test/busy.swf did not load: its 17 bytes are no SWF or image",
+    `swf2es: http://example.test/cut.swf came cut short: ${whole.length - 3} of its ${whole.length} bytes`,
+    "swf2es: http://example.test/main.swf/[[DYNAMIC]]/1 did not load: its 9 bytes are no SWF or image",
+    "swf2es: http://example.test/missing.swf did not load: the server answered 404",
+  ]);
 });

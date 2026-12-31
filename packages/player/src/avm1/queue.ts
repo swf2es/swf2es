@@ -246,7 +246,7 @@ export class ActionQueue {
         break;
       }
       case HALT:
-        this.movie.halted = true;
+        this.movie.unreadable();
         break;
       case CALL: {
         const cx = this.movie.activationOf(clip);

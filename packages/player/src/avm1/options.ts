@@ -44,6 +44,12 @@ export interface Avm1Options extends RepeatOptions {
    * "\r" in it breaks Flash's log's line as a "\n" does.
    */
   print?: (line: string) => void;
+  /**
+   * Where the player's warnings go, as Scripting's: a load that brought
+   * nothing, a SWF stopped at actions no player can read. The console's
+   * warn by default.
+   */
+  warn?: (message: string) => void;
   /** An error a block threw that nothing caught: the console's by default. The SWF plays on. */
   onUncaught?: (error: unknown) => void;
   /** The SWF's URL, which `_url` gives. */

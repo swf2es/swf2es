@@ -237,7 +237,7 @@ export class Faces {
 
     switch (stopOf(events)) {
       case "place":
-        movie.halted = true;
+        movie.unreadable();
         break;
       case "construct":
         movie.queue.enqueue(CONSTRUCT, new Queued(HALT, d));

@@ -130,6 +130,7 @@ export class Avm1Movies {
     return {
       print: s.rt.print,
       warnings: s.avm1Warnings,
+      warn: s.warn,
       // AVM1 has no event for it: the host's alone.
       onUncaught: (error) => s.tellHost(error),
       // One from bytes has the URL of the SWF that loaded it, not its LoaderInfo's

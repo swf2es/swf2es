@@ -107,6 +107,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The operand stack, which every activation of a frame's actions shares. */
   readonly st: avm1.Value[] = [];
   readonly onUncaught: (error: unknown) => void;
+  readonly warn: (message: string) => void;
 
   /**
    * The main SWF, the one the player plays, and each SWF by its library,
@@ -259,6 +260,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   constructor(codegen: Codegen, options: Avm1Options = {}) {
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
+    this.warn = options.warn ?? ((message) => console.warn(message));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
     this.platform = { ...platformCapabilities(), ...options.platform };
@@ -683,6 +685,16 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       // Player skips future ticks for a halted movie.
       this.fileLifetime.abort();
       this.capture.destroy();
+    }
+  }
+
+  /** Stopped at actions Flash cannot read, as its player stops there, which no script hears of: the host's log is told. */
+  unreadable(): void {
+    if (!this.halted) {
+      this.halted = true;
+      this.warn(
+        `swf2es: ${this.url || "the SWF"} stopped at actions that Flash cannot read either`,
+      );
     }
   }
 

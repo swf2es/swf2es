@@ -5,7 +5,7 @@
 // What a load is, what its LoaderInfo hears as its bytes come, and how its
 // content is put in its Loader are load.ts's, load-progress.ts's and
 // load-content.ts's; the loads of anything but a Loader are requests.ts's.
-import { definesImports, isAs3, readSwf, type Swf } from "@swf2es/format";
+import { definesImports, isAs3, isSwf, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
@@ -14,6 +14,7 @@ import { jpegXrArea } from "../bitmap/jpegxr-file.js";
 import type { MovieClip } from "../display/display.js";
 import { type Library, readLibrary } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
+import { cutWarning, loadWarning, noAnswer, noContentIn } from "../load-warning.js";
 import { warmAudioFor } from "../media/sounds.js";
 import { piecesOf } from "../pieces.js";
 import type { Scripting } from "../scripting.js";
@@ -38,7 +39,7 @@ const UNKNOWN_OWNER = "about:blank";
 /**
  * An AVM1 movie a loadBytes made, for the end of a frame: Flash makes its
  * AVM1Movie in the call and has it by the end of the frame, once its
- * images are decoded here; `failed` if they could not be.
+ * images are decoded here; `failed` says why they could not be.
  */
 interface Avm1Load {
   load: Load;
@@ -46,7 +47,7 @@ interface Avm1Load {
   library: Library;
   movie: AsObject;
   ready: boolean;
-  failed: boolean;
+  failed: string | null;
   /** What it imports, gathered as its images decode, which its VM takes as it is made. */
   imports: Gathered[];
 }
@@ -291,13 +292,14 @@ export class Loads {
         .then(async (result) => {
           if (!result.bytes) {
             load.failed = `${errorText(2035)} URL: ${url}`;
+            load.why = noAnswer(result.status);
             return;
           }
 
           load.bytes = result.bytes;
           load.ready = await this.prepare(load);
         })
-        .catch(() => this.noContent(load)),
+        .catch((error) => this.noContent(load, error)),
     );
   }
 
@@ -377,8 +379,10 @@ export class Loads {
    * Unknown or undecodable content, or code that does not link: its bytes
    * came, as its progress tells first (completeLoad).
    */
-  private noContent(load: Load): void {
+  private noContent(load: Load, error: unknown): void {
     const text = errorText(2124);
+    const known = isSwf(load.bytes) || imageFormat(load.bytes) !== null;
+    load.why = known ? String(error) : noContentIn(load.bytes);
     load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
     load.arrived = true;
   }
@@ -399,7 +403,7 @@ export class Loads {
         (pixels) => {
           load.ready = () => placeImage(this.s, load, pixels, "image/jpegxr");
         },
-        () => this.noContent(load),
+        (error) => this.noContent(load, error),
       ),
     );
   }
@@ -420,7 +424,7 @@ export class Loads {
       library,
       movie: this.s.avm1Movies.object(library, load.name),
       ready: false,
-      failed: false,
+      failed: null,
       imports: [],
     };
     this.avm1Loads.push(pending);
@@ -443,9 +447,9 @@ export class Loads {
         () => {
           pending.ready = true;
         },
-        () => {
+        (error) => {
           pending.ready = true;
-          pending.failed = true;
+          pending.failed = String(error);
         },
       ),
     );
@@ -494,10 +498,16 @@ export class Loads {
     }
 
     if (load.ready) {
+      const cut = load.swf && cutWarning(this.named(load), load.swf);
+      if (cut) {
+        this.s.warn(cut);
+      }
+
       ends.push(load.ready());
       return;
     }
 
+    this.warn(load, load.why);
     // Bytes that came and are no content were told as any are, OPEN and
     // PROGRESS, as they came; its bytes stay empty.
     const info = this.s.loaderInfos.of(load.loader);
@@ -515,6 +525,16 @@ export class Loads {
     }
 
     dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
+  }
+
+  /** The host's log told that `load` came to nothing, which its SWF may tell no one of. */
+  private warn(load: Load, why: string): void {
+    this.s.warn(loadWarning(this.named(load), why));
+  }
+
+  /** What the host's log calls `load`: its URL, or that of its bytes. */
+  private named(load: Load): string {
+    return load.url ?? this.s.loaderInfos.of(load.loader).$dynamic;
   }
 
   /** The AVM1 movies from bytes ready by the end of this frame, the last asked first. */
@@ -545,7 +565,8 @@ export class Loads {
       return;
     }
 
-    if (pending.failed) {
+    if (pending.failed !== null) {
+      this.warn(load, pending.failed);
       dispatchEvent(
         this.s,
         this.s.loaderInfos.of(load.loader),

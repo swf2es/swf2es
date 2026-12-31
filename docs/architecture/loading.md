@@ -105,6 +105,13 @@ the player. Several loads from bytes asked in one frame all come in the
 next, here in the order asked; adl completes them in an order of its
 own, neither that order nor its reverse.
 
+A load that comes to nothing is told to the host's log as well as to the
+SWF (`load-warning.ts`, through Scripting's and Avm1Options' `warn`): one
+that got no answer or a status that is an error, one whose bytes are no SWF
+or image or do not link, and a SWF whose end never came. A SWF often
+listens for no error, and a browser's console has no line for an answer
+that came whole and is a page of HTML, nor Firefox's for one that failed.
+
 ### Large JPEG XR images
 
 A JPEG XR takes some 25 ms a million pixels here, 95 ms for one of 2048 by

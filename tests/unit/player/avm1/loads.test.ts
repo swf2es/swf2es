@@ -1761,6 +1761,7 @@ say("a"); loader.loadClip("image.png", 0);`,
 test("a SWF whose end never came plays without the tag it ends inside, and the movie plays on", async () => {
   // Flash Player 32's projector: the child's cut DoAction never runs, its onLoadInit comes, and
   // what loads after it does too.
+  const warnings: string[] = [];
   const whole = movie(`trace("whole " + this._name);`);
   const played = await play(
     `var listener = { onLoadInit: function (clip) { trace("init " + clip._name); } };
@@ -1778,6 +1779,7 @@ test("a SWF whose end never came plays without the tag it ends inside, and the m
     };`,
     {
       fetch: files({ "cut.swf": whole.slice(0, whole.length - 12), "whole.swf": whole }),
+      warn: (message) => warnings.push(message),
     },
   );
   for (let i = 0; i < 4; i++) {
@@ -1787,4 +1789,46 @@ test("a SWF whose end never came plays without the tag it ends inside, and the m
 
   assert.deepEqual(take(played), ["whole b", "init b", "init a", "whole c", "init c"]);
   assert.equal(played.avm1.halted, false);
+  assert.deepEqual(warnings, [
+    `swf2es: file:///t/cut.swf came cut short: ${whole.length - 12} of its ${whole.length} bytes`,
+  ]);
+});
+
+test("the host's log is told of each load that brought nothing, and of a SWF stopped for good", async () => {
+  const warnings: string[] = [];
+  // ActionPush of more bytes than the tag has, which stops the SWF in Flash too.
+  const unreadable = w.doAction([0x96, 0xff, 0x7f, 0x00, 0x41]);
+  const played = await play(
+    `for (var i = 1; i <= 3; i++) {
+      createEmptyMovieClip("c" + i, i);
+    }
+    c1.loadMovie("missing.swf");
+    c2.loadMovie("busy.swf");
+    c3.loadMovie("image.png");
+    this.onEnterFrame = function () {
+      loadMovie("unreadable.swf", c1);
+      delete this.onEnterFrame;
+    };`,
+    {
+      fetch: files({
+        "busy.swf": new TextEncoder().encode("<html>busy</html>"),
+        "image.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        "unreadable.swf": frames(8, [[unreadable]]),
+      }),
+      decodeImage: async () => null,
+      warn: (message) => warnings.push(message),
+    },
+  );
+  for (let i = 0; i < 4; i++) {
+    await played.avm1.settled();
+    played.player.tick();
+  }
+
+  assert.deepEqual(warnings, [
+    "swf2es: file:///t/missing.swf did not load: the server answered 404",
+    "swf2es: file:///t/busy.swf did not load: its 17 bytes are no SWF or image",
+    "swf2es: file:///t/image.png did not load: its image cannot be decoded",
+    "swf2es: file:///t/test.swf stopped at actions that Flash cannot read either",
+  ]);
+  assert.equal(played.avm1.halted, true);
 });

@@ -579,7 +579,7 @@ configure({ logLevel: "warn" });
 | --- | --- |
 | `off` | Nothing. |
 | `error` | Uncaught errors from the SWF. |
-| `warn` | Those, and what the player couldn't do for the SWF. |
+| `warn` | Those, and what the player couldn't do for the SWF, a file it asked to load that didn't come for one. |
 | `info` | Those, and the SWF's `trace()`. The default. |
 | `debug` | Those, and each load's steps. |
 
