@@ -256,6 +256,11 @@ test("close() stops all without a word and leaves the last picture", async () =>
   assert.equal(stage.pass(1000).take(), "");
   assert.equal(stage.awake, false);
 
+  stream.dispose();
+  assert.deepEqual([stage.picture, stream.source.width], [-1, 0]);
+  await stage.play(streamFile({ video: 300 }));
+  assert.equal(stage.pass(100).take(), "start full onMetaData flush", "it plays again after that");
+
   // In a handler of its own, what was due with that is still told.
   const early = await playing({ video: 5000 });
   early.on = (event) => {

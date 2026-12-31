@@ -206,6 +206,12 @@ export class NetStream {
     this.rate = 0;
   }
 
+  /** close(), and the last picture goes as well. */
+  dispose(): void {
+    this.close();
+    this.pictures.clear();
+  }
+
   /** Its SWF or its player is gone: closed, with nothing more told. */
   end(): void {
     this.close();

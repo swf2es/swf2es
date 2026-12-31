@@ -85,6 +85,11 @@ export class Timers {
     return Math.floor(this.spin.read());
   }
 
+  /** The time now by the player's clock, unrounded: the host's, or the frames'. */
+  current(): number {
+    return this.realTime ? this.host.current() : this.clock;
+  }
+
   /**
    * How far getTimer and the timers run ahead of the real clock, in ms,
    * since a spin had the clock skip to the time it waited for: the frames

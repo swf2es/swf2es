@@ -1,7 +1,9 @@
 import { avm2 } from "@swf2es/runtime";
 import { CONTENT, type VideoObject } from "../../../display/display.js";
 import { attachCamera } from "../../../media/camera.js";
+import { attachStream } from "../../../media/stream/streams.js";
 import type { Scripting } from "../../../scripting.js";
+import { streamOf } from "../net/NetStream.js";
 
 type Value = avm2.Value;
 
@@ -33,11 +35,11 @@ export function videoNatives(s: Scripting): avm2.Natives {
     }
 
     get videoWidth(): number {
-      return this.$display.source?.picture?.width ?? 0;
+      return this.$display.source?.width ?? 0;
     }
 
     get videoHeight(): number {
-      return this.$display.source?.picture?.height ?? 0;
+      return this.$display.source?.height ?? 0;
     }
 
     get deblocking(): number {
@@ -65,8 +67,14 @@ export function videoNatives(s: Scripting): avm2.Natives {
       this.$display.pixelsChanged(false);
     }
 
-    attachNetStream(_stream: Value): void {
+    attachNetStream(stream: Value): void {
+      const before = this.$display.attached;
       attachCamera(this.$display, null);
+      const source = (stream && streamOf(stream as avm2.AsObject)?.source) || null;
+      // A camera taken off leaves its last picture; a stream none.
+      if (source || this.$display.attached === before) {
+        attachStream(this.$display, source);
+      }
     }
 
     attachCamera(camera: Value): void {

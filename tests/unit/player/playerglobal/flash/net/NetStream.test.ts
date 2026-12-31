@@ -1,0 +1,604 @@
+// flash.net.NetStream from AS3 scripts, through the whole player stepped by
+// hand. What is expected of each is what Flash Player 32 told for the same
+// calls (its projector), but for the times, which are told by this clock.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createCodegen } from "@swf2es/codegen";
+import type { avm2 } from "@swf2es/runtime";
+import { containerEngine } from "../../../../../../oracle/oracle.ts";
+import type {
+  MovieClip,
+  VideoObject,
+} from "../../../../../../packages/player/dist/display/display.js";
+import type { FetchResult } from "../../../../../../packages/player/dist/hosts.js";
+import type { AudioHost, SoundMix } from "../../../../../../packages/player/dist/media/audio.js";
+import { loadDecoders } from "../../../../../../packages/player/dist/media/embedded-video.js";
+import { Player } from "../../../../../../packages/player/dist/player.js";
+import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
+import { flv, flvTag } from "../../../../../flv-writer.ts";
+import { libraryAbcs } from "../../../../../player/libraries.ts";
+import { compileScripts } from "../../../../../player/scripts.ts";
+import { numbered, scriptTag, streamFile, videoTag } from "../../../../../stream-media.ts";
+import * as w from "../../../../../swf-writer.ts";
+
+// Its own: node runs test files at once, and a compile writes its job list into `out`.
+const out = fileURLToPath(new URL("../../../../out/player-net-stream/", import.meta.url));
+
+let skip: string | false = false;
+try {
+  containerEngine();
+} catch (e) {
+  skip = (e as Error).message;
+}
+
+const cue = (time: number, name: string, ...values: Parameters<typeof scriptTag>[1][]) => ({
+  time,
+  tag: scriptTag(time, name, ...values),
+});
+
+/** What a stream may ask for. */
+const FILES: Record<string, Uint8Array> = {
+  "both.flv": streamFile({ video: 1000, sound: 1100 }),
+  "video.flv": streamFile({ video: 1000 }),
+  "sound.flv": streamFile({ sound: 1000 }),
+  "long.flv": streamFile({ video: 9000, sound: 9000, width: 32, height: 16 }),
+  "cues.flv": streamFile({
+    video: 500,
+    more: [
+      cue(0, "onXMPData", { data: "x" }),
+      cue(200, "onCuePoint", { name: "a", time: 0.2, parameters: { b: [] as never } }),
+      cue(300, "onFoo", 1, "two", null, true),
+      cue(300, "onStatus", { code: "no" }),
+    ],
+  }),
+  "h264.flv": flv(
+    [0, 100, 200].map((time) => videoTag(time, Uint8Array.of(1, 0, 0, 0, 9), { codec: 7 })),
+  ),
+  "broken.flv": flv([
+    // An object whose second value is cut.
+    flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
+    videoTag(0, numbered(1)),
+  ]),
+  "page.html": new TextEncoder().encode("<html>Not here</html>"),
+};
+
+/** What every script starts with: a connected stream that tells everything. */
+const HEAD = `
+var frame:int = 0;
+var log:Function = function(...args):void { trace(frame + " " + args.join(" ")); };
+addEventListener("enterFrame", function(e:Event):void { frame++; });
+// A client that has the names.
+var client:Function = function(names:Array):Object {
+  var c:Object = {};
+  for each (var name:String in names) { c[name] = teller(name); }
+  return c;
+};
+var teller:Function = function(name:String):Function {
+  return function(...args):void { log(name, JSON.stringify(args)); };
+};
+var hook:Function = function(ns:NetStream):void {
+  ns.addEventListener("netStatus", function(e:NetStatusEvent):void {
+    log(e.info.code.replace("NetStream.", ""), e.info.level == "status" ? "" : e.info.level);
+  });
+  ns.addEventListener("asyncError", function(e:AsyncErrorEvent):void { log("asyncError", e.text, "|", e.error); });
+};
+var open:Function = function(names:Array = null):NetStream {
+  var nc:NetConnection = new NetConnection();
+  nc.connect(null);
+  var ns:NetStream = new NetStream(nc);
+  hook(ns);
+  ns.client = client(names || ["onMetaData", "onPlayStatus"]);
+  return ns;
+};
+var fails:Function = function(what:String, f:Function):void {
+  try { f(); log(what, "went well"); } catch (e:Error) { log(what, e); }
+};
+var after:Function = function(frames:int, f:Function):void {
+  addEventListener("enterFrame", function(e:Event):void { if (--frames == 0) { f(); } });
+};
+`;
+
+const SCRIPTS: Record<string, string> = {
+  Orders: `var order:Object = {};
+var names:Array = ["both", "video", "sound"];
+for each (var name:String in names) {
+  var ns:NetStream = open();
+  order[name] = "";
+  ns.client = {
+    name: name,
+    onMetaData: function(info:Object):void { order[this.name] += "M(" + info.duration + ") "; },
+    onPlayStatus: function(info:Object):void { order[this.name] += info.code + "/" + info.level + " "; }
+  };
+  ns.addEventListener("netStatus", function(e:NetStatusEvent):void {
+    order[NetStream(e.target).client.name] += e.info.code.replace(/.*\\./, "") + " ";
+  });
+  ns.play(name + ".flv");
+}
+after(59, function():void { for each (var name:String in names) { trace("order", name, order[name]); } });`,
+  Loop: `var ns:NetStream = open(); var rounds:int = 0;
+ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Stop" && ++rounds < 4) { ns.seek(0); } });
+ns.play("video.flv");`,
+  Clients: `var ns:NetStream;
+var give:Function = function(name:String, c:Object):void { ns = open(); if (c) { ns.client = c; } log(name, ns.client === c); ns.play("cues.flv"); };
+give("plain", {});
+after(25, function():void { ns.close(); give("wrong", { onMetaData: 5, onXMPData: null, onCuePoint: function(a:*, b:*):void { log("none"); }, onFoo: function(a:*, b:*, c:*, d:*, e:* = "more"):void { log("foo", a, b, c, d, e); }, onPlayStatus: function(info:Object):void { throw new Error("mine", 77); } }); });
+after(50, function():void { ns.close(); var nc:NetConnection = new NetConnection(); nc.connect(null); ns = new NetStream(nc); hook(ns); log("itself", ns.client === ns); ns.play("cues.flv"); });`,
+  Unheard: `var nc:NetConnection = new NetConnection(); nc.connect(null); var ns:NetStream = new NetStream(nc); ns.play("video.flv");
+var none:NetStream = new NetStream(nc); none.play("none.flv");`,
+  Refusals: `var nc:NetConnection = new NetConnection();
+fails("no connection", function():void { new NetStream(null); });
+fails("not connected", function():void { new NetStream(nc); });
+nc.connect(null); var ns:NetStream = new NetStream(nc);
+fails("no client", function():void { ns.client = null; });
+fails("no name", function():void { ns.play(); });
+fails("undefined", function():void { ns.play(undefined); });
+fails("true", function():void { ns.play(true); });
+fails("append", function():void { ns.appendBytes(new ByteArray()); });
+log(ns.time, ns.bufferTime, ns.bufferLength, ns.bytesLoaded, ns.bytesTotal, ns.currentFPS, ns.decodedFrames, ns.videoCodec, ns.audioCodec, ns.objectEncoding, ns.checkPolicyFile, ns.liveDelay);
+log(ns.bufferTimeMax, ns.backBufferTime, ns.backBufferLength, ns.maxPauseBufferTime, ns.useHardwareDecoder);
+ns.soundTransform = new SoundTransform(0.333, 0.5);
+log(ns.soundTransform.volume, ns.soundTransform.pan, ns.soundTransform.leftToLeft, ns.soundTransform.rightToRight);
+ns.soundTransform = null; log(ns.soundTransform.volume);
+ns.checkPolicyFile = true; log(ns.checkPolicyFile);
+ns.pause(); ns.resume(); ns.togglePause(); ns.seek(1); ns.close(); ns.receiveAudio(false); ns.receiveVideo(false); ns.receiveVideoFPS(5);
+log(new Early(nc).said);`,
+  Shown: `var ns:NetStream = open(); var first:Video = new Video(100, 100); var second:Video = new Video(100, 100); addChild(first); addChild(second); second.x = 100;
+var size:Function = function(what:String):void { log(what, first.videoWidth, first.videoHeight, second.videoWidth, second.videoHeight, ns.time); };
+first.attachNetStream(ns); size("before"); ns.play("long.flv");
+ns.client = { onMetaData: function(info:Object):void { size("metadata"); } };
+after(10, function():void { size("playing"); second.attachNetStream(ns); size("second"); });
+after(12, function():void { second.attachNetStream(null); size("none"); first.attachNetStream(ns); });
+after(14, function():void { first.clear(); size("cleared"); });
+after(20, function():void { ns.close(); size("closed"); });
+after(22, function():void { ns.dispose(); size("disposed"); });`,
+  Info: `var ns:NetStream = open(["onMetaData", "onPlayStatus"]); ns.addEventListener("mediaTypeData", function(e:NetDataEvent):void { log("data", e.timestamp, e.info.handler, JSON.stringify(e.info.args)); });
+log(ns.info.resourceName, ns.info.metaData); ns.play("both.flv");
+after(10, function():void { var i:NetStreamInfo = ns.info; log(i.resourceName, i.metaData.width, i.audioBufferByteLength, i.videoBufferByteLength > 0, i.audioBufferLength.toFixed(1), i.videoBufferLength.toFixed(1), i.playbackBytesPerSecond > 0, i.droppedFrames, i.isLive, i is NetStreamInfo); log(ns.videoCodec, ns.audioCodec, ns.bytesLoaded, ns.bytesTotal, ns.decodedFrames); });
+after(30, function():void { ns.close(); log(ns.info.resourceName, ns.info.metaData, ns.videoCodec, ns.audioCodec); });`,
+  Data: `var ns:NetStream = open(["onMetaData", "onXMPData", "onCuePoint", "onFoo", "onStatus", "onOdd"]); ns.play("cues.flv");
+after(25, function():void { ns.play("broken.flv"); });`,
+  Frames: `var ns:NetStream = open(); addEventListener("exitFrame", function(e:Event):void { log("exit"); });
+ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Start") { ns.pause(); log("after pause"); ns.resume(); } });
+after(3, function():void { log("play"); ns.play("both.flv"); log("played"); });
+after(6, function():void { ns.seek(0); log("sought"); });`,
+  Failures: `var names:Array = ["none.flv", "page.html", "h264.flv", ""];
+for each (var name:String in names) { var ns:NetStream = open(); ns.play(name); }`,
+  Mixed: `var ns:NetStream = open(); ns.soundTransform = new SoundTransform(0.5); ns.play("long.flv");
+after(10, function():void { SoundMixer.soundTransform = new SoundTransform(0.5, -1); log("mixer"); });
+after(12, function():void { ns.soundTransform = new SoundTransform(1); log("own"); });
+after(14, function():void { SoundMixer.stopAll(); log("stopped", ns.time > 0); });
+after(20, function():void { ns.pause(); ns.resume(); log("again"); });
+after(24, function():void { ns.close(); });`,
+  Child: `var ns:NetStream = open(["onMetaData"]); ns.play("long.flv"); addEventListener("enterFrame", function(e:Event):void { if (frame % 10 == 0) { trace("child", ns.time); } });`,
+  Parent: `var loader:Loader = new Loader(); loader.load(new URLRequest("child.swf")); addChild(loader);
+after(22, function():void { trace("unload"); loader.unloadAndStop(); });`,
+  Dead: `var ns:NetStream = open(); ns.play("long.flv");`,
+};
+
+const source = (name: string): string => `package {
+  import flash.display.*; import flash.events.*; import flash.media.*; import flash.net.*; import flash.utils.*;
+  public dynamic class ${name} extends Sprite {
+    public function ${name}() {
+      ${HEAD}
+      ${SCRIPTS[name]}
+    }
+  }
+}
+import flash.net.*;
+class Early extends NetStream {
+  public var said:String;
+  public function Early(nc:NetConnection) {
+    try { pause(); said = "nothing"; } catch (e:Error) { said = String(e); }
+    super(nc);
+  }
+}`;
+
+const swfs = new Map<string, Uint8Array>();
+if (!skip) {
+  const abcs = compileScripts(
+    Object.keys(SCRIPTS).map((name) => ({ name, source: source(name) })),
+    out,
+  );
+  for (const [name, abc] of abcs) {
+    swfs.set(
+      name,
+      w.swf({
+        version: 32,
+        width: 200,
+        height: 100,
+        frameRate: 20,
+        frameCount: 1,
+        tags: [
+          w.fileAttributes(true),
+          w.doAbc(abc, name),
+          w.symbolClass([[0, name]]),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    );
+  }
+
+  await loadDecoders();
+}
+
+const wasm = await WebAssembly.compile(
+  await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+);
+
+const players: Player[] = [];
+after(() => {
+  for (const player of players) {
+    player.destroy();
+  }
+});
+
+interface Run {
+  lines: string[];
+  warnings: string[];
+  uncaught: string[];
+  requests: string[];
+  player: Player;
+  tick(times: number): Promise<void>;
+}
+
+/** Plays the script `name` for `ticks` frames of 50 ms. */
+async function run(name: string, ticks: number, audio: AudioHost | null = null): Promise<Run> {
+  const lines: string[] = [];
+  const warnings: string[] = [];
+  const uncaught: string[] = [];
+  const requests: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime: null,
+    debugger: true,
+    audio,
+    url: "http://example.test/app.swf",
+    warn: (message) => warnings.push(message),
+    onUncaught: (e) =>
+      uncaught.push(e instanceof Error ? `${e.stack}` : scripting.rt.toString(e as avm2.Value)),
+    async fetch(request): Promise<FetchResult> {
+      requests.push(request.url);
+
+      const file = request.url.split("/").at(-1) as string;
+      const bytes = file === "child.swf" ? swfs.get("Child") : FILES[file];
+      return { bytes: bytes ?? new Uint8Array(0), status: bytes ? 200 : 404, headers: [] };
+    },
+  });
+  await scripting.loadLibraries(libraryAbcs());
+  const player = new Player(swfs.get(name) as Uint8Array, scripting);
+  players.push(player);
+  await player.start();
+  const tick = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      await scripting.settled();
+      player.tick();
+    }
+  };
+  await tick(ticks);
+  return { lines, warnings, uncaught, requests, player, tick };
+}
+
+/** A device that logs its streams' mixes and stops. */
+function device(): { audio: AudioHost; log: string[] } {
+  const log: string[] = [];
+  const show = ({ volume, leftToLeft, rightToLeft, rightToRight }: SoundMix) =>
+    [volume, leftToLeft, rightToLeft, rightToRight].map((n) => Math.round(n * 100) / 100).join(",");
+  const audio: AudioHost = {
+    decode: () => Promise.reject(new Error("not a stream")),
+    stream(mix) {
+      log.push(`open ${show(mix)}`);
+      return {
+        positionMs: 0,
+        append: () => {},
+        finish: () => {},
+        stop: () => log.push("stop"),
+        setMix: (mix) => log.push(`mix ${show(mix)}`),
+      };
+    },
+  };
+  return { audio, log };
+}
+
+/** `lines` without the frame each starts with. */
+const bare = (lines: string[]): string[] =>
+  lines.map((line) => line.replace(/^\d+ /, "").trimEnd());
+
+test("a file at hand is told in Flash's order: both, pictures alone and sound alone", {
+  skip,
+}, async () => {
+  const { lines, uncaught } = await run("Orders", 60);
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(lines.slice(-3), [
+    "order both Start Full M(1) Flush Stop NetStream.Play.Complete/status Empty ",
+    "order video Start Full M(1) Flush Stop NetStream.Play.Complete/status Full Empty ",
+    "order sound Start Full M(0) Flush Stop NetStream.Play.Complete/status Empty ",
+  ]);
+});
+
+test("seek(0) in Play.Stop's handler plays it again and again", { skip }, async () => {
+  const { lines } = await run("Loop", 100);
+  const told = bare(lines);
+  const count = (what: string) => told.filter((line) => line.startsWith(what)).length;
+  assert.deepEqual(
+    [
+      "Play.Start",
+      "onMetaData",
+      "Play.Stop",
+      "SeekStart.Notify",
+      "Seek.Complete",
+      "onPlayStatus",
+    ].map(count),
+    [1, 4, 4, 3, 3, 1],
+  );
+  assert.deepEqual(told.slice(-4), [
+    "Play.Stop",
+    'onPlayStatus [{"code":"NetStream.Play.Complete","level":"status"}]',
+    "Buffer.Full",
+    "Buffer.Empty",
+  ]);
+});
+
+test("a client without a handler, with none that can be called, or that fails gives an asyncError", {
+  skip,
+}, async () => {
+  const { lines, uncaught } = await run("Clients", 80);
+  assert.deepEqual(uncaught, []);
+  const [plain, wrong, itself] = bare(lines)
+    .join("\n")
+    .split(/^(?=plain|wrong|itself)/m)
+    .map((part) => part.trim().split("\n"));
+  const status = [
+    "Play.Start",
+    "Buffer.Full",
+    "Buffer.Flush",
+    "Play.Stop",
+    "Buffer.Full",
+    "Buffer.Empty",
+  ];
+  assert.deepEqual(plain, ["plain true", ...status]);
+  const failed = (handler: string, error: string) =>
+    `asyncError Error #2095: flash.net.NetStream was unable to invoke callback ${handler}. | ${error}`;
+  // Which function it was is told by a name the compiler gave it.
+  const events = (lines: string[]) =>
+    lines
+      .filter((line) => !status.includes(line))
+      .map((line) => line.replace(/ on \S+\(\)/, " on F()"));
+  assert.deepEqual(events(wrong), [
+    "wrong true",
+    failed("onMetaData", "TypeError: Error #1006: value is not a function."),
+    failed("onXMPData", "TypeError: Error #1006: value is not a function."),
+    failed(
+      "onCuePoint",
+      "ArgumentError: Error #1063: Argument count mismatch on F(). Expected 2, got 1.",
+    ),
+    "foo 1 two  true more",
+    failed("onPlayStatus", "Error: mine"),
+  ]);
+  const missing = (handler: string) =>
+    failed(
+      handler,
+      `ReferenceError: Error #1069: Property ${handler} not found on flash.net.NetStream and there is no default value.`,
+    );
+  assert.deepEqual(events(itself), [
+    "itself true",
+    ...["onMetaData", "onXMPData", "onCuePoint", "onFoo", "onPlayStatus"].map(missing),
+  ]);
+});
+
+test("without a listener an asyncError is an uncaught error, and so is a status that is one", {
+  skip,
+}, async () => {
+  const { uncaught } = await run("Unheard", 40);
+  const unheard = (handler: string) =>
+    `Error #2044: Unhandled AsyncErrorEvent:. text=Error #2095: flash.net.NetStream was unable to invoke callback ${handler}. error=ReferenceError: Error #1069: Property ${handler} not found on flash.net.NetStream and there is no default value.`;
+  assert.deepEqual(
+    uncaught.map((text) => text.split("\n")[0].replace(/^Error: /, "")).sort(),
+    [
+      unheard("onMetaData"),
+      unheard("onPlayStatus"),
+      "Error #2044: Unhandled NetStatusEvent:. level=error, code=NetStream.Play.StreamNotFound",
+    ].sort(),
+  );
+});
+
+test("what a stream refuses, and what it says before it plays", { skip }, async () => {
+  const { lines, uncaught } = await run("Refusals", 3);
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(bare(lines), [
+    "no connection TypeError: Error #2007: Parameter connection must be non-null.",
+    "not connected ArgumentError: Error #2126: NetConnection object must be connected.",
+    "no client TypeError: Error #2004: One of the parameters is invalid.",
+    "no name ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
+    "undefined went well",
+    "true went well",
+    "append Error: swf2es: native flash.net::NetStream#appendBytes is not supported yet",
+    "0 0 0 0 0 0 0 2048 128 3 false 0",
+    "0 30 0 600 true",
+    "0.33 0.51 0.7 1.22",
+    "1",
+    "true",
+    "ArgumentError: Error #2154: The NetStream Object is invalid.  This may be due to a failed NetConnection.",
+  ]);
+});
+
+test("a stream shows in one Video, whose size is its file's, and close() leaves its last picture", {
+  skip,
+}, async () => {
+  const { lines, uncaught, player, tick } = await run("Shown", 11);
+  const shown = () =>
+    (player.root as MovieClip).children.map((child) => !!(child as VideoObject).source?.picture);
+  const seen = [shown()];
+  for (const frames of [2, 2, 5, 2]) {
+    await tick(frames);
+    seen.push(shown());
+  }
+
+  assert.deepEqual(uncaught, []);
+  // Attached to the second, to the first again, cleared and playing on, closed, disposed.
+  assert.deepEqual(seen, [
+    [false, true],
+    [true, false],
+    [true, false],
+    [true, false],
+    [false, false],
+  ]);
+  assert.deepEqual(
+    bare(lines)
+      .filter((line) => !/^(Play|Buffer|on)/.test(line))
+      .map((line) => line.replace(/ [\d.]+$/, "")),
+    [
+      "before 0 0 0 0",
+      "metadata 32 16 0 0",
+      "playing 32 16 0 0",
+      "second 0 0 32 16",
+      "none 0 0 0 0",
+      "cleared 32 16 0 0",
+      "closed 32 16 0 0",
+      "disposed 0 0 0 0",
+    ],
+  );
+});
+
+test("info tells the file, its metadata and what is read ahead", { skip }, async () => {
+  const { lines, uncaught } = await run("Info", 35);
+  assert.deepEqual(uncaught, []);
+  const size = FILES["both.flv"].length;
+  const meta = '[{"height":16,"duration":1,"width":16}]';
+  const told = bare(lines).filter((line) => !/^(Play|Buffer)/.test(line));
+  assert.deepEqual(
+    told.map((line) => line.replace(/\[\{"[a-z]+":[\d,"a-z:]+\}\]/, "META")),
+    [
+      "",
+      "onMetaData META",
+      "data 0 onMetaData META",
+      told[3],
+      `2 6 ${size} ${size} 6`,
+      'onPlayStatus [{"code":"NetStream.Play.Complete","level":"status"}]',
+      "  2 6",
+    ],
+  );
+  assert.equal(meta.length, told[1].length - "onMetaData ".length);
+  assert.match(
+    told[3],
+    /^http:\/\/example\.test\/both\.flv 16 \d+ true 0\.\d 0\.\d true 0 false true$/,
+  );
+});
+
+test("script tags come at their time with their values, onStatus not, a broken one as far as it goes", {
+  skip,
+}, async () => {
+  const { lines, uncaught } = await run("Data", 40);
+  assert.deepEqual(uncaught, []);
+  const told = lines.filter((line) => / on(?!Meta)/.test(line));
+  assert.deepEqual(
+    told.map((line) => line.replace(/^\d+ /, "")),
+    [
+      'onXMPData [{"data":"x"}]',
+      told[1].replace(/^\d+ /, ""),
+      'onFoo [1,"two",null,true]',
+      "onOdd []",
+    ],
+  );
+  assert.match(told[1], /^\d+ onCuePoint \[\{.*"name":"a".*\}\]$/);
+  const [cue, foo] = [1, 2].map((i) => Number.parseInt(told[i], 10));
+  assert.ok(foo - cue === 2, `two frames of 50 ms between them: ${cue} and ${foo}`);
+});
+
+test("events come between frames, none inside a script but those Flash tells in the call", {
+  skip,
+}, async () => {
+  const { lines } = await run("Frames", 9);
+  const meta = 'onMetaData [{"width":16,"height":16,"duration":1}]';
+  const from = lines.findIndex((line) => line.endsWith("play"));
+  assert.deepEqual(bare(lines).slice(from, from + 20), [
+    "play",
+    "played",
+    "exit",
+    "Play.Start",
+    "Pause.Notify",
+    "after pause",
+    "Unpause.Notify",
+    "Buffer.Full",
+    meta,
+    "exit",
+    "exit",
+    "SeekStart.Notify",
+    "sought",
+    "exit",
+    "Seek.Notify",
+    "Seek.Complete",
+    meta,
+    "Buffer.Full",
+    "exit",
+    "exit",
+  ]);
+});
+
+test("a file that is none, or in a codec not decoded, is told, and the codec's name once", {
+  skip,
+}, async () => {
+  const { lines, warnings, requests } = await run("Failures", 10);
+  assert.deepEqual(
+    bare(lines)
+      .filter((line) => line.startsWith("Play"))
+      .sort(),
+    [
+      "Play.Failed",
+      "Play.Start",
+      "Play.Stop",
+      "Play.Stop",
+      "Play.StreamNotFound error",
+      "Play.StreamNotFound error",
+      "Play.StreamNotFound error",
+    ],
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /H\.264, not supported yet/);
+  assert.deepEqual(
+    requests,
+    ["none.flv", "page.html", "h264.flv"].map((name) => `http://example.test/${name}`),
+  );
+});
+
+test("a stream's volume and the mixer's are its sound's, and stopAll silences it", {
+  skip,
+}, async () => {
+  const { audio, log } = device();
+  const { uncaught } = await run("Mixed", 30, audio);
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(
+    log.filter((line, i) => line !== log[i - 1]),
+    [
+      "open 0.5,1,0,1",
+      "mix 0.25,1.41,0,0",
+      "mix 0.5,1.41,0,0",
+      "stop",
+      "open 0.5,1.41,0,0",
+      "stop",
+    ],
+  );
+});
+
+test("a stream ends with the SWF that made it, and with the player", { skip }, async () => {
+  const { audio, log } = device();
+  const { lines, uncaught, tick } = await run("Parent", 20, audio);
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(log, ["open 1,1,0,1"]);
+  assert.ok(
+    lines.some((line) => /^child [1-9.0]+$/.test(line)),
+    lines.join("\n"),
+  );
+  await tick(20);
+  assert.deepEqual([lines.at(-1), log.at(-1)], ["unload", "stop"]);
+  await tick(20);
+  assert.equal(log.length, 2);
+
+  const dead = device();
+  const { player } = await run("Dead", 5, dead.audio);
+  assert.equal(dead.log.length, 1);
+  player.destroy();
+  assert.deepEqual(dead.log, ["open 1,1,0,1", "stop"]);
+});

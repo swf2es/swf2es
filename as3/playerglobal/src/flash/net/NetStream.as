@@ -1,4 +1,5 @@
-// Its API as Flash Player's playerglobal declares it (tools/abc-surface/as3.ts).
+// Its API as Flash Player's playerglobal declares it (tools/abc-surface/as3.ts);
+// natives in packages/player/src/playerglobal/flash/net/NetStream.ts.
 
 package flash.net
 {
@@ -13,6 +14,7 @@ package flash.net
 	{
 		public function NetStream(connection:NetConnection, peer:String = "connectToFMS")
 		{
+			ctor(connection);
 		}
 
 		public static const DIRECT_CONNECTIONS:String = "directConnections";
@@ -230,5 +232,8 @@ package flash.net
 
 		[API("674")]
 		public native function set videoStreamSettings(settings:VideoStreamSettings):void;
+
+		// The player's native (packages/player/src/playerglobal/flash/net/NetStream.ts).
+		private native function ctor(connection:NetConnection):void;
 	}
 }

@@ -80,6 +80,7 @@ import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
 import { CaptureSession } from "./media/capture-session.js";
 import { soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
+import { Streams } from "./media/stream/streams.js";
 import {
   airLibrary,
   builtinLibrary,
@@ -171,6 +172,8 @@ export class Scripting {
   readonly loaderInfos: LoaderInfos;
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
+  /** The NetStreams that play, looked at between frames. */
+  readonly streams = new Streams();
   /** The system's clipboard as scripts see it, and when they may read or write it. */
   readonly clipboard: Clipboard;
   /** flash.system's workers: this VM's own, and those it started on the host's threads. */
@@ -833,6 +836,11 @@ export class Scripting {
     return this.captureSession.prepare();
   }
 
+  /** Between frames: each NetStream goes on to now, and tells its events. */
+  lookAtStreams(): void {
+    this.streams.look(() => this.timers.current());
+  }
+
   /**
    * Stop for good, as Flash Player's projector exits at what it cannot
    * play: the sounds and the AVM1 movies here, the frames, the events and
@@ -841,6 +849,7 @@ export class Scripting {
    */
   halt(): void {
     this.halted = true;
+    this.streams.end(null);
     stopAllSounds(this);
     this.avm1Movies.halt();
     this.workers.stopAll();
@@ -874,6 +883,7 @@ export class Scripting {
     this.code.recorder?.drop();
     this.localConnections.destroy(this);
     this.flushSharedObjects?.();
+    this.streams.end(null);
     stopAllSounds(this);
     this.audio?.close?.();
     for (const connection of [...this.connections]) {
