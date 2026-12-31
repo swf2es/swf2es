@@ -424,10 +424,25 @@ Keeps the parts of an animation as pictures, above all those that glow,
 blur or blend, and moves and turns those, instead of drawing each part
 again on every frame. A part that comes round to what it showed before,
 and another like it, are shown from one picture. It helps scenes of many
-animated figures. It is off by default, as the edges of moving parts are
-a little softer than Flash draws them. The pictures take up to 128 MB of GPU
-memory. See [kept pictures](architecture/compositing.md#kept-pictures) for
-which parts it takes.
+animated figures, and does little for others. The pictures take up to 128 MB
+of GPU memory.
+
+It is off by default, as some things then look other than Flash draws them:
+
+- The edges and thin lines of parts that turn, grow or drift are a little
+  softer.
+- A glow or a blur can be up to an eighth wider or narrower than it should
+  be while its part grows or shrinks.
+- Where parts blend over each other within a part that is tinted or faded,
+  their colours can be off, the tint being laid over all of them at once.
+- With `interpolate` on, a part moves smoothly between the SWF's frames, but
+  what moves inside it steps from frame to frame.
+
+What stands still looks as it does without, but for the smoothness of its
+edges. Device text and text with advanced anti-aliasing, what a script
+masks, videos and 3D are never kept as pictures. See
+[kept pictures](architecture/compositing.md#kept-pictures) for which parts
+it takes.
 
 ### Drawing into bitmaps
 

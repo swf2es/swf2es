@@ -639,33 +639,49 @@ that instead, on the WebGL view alone.
   are left out. A symbol's clips at one frame have one number, whichever
   figure they are in and however often the frame comes round. A script's
   drawings and its text fields are numbered by their object and its
-  changes, and so are never shared. A mask, a scroll rectangle, a
-  9-slice grid, 3D, a video, a shader and a displacement map have none:
-  what holds one is drawn as ever. Matrices count by their floats. A
+  changes, and so are never shared. Matrices count by their floats. A
   timeline's come round exactly; those a script adds up from frame to
   frame seldom do, so that what is around such a child is drawn as ever,
   while the child itself may still come from a picture. The numbers are
   made from the bottom up of what the dirty flags say changed, so that
   what stands costs nothing. They have 62 bits; under `checked` the
   words themselves are compared (`scene/inside-check.ts`).
+- **What has none.** What a number cannot tell of, or a picture not show,
+  is drawn as ever, and so is all that holds it: a mask, a scroll
+  rectangle, a 9-slice grid, 3D, an opaque background, a video, a shader,
+  as a fill, a blend or a filter, and a displacement map, an object's own
+  filter too; a line that keeps its width along an axis of the stage, or
+  both; a bitmap fill that repeats from the stage's corner, as one of a
+  matrix that collapses does; device text, which is rasterized for the
+  screen's pixels, and text of advanced anti-aliasing, whose edges are
+  found for each. So is a Bitmap shown at the display's resolution
+  (`bitmapResolution`). A stage of one sample a pixel, as any is at the low
+  quality, has none of plain containers, as a canvas and a texture put an
+  edge through a pixel's centre on different sides of it.
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
   picture, drawn after the frame for the next; what is seen once is only
   noted, so that movement a script makes up costs little more than the
   numbers. A part that stands for two frames waits for one too (for
-  more, where its pictures were let go of soon after they were drawn).
-  Drawing them takes up to 8 ms a frame, and past a stock of 2,000 to
-  begin with and a few a frame, no more are drawn than half of those
-  shown. A plain container, neither filtered nor blended, asks once what
-  is in it stood for three frames, if it is of four draws or more: its
-  picture spares the walk of them.
-- **At what transform.** A part that stands still, or whose filters make
-  something else of it turned, or that holds text, is drawn as it is on
-  the screen and moved by whole pixels: a picture for each linear
-  transform. Any other is drawn by its transform's stretch alone (the root
-  of its square), up to a fifth larger, and turned as it is shown,
-  smoothed: a filter that looks the same turned (a blur or a glow as wide
-  as high, a colour matrix) then looks so on a slanted part too
+  more, where its pictures were let go of soon after they were drawn),
+  or 32 where it is filtered, not turned and blends in no mode, as what
+  its filters made last is shown again meanwhile. One not all there yet,
+  as with a bitmap still to be decoded or a line that found no memory,
+  is drawn as ever till it is. Drawing them takes up to 8 ms a frame
+  (`keepPicturesTime`), and past a stock of 2,000 to begin with and a
+  few a frame, no more are drawn than half of those shown. A plain
+  container, neither filtered nor blended, asks once what is in it stood
+  for three frames, if it is of four draws or more: its picture spares
+  the walk of them.
+- **At what transform.** A part that stands still, or that filters make
+  something else of turned, or a drawing in it is another turned
+  (triangles culled as they face, a gradient whose matrix collapses), or
+  that holds text, is drawn as it is on the screen and moved by whole
+  pixels: a picture for each linear transform. Any other is drawn by its
+  transform's stretch alone (the root of its square), up to a fifth
+  larger, and turned as it is shown, smoothed, its hairlines as wide as
+  the screen's: a filter that looks the same turned (a blur or a glow as
+  wide as high, a colour matrix) then looks so on a slanted part too
   (`scene/picture-draw.ts`).
 - **How it is shown.** As a quad of the fill program, in the runs of the
   fills beside it, in the object's colour. On an opaque stage ADD goes in
@@ -679,15 +695,24 @@ that instead, on the WebGL view alone.
   texels for each time they are shown, by how many frames pass between
   two; else it is not kept, and its part drawn as ever. So a round of
   more than there is room for is kept in part, and does not push itself
-  out. What was not shown for 600 frames goes.
+  out. What was not shown for 600 frames goes, its quad with it, which
+  stays as long as its picture however long the stage stands. All go
+  with another size, scale or quality of the stage, or where another view
+  draws the same list.
 
 What differs from Flash: a turned or drifting picture is read between its
 texels, so its edges and hairlines are a little softer; a filter's blur is
 kept to within a tenth or so of its size as the part grows; a colour
-transform colours what a blend's parts make together; and a filtered part
-that drifts steps to the nearest whole pixel, on other frames than its kept
-output would. Under the page's `interpolate`, a picture moves between the
-SWF's frames and what is in it does not.
+transform colours what a blend's parts make together, up to 95 of 255 off
+where they overlap; and a filtered part that drifts steps to the nearest
+whole pixel, on other frames than its kept output would. Children that
+erase, or keep by their alpha, over each other in a layer that does the
+same differ too, where this renderer is not Flash's without pictures either.
+Under the page's `interpolate`, a picture moves between the SWF's frames
+and what is in it does not. A part a script puts on top of its siblings
+again each frame (`addChildAt`) is taken for a new one each time, and
+gains nothing. `tests/player/picture-scenes.ts` compares each of the cases
+above with what is drawn without pictures.
 
 ## Masks and scroll rectangles
 
