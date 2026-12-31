@@ -63,9 +63,7 @@ const FILES: Record<string, Uint8Array> = {
       cue(300, "onStatus", { code: "no" }),
     ],
   }),
-  "h264.flv": flv(
-    [0, 100, 200].map((time) => videoTag(time, Uint8Array.of(1, 0, 0, 0, 9), { codec: 7 })),
-  ),
+  "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
   "broken.flv": flv([
     // An object whose second value is cut.
     flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
@@ -191,7 +189,7 @@ after(30, function():void { ns.play("deep.flv"); });`,
 ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Start") { ns.pause(); log("after pause"); ns.resume(); } });
 after(3, function():void { log("play"); ns.play("both.flv"); log("played"); });
 after(6, function():void { ns.seek(0); log("sought"); });`,
-  Failures: `var names:Array = ["none.flv", "page.html", "h264.flv", ""];
+  Failures: `var names:Array = ["none.flv", "page.html", "screen.flv", ""];
 for each (var name:String in names) { var ns:NetStream = open(); ns.play(name); }`,
   Mixed: `var ns:NetStream = open(); ns.soundTransform = new SoundTransform(0.5); ns.play("long.flv");
 after(10, function():void { SoundMixer.soundTransform = new SoundTransform(0.5, -1); log("mixer"); });
@@ -693,9 +691,11 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
   );
   const lost = "did not load:";
   assert.deepEqual(
-    warnings.sort().map((line) => line.replace(/ is in H\.264, not supported yet: .*/, " H.264")),
+    warnings
+      .sort()
+      .map((line) => line.replace(/ is in Screen Video, not supported yet: .*/, " screen")),
     [
-      "swf2es: a NetStream's file H.264",
+      "swf2es: a NetStream's file screen",
       `swf2es: a NetStream's file without a name ${lost} no answer came, or not all of it`,
       `swf2es: http://example.test/none.flv ${lost} the server answered 404`,
       `swf2es: http://example.test/page.html ${lost} it is no FLV file`,
@@ -703,7 +703,7 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
   );
   assert.deepEqual(
     requests,
-    ["none.flv", "page.html", "h264.flv"].map((name) => `http://example.test/${name}`),
+    ["none.flv", "page.html", "screen.flv"].map((name) => `http://example.test/${name}`),
   );
 });
 

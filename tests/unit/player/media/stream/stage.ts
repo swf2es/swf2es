@@ -1,6 +1,7 @@
 // A stage for one stream: its host with a clock and a network of the test's own, and what it told.
 import type { FetchProgress, FetchResult } from "../../../../../packages/player/dist/hosts.js";
 import type { AudioHost } from "../../../../../packages/player/dist/media/audio.js";
+import type { MediaCodecs } from "../../../../../packages/player/dist/media/codecs.js";
 import { loadDecoders } from "../../../../../packages/player/dist/media/embedded-video.js";
 import { mixOf, type SoundHost } from "../../../../../packages/player/dist/media/sounds.js";
 import type { NetStream } from "../../../../../packages/player/dist/media/stream/stream.js";
@@ -11,7 +12,7 @@ import { numberOf } from "../../../../stream-media.ts";
 await loadDecoders();
 
 /** Lets what a promise's end asks for be done. */
-const settled = async (times = 3): Promise<void> => {
+export const settled = async (times = 3): Promise<void> => {
   for (let i = 0; i < times; i++) {
     await new Promise((done) => setImmediate(done));
   }
@@ -48,6 +49,8 @@ export class Stage {
   readonly infos: Record<string, unknown>[] = [];
   readonly warnings: string[] = [];
   readonly answers: Answer[] = [];
+  /** What a player stepped by hand waits for before its next frame. */
+  private readonly tracked = new Set<Promise<void>>();
   /** Whether the streams asked for the time, as they do where one of them is awake. */
   private asked = false;
   readonly streams: Streams;
@@ -63,9 +66,15 @@ export class Stage {
 
   constructor({
     audio = null,
+    codecs = null,
     live = false,
     swfVersion = 32,
-  }: { audio?: AudioHost | null; live?: boolean; swfVersion?: number } = {}) {
+  }: {
+    audio?: AudioHost | null;
+    codecs?: MediaCodecs | null;
+    live?: boolean;
+    swfVersion?: number;
+  } = {}) {
     const clock = () => this.now;
     this.sounds = {
       audio,
@@ -85,6 +94,7 @@ export class Stage {
     };
     this.streams = new Streams({
       sounds: this.sounds,
+      codecs,
       now: () => {
         this.asked = true;
         return this.now;
@@ -92,7 +102,10 @@ export class Stage {
       live,
       swfVersion,
       fetch: (url, signal, progress) => this.fetch(url, signal, progress),
-      track: () => {},
+      track: (task) => {
+        this.tracked.add(task);
+        void task.then(() => this.tracked.delete(task));
+      },
       warn: (message) => this.warnings.push(message),
       failed: (error) => {
         throw error;
@@ -150,6 +163,26 @@ export class Stage {
       this.now = Math.min(end, before + every);
       this.onTime(this.now - before);
       this.streams.look();
+    }
+
+    return this;
+  }
+
+  /** As pass(), but as a player stepped by hand: each look waits for what the stream asked for. */
+  async step(ms: number, every = 20): Promise<this> {
+    for (const end = this.now + ms; this.now < end; ) {
+      await Promise.all(this.tracked);
+      this.pass(Math.min(every, end - this.now), every);
+    }
+
+    return this;
+  }
+
+  /** As pass(), decoders that answer later given the time to between looks. */
+  async live(ms: number, every = 20): Promise<this> {
+    for (const end = this.now + ms; this.now < end; ) {
+      await settled(1);
+      this.pass(Math.min(every, end - this.now), every);
     }
 
     return this;

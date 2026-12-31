@@ -79,6 +79,7 @@ import type { TouchInput } from "./input/touch.js";
 import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
 import { CaptureSession } from "./media/capture-session.js";
+import { browserCodecs, type MediaCodecs } from "./media/codecs.js";
 import { soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
 import { Streams } from "./media/stream/streams.js";
 import {
@@ -308,6 +309,7 @@ export class Scripting {
   /** air.net.WebSocket's client: the global WebSocket's by default, null for none. */
   readonly webSocket: WebSocketHost | null;
   readonly audio: AudioHost | null;
+  readonly codecs: MediaCodecs | null;
   readonly deviceFonts?: DeviceFontProvider;
   readonly captureSession: CaptureSession;
 
@@ -586,6 +588,8 @@ export class Scripting {
       socket?: SocketHost;
       webSocket?: WebSocketHost | null;
       audio?: AudioHost | null;
+      /** What decodes a NetStream's H.264 and AAC: the browser's WebCodecs by default, null for nothing. */
+      codecs?: MediaCodecs | null;
       /** Device text measurement and rendering. The browser uses its canvas by default. */
       deviceFonts?: DeviceFontProvider;
       navigate?: Navigate | null;
@@ -735,6 +739,7 @@ export class Scripting {
     this.captureSession = new CaptureSession(options.capture ?? null);
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
+    this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.navigate =
       options.navigate === undefined ? browserNavigate(options.openPage) : options.navigate;

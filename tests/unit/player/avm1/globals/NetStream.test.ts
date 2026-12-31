@@ -166,13 +166,13 @@ _root.ns = ns;`,
 
 test("a file that is none, in a codec not decoded, or with an error's status is told", async () => {
   const played = await run(
-    `names = ["none.flv", "page.html", "h264.flv"];
+    `names = ["none.flv", "page.html", "screen.flv"];
 streams = [];
 for (i = 0; i < 3; i++) { var ns = open(names[i] + " "); ns.play(names[i]); streams.push(ns); }`,
   );
   const lines = take(await played.tick(8));
   assert.deepEqual(
-    ["none.flv", "page.html", "h264.flv"].map((name) =>
+    ["none.flv", "page.html", "screen.flv"].map((name) =>
       lines.filter((line) => line.startsWith(name)).map((line) => line.slice(name.length + 1)),
     ),
     [

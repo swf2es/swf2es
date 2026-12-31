@@ -20,10 +20,12 @@ import type {
 import { prepareMp3 } from "@swf2es/native/mp3";
 import type { FetchProgress, FetchResult } from "../../hosts.js";
 import type { SoundMix } from "../audio.js";
+import type { MediaCodecs } from "../codecs.js";
 import type { SoundHost } from "../sounds.js";
 import type { VideoSource } from "../video.js";
 import { Download } from "./download.js";
 import type { Feed, Place } from "./feed.js";
+import { decodesH264 } from "./late-pictures.js";
 import { keepsPicture, Pictures, playsVideo, prepareVideo } from "./pictures.js";
 import { handlerOf, sizeOf } from "./script-tag.js";
 import { playsSound, StreamSound } from "./sound.js";
@@ -31,6 +33,8 @@ import { playsSound, StreamSound } from "./sound.js";
 /** What a stream asks of its player. */
 export interface StreamHost {
   readonly sounds: SoundHost;
+  /** What decodes H.264; null for nothing. */
+  readonly codecs: MediaCodecs | null;
   /** The player's clock, in ms. */
   now(): number;
   /** Whether that is a real clock, which the sound's device may lead; else each look repeats exactly. */
@@ -122,6 +126,9 @@ const CODEC_NAMES: Readonly<Record<string, string>> = {
   mulaw: "G.711",
 };
 
+/** Why a page has no decoder for a codec that browsers decode. */
+const NO_CODECS = "there is no WebCodecs here, as in a page that is not served over https";
+
 /** What Seek.Complete's info says besides. */
 const COMPLETE = { description: "Seek Complete -1" };
 
@@ -159,6 +166,8 @@ export class NetStream {
   /** After a seek too far: whether the next packet, whenever that is of, tells the time, and whether the next key frame ends the seek. */
   private adrift = false;
   private lost = false;
+  /** Whether Seek.Complete is told with the first picture, which is still being decoded. */
+  private seeking = false;
   /** How long the pictures have played on since the sound ended, in ms. */
   private soundOut = 0;
   /** Whether a frame was read that nothing here decodes. */
@@ -228,10 +237,10 @@ export class NetStream {
     }
 
     this.leave();
+    this.pictures.close();
     this.restart({ index: 0, time: 0 });
     this.state = "idle";
     this.playedBefore = null;
-    this.pictures.close();
     this.shownAt.length = 0;
     this.rate = 0;
   }
@@ -386,7 +395,7 @@ export class NetStream {
       return false;
     }
 
-    if (this.pictures.behind) {
+    if (this.pictures.behind || this.seeking) {
       return false;
     }
 
@@ -444,6 +453,16 @@ export class NetStream {
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
       this.pictures.rest();
+    } else if (this.paused || this.resting) {
+      this.pictures.keep();
+    }
+
+    if (!this.host.live) {
+      // A frame as long as the last one again may pass, or somewhat more.
+      const ready = this.pictures.ready(this.played + Math.max(LEAST_BUFFER, 2 * passed));
+      if (ready) {
+        this.host.track(ready);
+      }
     }
   }
 
@@ -510,10 +529,11 @@ export class NetStream {
     this.scripts.length = 0;
     this.adrift = false;
     this.lost = false;
+    this.seeking = false;
     this.soundOut = 0;
     this.sound?.pause();
     this.sound = null;
-    this.pictures.restart();
+    this.pictures.restart(index);
   }
 
   /** A piece of `download` came: what its codecs need is loaded before it is played. */
@@ -530,7 +550,14 @@ export class NetStream {
     const { video, sound } = feed;
     if (video && this.video === null) {
       this.video = video.codec;
-      if (playsVideo(video)) {
+      const { codecs, live } = this.host;
+      if (video.codec === "h264" && decodesH264(codecs)) {
+        this.pictures.decodeH264(codecs, feed, live, (reason) =>
+          this.undecoded("H.264", reason, "its pictures are not shown"),
+        );
+      } else if (video.codec === "h264") {
+        this.undecoded("H.264", NO_CODECS, "its pictures are not shown");
+      } else if (playsVideo(video)) {
         prepare(prepareVideo());
       } else {
         this.gap(video.codec, "it does not play");
@@ -550,6 +577,11 @@ export class NetStream {
   private gap(codec: string, result: string): void {
     const name = CODEC_NAMES[codec] ?? "a codec FLV does not have";
     this.host.warn(`swf2es: a NetStream's file is in ${name}, not supported yet: ${result}`);
+  }
+
+  /** Nothing here decodes `codec`, for `reason`. */
+  private undecoded(codec: string, reason: string, result: string): void {
+    this.host.warn(`swf2es: a NetStream's file is in ${codec}, and ${result}: ${reason}`);
   }
 
   private open(download: Download): void {
@@ -598,11 +630,8 @@ export class NetStream {
         this.take(feed.packets[this.next++]);
       }
 
-      this.show();
-      if (begun) {
-        this.status("Seek.Complete", "status", COMPLETE);
-      }
-
+      this.seeking = begun;
+      this.arrive();
       return;
     }
 
@@ -618,10 +647,23 @@ export class NetStream {
       if (begun) {
         // On from what comes next.
         this.restart({ index: feed.packets.length, time: this.played });
-        this.pictures.restart(true);
+        this.pictures.restart(this.next, true);
         this.adrift = true;
         this.lost = true;
       }
+    }
+  }
+
+  /** The first picture after a seek, and the seek's end with it, once it is decoded. */
+  private arrive(): void {
+    if (this.pictures.opening) {
+      return;
+    }
+
+    this.show();
+    if (this.seeking) {
+      this.seeking = false;
+      this.status("Seek.Complete", "status", COMPLETE);
     }
   }
 
@@ -641,12 +683,23 @@ export class NetStream {
     // The end of the file fills the buffer as well, a look after it was read.
     const { flushed } = this;
     this.read(passed, feed);
+    // A decoder that answers later is waited for, as a buffer that fills.
+    const { opening } = this.pictures;
+    if (opening && this.fullFirst && this.state === "buffering") {
+      return;
+    }
+
     if (this.state === "buffering") {
       if (!this.fullFirst) {
         this.callDue(this.played);
       }
 
-      if (flushed || (this.lastRead !== NONE && this.ahead >= this.buffer)) {
+      if (this.seeking) {
+        this.arrive();
+      }
+
+      const filled = flushed || (this.lastRead !== NONE && this.ahead >= this.buffer);
+      if (filled && !opening) {
         this.state = "playing";
         this.begun = true;
         this.playedBefore = null;
@@ -759,7 +812,7 @@ export class NetStream {
     } else if (this.pictures.waitsForKey && !packet.key) {
       return;
     } else {
-      this.pictures.append(packet);
+      this.pictures.append(packet, this.next - 1);
     }
 
     this.place(packet.time);

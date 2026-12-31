@@ -24,6 +24,7 @@ import type {
 import type { LocalConnections } from "../localconnection.js";
 import type { AudioHost } from "../media/audio.js";
 import type { CaptureSession } from "../media/capture-session.js";
+import type { MediaCodecs } from "../media/codecs.js";
 import type { SharedMixer } from "../media/sounds.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { ShownOn } from "./clip-native.js";
@@ -82,6 +83,8 @@ export interface Avm1Options extends RepeatOptions {
   storage?: SharedObjectStorage;
   /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
   audio?: AudioHost | null;
+  /** What decodes a NetStream's H.264 and AAC: the browser's WebCodecs by default, null for nothing. */
+  codecs?: MediaCodecs | null;
   /** Device text measurement and rendering. The browser uses its canvas by default. */
   deviceFonts?: DeviceFontProvider;
   /** Where System.setClipboard's text goes: the browser's clipboard by default, null for none. */

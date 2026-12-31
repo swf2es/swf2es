@@ -140,6 +140,7 @@ export class Avm1Movies {
       fetch: s.fetch ?? undefined,
       socket: s.socket ?? undefined,
       audio: s.audio,
+      codecs: s.codecs,
       deviceFonts: s.deviceFonts,
       mixer: sharedMixerOf(s),
       captureSession: s.captureSession,

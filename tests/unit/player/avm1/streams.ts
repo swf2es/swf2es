@@ -31,9 +31,7 @@ export const FILES: Record<string, Uint8Array> = {
       cue(200, "close"),
     ],
   }),
-  "h264.flv": flv(
-    [0, 100, 200].map((time) => videoTag(time, Uint8Array.of(1, 0, 0, 0, 9), { codec: 7 })),
-  ),
+  "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
   "broken.flv": flv([
     // A number, then an object whose second value is cut.
     flvTag(18, [
