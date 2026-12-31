@@ -1,0 +1,605 @@
+// Kept pictures (RenderViewOptions' keepPictures) of what a picture could show wrong: each scene
+// played in a view that keeps them and in one that does not, every frame compared, and what must
+// have a picture, or must not, counted. Pictures have all the time they ask for, so that a run is
+// the same on any machine.
+//
+//   node tests/player/picture-scenes.ts [scene...] [--gpu]
+import assert from "node:assert/strict";
+import { withPage } from "./chrome.ts";
+
+const gpu = process.argv.includes("--gpu");
+const asked = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+
+interface Result {
+  name: string;
+  /** The frame most channels differ in by over the scene's bound, how many, and the most any does. */
+  frame: number;
+  over: number;
+  most: number;
+  /** More than it allows, or something it counts that is not so. */
+  failed: string | null;
+  shown: number;
+  made: number;
+}
+
+const { value, exception } = await withPage(
+  "runSwf",
+  (evaluate) =>
+    evaluate<Result[]>(`(async () => {
+  const { RenderView } = await import("@swf2es/player/scene");
+  const { BitmapObject, Container, ShapeObject, CONTENT, TRANSFORM } =
+    await import("/player/display/display.js");
+  const { Drawing } = await import("/player/display/drawing.js");
+  const { filterDefaults } = await import("/player/display/filters.js");
+  const { ShapeMask } = await import("/player/display/mask-shapes.js");
+  const { BitmapStore } = await import("/player/bitmap/bitmap.js");
+  const { Tessellator } = await import("@swf2es/native/render");
+  const tessellator = new Tessellator();
+  const asked = ${JSON.stringify(asked)};
+  const SIZE = 128;
+  const BACK = [0x40, 0x50, 0x60, 0xff];
+
+  let ids = 0;
+  const draw = (...parts) => {
+    const d = new Drawing();
+    for (const [color, x, y, width, height] of parts) {
+      d.beginFill({ type: "solid", color });
+      d.drawRect(x, y, width, height);
+      d.endFill();
+    }
+    return d;
+  };
+  // A character of a SWF's, as any number of instances share: rectangles of a colour each.
+  const character = (...parts) => {
+    const least = (i) => 20 * Math.min(...parts.map((p) => p[i]));
+    const last = (i) => 20 * Math.max(...parts.map((p) => p[i] + p[i + 2]));
+    const bounds = { xMin: least(1), yMin: least(2), xMax: last(1), yMax: last(2) };
+    return {
+      type: "shape",
+      id: ++ids,
+      shape: { bounds, edgeBounds: null },
+      layers: draw(...parts).layers,
+      mask: new ShapeMask({ read: () => { throw new Error("read as a mask"); }, used: () => {} }),
+    };
+  };
+  const shape = (c) => new ShapeObject(c);
+  const script = (d) => {
+    const s = new ShapeObject(null);
+    s.drawing = d;
+    s.invalidate(CONTENT);
+    return s;
+  };
+  const put = (parent, ...children) => {
+    for (const c of children) {
+      parent.addChildAt(c, parent.children.length);
+    }
+    return parent;
+  };
+  const box = (...children) => put(new Container(), ...children);
+  const at = (o, tx, ty, a = 1, b = 0, c = 0, d = a) => {
+    o.setMatrix({ a, b, c, d, tx, ty });
+    return o;
+  };
+  const turned = (o, tx, ty, angle, s = 1) => {
+    const [cos, sin] = [Math.cos(angle) * s, Math.sin(angle) * s];
+    return at(o, tx, ty, cos, sin, -sin, cos);
+  };
+  const filtered = (o, ...f) => {
+    o.filters = f;
+    o.invalidate(CONTENT);
+    return o;
+  };
+  const mode = (o, name) => {
+    o.setBlendMode(name);
+    return o;
+  };
+  const glow = (more) => ({
+    ...filterDefaults("glow"), color: 0xffcc00, blurX: 6, blurY: 6, strength: 2, ...more,
+  });
+  const CROSS = character([0xffb08040, -20, -7, 40, 14], [0xff3070a0, -6, -20, 12, 40]);
+  const cross = () => box(shape(CROSS));
+  // Four squares of a colour each, which show which way a picture lies.
+  const FOUR = character([0xff00aa00, 0, 0, 12, 12], [0xffffcc00, 12, 0, 12, 12],
+    [0xffcc3300, 0, 12, 12, 12], [0xff0033cc, 12, 12, 12, 12]);
+  // Something that moves each frame, so that the stage is drawn.
+  const mover = (root) => {
+    const o = script(draw([0xffffffff, 0, 0, 8, 8]));
+    put(root, o);
+    return (f) => at(o, f % 100, 118);
+  };
+
+  const make = (keepPictures, options) =>
+    new RenderView({
+      width: SIZE,
+      height: SIZE,
+      background: 0x405060,
+      preserveDrawingBuffer: true,
+      fillTessellator: tessellator.tessellate,
+      samples: 4,
+      ...options,
+      checked: keepPictures && options.checked !== false,
+      keepPictures,
+      keepPicturesTime: Number.POSITIVE_INFINITY,
+    });
+  const pixels = (view) => {
+    const gl = view.gl;
+    const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
+    const out = new Uint8Array(width * height * 4);
+    view.webgl.state.bindFramebuffer(null);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    if (gl.getError() !== gl.NO_ERROR) {
+      throw new Error("WebGL failed");
+    }
+    return out;
+  };
+
+  const scenes = {};
+  /**
+   * Scene \`name\`: \`build(view)\` gives a root, moved on by step(frame, view) before each frame. A
+   * frame fails with over \`allow\` channels off by over \`over\`, and the scene where told(view, times
+   * pictures were shown) says what is wrong. \`from\`: the first frame compared. \`light\`: how much
+   * of all that is brighter than the background may be gained or lost.
+   */
+  const scene = (name, build, { frames = 30, over = 8, allow = 0, options = {}, from = 0, light = 0, told } = {}) => {
+    scenes[name] = () => {
+      const on = make(true, options);
+      const off = make(false, options);
+      const seed = ids;
+      const a = build(on);
+      ids = seed;
+      const b = build(off);
+      const result = { name, frame: -1, over: -1, most: 0, failed: null, shown: 0, made: 0 };
+      try {
+        for (let f = 0; f < frames; f++) {
+          a.step?.(f, on);
+          b.step?.(f, off);
+          on.render(a.root);
+          off.render(b.root);
+          result.shown += on.pictureCounts.shown;
+          if (f < from) {
+            continue;
+          }
+
+          const x = pixels(on);
+          const y = pixels(off);
+          let count = 0;
+          let most = 0;
+          let gained = 0;
+          let all = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            most = Math.max(most, d);
+            count += d > over ? 1 : 0;
+            gained += x[i] - y[i];
+            all += y[i] - BACK[i % 4];
+          }
+          if (light > 0 && Math.abs(gained) > light * all) {
+            result.failed ??= "frame " + f + " has " + (gained / all).toFixed(3) + " of its light more";
+          }
+          if (count > result.over) {
+            Object.assign(result, { frame: f, over: count, most });
+          }
+          if (count > allow && !result.failed) {
+            result.failed = "frame " + f + " differs in " + count + " channels, by up to " + most;
+          }
+        }
+        result.made = on.pictureCounts.made;
+        result.failed ??= told?.(on, result.shown, a) ?? null;
+      } catch (e) {
+        result.failed = String(e?.stack ?? e).slice(0, 700);
+      } finally {
+        on.destroy();
+        off.destroy();
+      }
+      return result;
+    };
+  };
+  // A stage of what \`setup\` puts on it, and something that moves.
+  const stage = (setup) => (view) => {
+    const root = box();
+    const step = setup(root, view);
+    const go = mover(root);
+    return {
+      root,
+      step(f, v) {
+        go(f);
+        step?.(f, v);
+      },
+    };
+  };
+  const some = (view, shown) => (shown > 0 ? null : "no picture was shown");
+  const none = (view, shown) => (shown === 0 ? null : shown + " pictures were shown");
+
+  // Its picture's quad lives as long as the picture: off the stage, or on one that stands, for
+  // longer than other geometries that go undrawn.
+  scene("away", stage((root) => {
+    const p = at(filtered(cross(), glow()), 50, 50);
+    put(root, p);
+    return (f) => {
+      if (f === 50) {
+        root.removeChild(p);
+      } else if (f === 450) {
+        put(root, p);
+      }
+    };
+  }), { frames: 470, told: some });
+  scene("still-stage", stage((root) => {
+    put(root, at(filtered(cross(), glow()), 50, 50));
+    return (f, view) => {
+      for (let i = 0; f === 50 && i < 400; i++) {
+        view.endFrame();
+      }
+    };
+  }), { frames: 60, told: some });
+  // Let go of with it: parts that come and go leave no quads and no pages.
+  scene("left", stage((root, view) => {
+    const parts = Array.from({ length: 40 }, (_, i) =>
+      at(filtered(box(shape(character([0xff000000 + i * 99, 0, 0, 9, 9], [0xff808080, 5, 5, 9, 9]))), glow()),
+        (i % 8) * 15, Math.floor(i / 8) * 15));
+    put(root, ...parts);
+    return (f) => {
+      if (f === 50) {
+        view.most = view.geometryCount;
+        for (const p of parts) {
+          root.removeChild(p);
+        }
+      }
+    };
+  }), {
+    frames: 750,
+    told: (view, shown) => {
+      const { held, bytes } = view.pictureCounts;
+      return shown < 600 ? "only " + shown + " shown"
+        : held || bytes ? held + " pictures left"
+        : view.geometryCount > 8 ? view.geometryCount + " geometries left of " + view.most : null;
+    },
+  });
+
+  // What filters made is shown again while a part stands: a picture is only for one that stays, or
+  // that blends, or comes again.
+  scene("passing-by", stage((root) => {
+    const live = [];
+    return (f) => {
+      const c = character([0xff000000 + f * 7919, -9, -9, 18, 18], [0xff808080, 0, 0, 9, 9]);
+      const p = at(filtered(box(shape(c)), glow()), 20 + (f % 5) * 20, 20 + (f % 4) * 25);
+      live.push(p);
+      put(root, p);
+      if (live.length > 20) {
+        root.removeChild(live.shift());
+      }
+    };
+  }), { frames: 80, told: none });
+
+  // Filters whose images no number tells of: neither shown from another's picture nor frozen.
+  const map = (right) => {
+    const s = new BitmapStore(24, 24, true, 0xff808080);
+    s.fillRect({ x: right ? 12 : 0, y: 0, width: 12, height: 24 }, 0xffc0c080);
+    return s;
+  };
+  const bend = (store, scale) => ({
+    ...filterDefaults("displacementMap"), mapBitmap: { $store: store }, componentX: 1, componentY: 2,
+    scaleX: scale, scaleY: scale, mode: "wrap",
+  });
+  for (const checked of [true, false]) {
+    scene("own-displacement" + (checked ? "-checked" : ""), stage((root) => {
+      const s = map();
+      put(root, at(filtered(shape(FOUR), bend(s, 16)), 20, 20), at(filtered(shape(FOUR), bend(s, 60)), 70, 20));
+      const p = shape(FOUR);
+      put(root, at(filtered(p, bend(s, 0)), 20, 70));
+      return (f) => {
+        if (f % 10 === 0) {
+          filtered(p, bend(map(f % 20 === 0), f));
+        }
+      };
+    }), { options: { checked }, told: none });
+  }
+
+  // Drawings that go by more than their own shape: turned, mirrored or elsewhere they are others.
+  scene("culled", stage((root) => {
+    const d = new Drawing();
+    for (const [color, points, side] of [[0xffff0000, [0, 0, 30, 0, 0, 30], 1], [0xff00ff00, [0, 40, 0, 10, 30, 40], -1]]) {
+      d.beginFill({ type: "solid", color });
+      d.drawTriangles(points, [0, 1, 2], null, side);
+      d.endFill();
+    }
+    const p = filtered(box(script(d)), glow());
+    put(root, p);
+    return (f) => at(p, 60 + f / 7, 40, Math.floor(f / 8) % 2 ? -1 : 1, 0, 0, 1);
+  }), { frames: 60, over: 80, allow: 200, told: some });
+  const collapsed = (matrix) => ({
+    type: "gradient", radial: false, focal: 0, spread: 0, linearRgb: false, matrix,
+    stops: [{ ratio: 0, color: 0xffff0000 }, { ratio: 255, color: 0xff0000ff }],
+  });
+  scene("collapsed-gradient", stage((root) => {
+    const d = new Drawing();
+    d.beginFill(collapsed({ a: 0.02, b: 0, c: 0, d: 0, tx: 15, ty: 15 }));
+    d.drawRect(0, 0, 30, 30);
+    d.endFill();
+    const p = filtered(box(script(d)), glow());
+    put(root, p);
+    return (f) => turned(p, 60, 60, Math.floor(f / 8) * (Math.PI / 2) + 0.001 * f);
+  }), { frames: 60, over: 80, allow: 60 });
+  scene("stage-bitmap", stage((root) => {
+    const tiles = new BitmapStore(4, 4, true, 0xff00ff00);
+    tiles.fillRect({ x: 0, y: 0, width: 2, height: 4 }, 0xffff00ff);
+    const place = { a: 0, b: 0, c: 0, d: 0, tx: 0, ty: 0 };
+    const c = character([0xff000000, 0, 0, 30, 30]);
+    c.layers[0].fills[0].fill = { type: "image", image: tiles, matrix: place, repeat: true, smooth: false };
+    put(root, at(mode(box(shape(c)), "multiply"), 10, 10), at(mode(box(shape(c)), "multiply"), 61, 10));
+    const d = new Drawing();
+    d.beginFill({ type: "image", image: tiles, matrix: place, repeat: true, smooth: false });
+    d.drawRect(0, 0, 30, 30);
+    d.endFill();
+    const p = mode(box(script(d)), "multiply");
+    put(root, p);
+    return (f) => at(p, 10 + Math.floor(f / 5), 60);
+  }), { told: none });
+  const line = (width, more) => ({
+    width, color: 0xffffffff, startCap: 0, endCap: 0, join: 0, miterLimit: 3, noHScale: false,
+    noVScale: false, pixelHinting: false, noClose: false, fill: null, ...more,
+  });
+  for (const [name, more] of [["fixed", { noHScale: true, noVScale: true }], ["tall", { noHScale: true }]]) {
+    scene("line-" + name, stage((root) => {
+      const d = new Drawing();
+      d.lineStyle(line(60, more));
+      d.moveTo(0, 0);
+      d.lineTo(20, 0);
+      d.lineTo(20, 20);
+      const p = filtered(box(at(script(d), 0, 0, 1.5, 0, 0, 0.5)), glow());
+      put(root, p);
+      return (f) => turned(p, 50, 40, Math.floor(f / 8) * (Math.PI / 2));
+    }), { frames: 40, options: { resolution: 2 }, told: none });
+  }
+
+  // Low quality and one sample: neither edges nor bitmaps smoother than the stage's.
+  for (const [name, options, quality] of [["low", {}, "LOW"], ["one-sample", { samples: 1 }, "HIGH"]]) {
+    scene(name, (view) => {
+      view.quality = quality;
+      return stage((root) => {
+        const store = new BitmapStore(8, 8, true, 0xffff0000);
+        store.fillRect({ x: 0, y: 0, width: 4, height: 8 }, 0xff0000ff);
+        const bitmap = new BitmapObject(store);
+        bitmap.smoothing = true;
+        // Moving, its edges through pixels' centres.
+        const plain = box(shape(CROSS), at(shape(FOUR), 1, 1), at(shape(CROSS), 3, 9), shape(CROSS));
+        put(root,
+          plain,
+          turned(mode(cross(), "screen"), 30.3, 30.6, 0.4),
+          turned(filtered(cross(), glow()), 90, 30, 0.4),
+          turned(mode(box(bitmap), "add"), 30, 80, 0.4, 3));
+        return (f) => at(plain, 80.5 + (f % 16), 80.5);
+      })(view);
+    }, { frames: 45, options, told: some });
+  }
+
+  // An opaque background: what holds one has no picture, and other views' parts keep theirs.
+  scene("opaque-background", stage((root) => {
+    const back = shape(CROSS);
+    back.setOpaqueBackground(0x00ff00);
+    put(root, at(mode(box(back), "multiply"), 30, 40), at(mode(cross(), "multiply"), 90, 40));
+  }), { told: (view) => (view.pictureCounts.shown === 1 ? null : view.pictureCounts.shown + " shown, not 1") });
+
+  // Not yet all there: a line that could not be stroked, and a bitmap still to come.
+  const later = (name, spoil) =>
+    scene(name, (view) => {
+      const good = spoil(view);
+      return stage((root) => {
+        const d = new Drawing();
+        d.beginFill({
+          type: "image", image: new BitmapStore(4, 4, true, 0xff00ffff),
+          matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }, repeat: true, smooth: false,
+        });
+        d.lineStyle(line(80));
+        d.drawRect(5, 5, 30, 30);
+        d.endFill();
+        put(root, at(mode(box(script(d), shape(CROSS)), "screen"), 40, 40));
+        return (f) => {
+          if (f === 10) {
+            good();
+          }
+        };
+      })(view);
+    }, { frames: 160, from: 140, over: 64, told: some });
+  later("line-later", (view) => {
+    const take = view.lineCache.take;
+    view.lineCache.take = () => null;
+    return () => { view.lineCache.take = take; };
+  });
+  later("bitmap-later", (view) => {
+    const texture = view.paints.paintTexture;
+    view.paints.paintTexture = () => null;
+    return () => { view.paints.paintTexture = texture; };
+  });
+
+  // More masks in one another than are counted: what is past them is drawn whole, but for its
+  // layer's box, which a picture has no part in.
+  scene("masks-full", stage((root) => {
+    const p = box();
+    for (let i = 0; i < 300; i++) {
+      const clip = script(draw([0xffffffff, i > 280 ? -8 : -20, -20, 40, 40]));
+      clip.depth = i;
+      clip.clipDepth = 1000 - i;
+      put(p, clip);
+    }
+    const inside = shape(CROSS);
+    inside.depth = 400;
+    put(root, at(mode(put(p, inside), "screen"), 40, 40));
+  }), { frames: 12, told: (view) => (view.pictureCounts.held ? "a picture was kept" : null) });
+
+  // At another scale, or on a stage of another size, drawn anew.
+  scene("resized", stage((root) => {
+    put(root, turned(mode(cross(), "screen"), 40, 40, 0.3), at(filtered(cross(), glow()), 85, 40));
+    return (f, view) => {
+      if (f === 45) {
+        view.resize(SIZE, SIZE, 3);
+      } else if (f === 90) {
+        view.scale = 0.5;
+      }
+    };
+  }), { frames: 135, over: 48, told: some });
+
+  // In the room of others: a page full of large parts, then as many with nothing in their middle.
+  const RING = [[0, 0, 200, 20], [0, 180, 200, 20], [0, 20, 20, 160], [180, 20, 20, 160]];
+  scene("room", stage((root) => {
+    const full = (i) => character([0xffff0000 + i, 0, 0, 200, 200], [0xff00ff00, 40, 40, 20, 20]);
+    const ring = (i) => character(...RING.map(([x, y, w, h]) => [0xff0000ff - i, x, y, w, h]));
+    let live = [];
+    return (f) => {
+      if (f % 30 === 0) {
+        for (const p of live) {
+          root.removeChild(p);
+        }
+        live = Array.from({ length: 81 }, (_, i) =>
+          at(mode(box(shape(f ? ring(i + f) : full(i))), "lighten"), (i % 9) * 12, Math.floor(i / 9) * 12));
+        put(root, ...live);
+      }
+    };
+  }), {
+    frames: 120,
+    over: 48,
+    options: { keepPicturesBudget: 1 << 24 },
+    told: (view) => {
+      const { evicted, bytes, shown } = view.pictureCounts;
+      return evicted < 81 ? "only " + evicted + " made room"
+        : bytes > 1 << 24 ? bytes + " bytes"
+        : shown < 60 ? "only " + shown + " shown" : null;
+    },
+  });
+
+  // Blended by GL where what is below is opaque, and only there; the pixels' alpha is compared too.
+  const blends = (root) => {
+    ["add", "multiply", "screen"].forEach((m, i) =>
+      put(root, at(mode(cross(), m), 25 + 38 * i, 40)));
+  };
+  scene("on-transparent", stage((root) => {
+    put(root, at(shape(character([0x80ff8000, 0, 0, 100, 20])), 10, 40));
+    blends(root);
+  }), { over: 4, options: { transparent: true }, told: some });
+  scene("on-erased", stage((root) => {
+    put(root, at(mode(box(shape(character([0xc0000000, 0, 0, 110, 30]))), "erase"), 10, 30));
+    blends(root);
+  }), { over: 4, options: { transparent: false }, told: some });
+  // On an opaque stage they are drawn among the fills, by the same program: in no layer.
+  scene("on-opaque", (view) => {
+    const use = view.gl.useProgram;
+    view.programs = 0;
+    view.gl.useProgram = function (program) {
+      view.programs++;
+      use.call(this, program);
+    };
+    const built = stage(blends)(view);
+    return {
+      root: built.root,
+      step(f, v) {
+        v.programsLast = v.programs;
+        v.programs = 0;
+        built.step(f, v);
+      },
+    };
+  }, {
+    over: 4,
+    told: (view, shown) =>
+      shown === 0 ? "no picture was shown"
+        : view.programsLast > 0 ? view.programsLast + " programs a frame" : null,
+  });
+
+  // Where in a pixel an unfiltered one lies is its picture's own.
+  scene("fraction", stage((root) => {
+    // Along each axis alone.
+    [[0, 0], [0.5, 0], [0, 0.5], [0.25, 0.5]].forEach(([x, y], i) =>
+      put(root, at(mode(cross(), "screen"), 30 + x + 60 * (i % 2), 30 + y + 55 * (i >> 1))));
+  }), { over: 24, told: some });
+
+  // Turning, and grown or shrunk past what its picture bears: drawn anew at the size it has.
+  scene("grown", stage((root) => {
+    const white = character([0xffffffff, -20, -7, 40, 14], [0xffffffff, -6, -20, 12, 40]);
+    const parts = [filtered(cross(), glow()), mode(box(shape(white)), "add")];
+    put(root, ...parts);
+    return (f) => {
+      const s = f < 12 ? 0.4 : f < 24 ? 2 : f < 36 ? 0.5 : 1.1;
+      parts.forEach((p, i) => turned(p, 34 + 60 * i, 50, f / 9, s));
+    };
+  }), { frames: 48, over: 110, allow: 20, told: some });
+  // A hairline as wide as on the stage, whatever the step of scale its picture is drawn at.
+  scene("hairline", stage((root) => {
+    const d = new Drawing();
+    d.lineStyle(line(0));
+    for (let i = 0; i < 9; i++) {
+      d.moveTo(0, i * 6);
+      d.lineTo(48, i * 6);
+    }
+    const p = mode(box(script(d)), "screen");
+    put(root, p);
+    return (f) => turned(p, 60, 20, 0.3 + f / 40, 1.01);
+  }), { frames: 40, over: 255, light: 0.04, told: some });
+
+  // Another view of the same list clears the flags this one's numbers follow.
+  scene("two-views", (view) => {
+    const other = make(false, {});
+    let part;
+    let inner;
+    const built = stage((root) => {
+      inner = shape(FOUR);
+      part = mode(box(inner, shape(CROSS)), "screen");
+      put(root, at(part, 40, 40));
+      return (f) => {
+        const by = f % 12 < 6 ? 0 : 20;
+        if (f % 6 === 0) {
+          at(inner, by, 0);
+          // The odd time, the other view alone sees it change.
+          if (f % 12 === 0) {
+            other.render(root);
+          }
+        }
+        if (f === 59) {
+          other.destroy();
+        }
+      };
+    })(view);
+    return built;
+  }, { frames: 60, over: 48, options: { checked: false } });
+
+  // Drawn again at the display's resolution, a bitmap in a part too.
+  scene("display-bitmap", stage((root, view) => {
+    const s = new BitmapStore(50, 50, true, 0);
+    const art = box(at(shape(CROSS), 25, 25, 0.8, 0.5, -0.5, 0.8));
+    const b = new BitmapObject(s);
+    b.smoothing = true;
+    const p = filtered(box(b), glow());
+    put(root, at(p, 30, 30), at(mode(cross(), "screen"), 100, 100));
+    return (f, v) => {
+      if (f === 1) {
+        const before = s.version;
+        const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+        v.drawInto(s, art, m, 0, 0, 50, 50, 4);
+        v.drawn(s, art, m, 0, 0, 50, 50, 4, true, before, 0);
+      }
+    };
+  }), { frames: 40, over: 32, options: { resolution: 3, bitmapResolution: "display" },
+    told: (view) => (view.displayBitmapCount ? null : "no bitmap at the display's resolution") });
+
+  const names = Object.keys(scenes).filter((n) => !asked.length || asked.includes(n));
+  const results = [];
+  for (const n of names) {
+    results.push(scenes[n]());
+    await new Promise((r) => setTimeout(r));
+  }
+  return results;
+})()`),
+  gpu,
+);
+assert.equal(exception, null, exception ?? undefined);
+const results = value as Result[];
+for (const r of results) {
+  console.log(
+    `${r.failed ? "FAIL" : "ok  "} ${r.name}: ${r.failed ?? `${r.over} over, ${r.most} at most`}` +
+      ` (${r.made} made, ${r.shown} shown)`,
+  );
+}
+
+assert.ok(results.length > 0, `no scene of ${asked.join(", ")}`);
+assert.deepEqual(
+  results.filter((r) => r.failed).map((r) => r.name),
+  [],
+);
+console.log(`picture-scenes: ${results.length} scenes drawn from pictures as without them`);
