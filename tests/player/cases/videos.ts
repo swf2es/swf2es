@@ -545,6 +545,82 @@ const streamed = ({ frames }: VideoFile, times: number[]): Uint8Array =>
 /** Picture 4 is there from 0.8 s to 4 s, where a key frame is. */
 const HELD = [0, 40, 80, 120, 800, 4000, 4040, 4080, 9000];
 
+/**
+ * Placed videos stopped at frame 2, with streams attached: `covered`'s shows picture 4;
+ * `later`'s is paused there and its clip goes on to frame 8; `cleared`'s is paused and its video
+ * cleared. None is idle or taken off: Flash then refuses to draw the stage into the capture's
+ * bitmap (tests/unit/player/media/embedded-video.test.ts and avm1/streams.test.ts have those).
+ */
+const streamedFrames = (compile: Compile | null): Uint8Array => {
+  const names = ["covered", "later", "cleared"];
+  const placed = [
+    ...videoTags(1, LIT, 80, 48),
+    videoClip(10, 1, upTo(12)),
+    ...names.map((name, i) =>
+      w.place({
+        depth: i + 1,
+        character: 10,
+        name,
+        matrix: at(i * 90, 0),
+      }),
+    ),
+  ];
+  if (!compile) {
+    return avm1Movie({
+      width: 270,
+      height: 60,
+      tags: placed,
+      scripts: [
+        `var names = ${JSON.stringify(names)};
+         var streams = {};
+         var nc = new NetConnection(); nc.connect(null);
+         for (var i = 0; i < names.length; i++) {
+           var clip = this[names[i]];
+           clip.gotoAndStop(2);
+           var stream = new NetStream(nc);
+           stream.play("stream-held.flv");
+           clip.v.attachVideo(stream);
+           streams[names[i]] = stream;
+         }
+         var frame = 0;
+         onEnterFrame = function() {
+           frame++;
+           if (frame == 30) {
+             streams.later.pause();
+             later.gotoAndStop(8);
+             streams.cleared.pause();
+             cleared.v.clear();
+           }
+           if (frame == 38) {
+             for (var i = 0; i < names.length; i++) {
+               var clip = _root[names[i]];
+               trace(names[i] + " " + clip._currentframe + " " + clip.v.width + "x" + clip.v.height);
+             }
+           }
+         };`,
+      ],
+    });
+  }
+
+  const script = "StreamedFrames";
+  return w.swf({
+    version: 32,
+    width: 270,
+    height: 60,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x336699),
+      w.doAbc(compile(script), script),
+      w.symbolClass([[0, script]]),
+      ...placed,
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+};
+
 export const videoCases: PlayerCase[] = [
   {
     name: "streamed-video",
@@ -562,6 +638,18 @@ export const videoCases: PlayerCase[] = [
     tolerance: ENLARGED,
     maxOutliers: 0,
   },
+  ...[true, false].map(
+    (as3): PlayerCase => ({
+      name: `${as3 ? "" : "avm1-"}streamed-video-frames`,
+      ...(as3 ? { build: streamedFrames } : { swf: streamedFrames(null), traced: true }),
+      files: { "stream-held.flv": streamed(LIT, HELD) },
+      // Each goto takes one of these from what Flash's harness plays of the AS3 one.
+      frames: 50,
+      capture: [49],
+      tolerance: 2,
+      maxOutliers: 0,
+    }),
+  ),
   {
     name: "embedded-video",
     build: scriptedVideos,
