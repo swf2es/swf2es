@@ -3101,7 +3101,13 @@ What differs from Flash:
   gone, it plays on here for as long as a script has the stream: a connection
   in a plain object that only the unloaded clip had, one in the variables of a
   function whose inner function never left it, and one passed to a function
-  that reads its `arguments`.
+  that reads its `arguments`. So it does once more than 64 properties hold its
+  connection at a time, as those are not followed any further.
+- Two kinds of stream are cut here that play on in Flash. The connections are
+  looked at four times a second, so where one is let go of as its stream plays,
+  and a later frame has that play another file before the next look, the look
+  stops the new file. And a function that runs a `with` on the connection after
+  the stream was made keeps it for good in Flash.
 - Streams go by the real clock, the timers by the time the host gives
   `advance`. If the host stops calling it, a stream's `time` jumps ahead as it
   goes on, and an interval fires once.

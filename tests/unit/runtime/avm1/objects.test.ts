@@ -261,3 +261,26 @@ test("a tracked object knows when no property has it, one of an object that is g
   rt.realm.newArray([1, tracked], 8);
   assert.equal(dropped(tracked), false);
 });
+
+test("a tracked object that very many hold counts as held for good, and remembers none of them", () => {
+  const [few, many] = [new Avm1Object(), new Avm1Object()];
+  const noted = (o: Avm1Object, holders: number) => {
+    trackHolders(o, rt.shared);
+    const held = Array.from({ length: holders }, () => new Avm1Object());
+    let most = 0;
+    for (const holder of held) {
+      set(holder, "o", o);
+      most = Math.max(most, (o.holders as unknown as { list: unknown[] }).list.length);
+    }
+
+    for (const holder of held) {
+      set(holder, "o", null);
+    }
+
+    return most;
+  };
+  assert.equal(noted(few, 60), 60);
+  assert.equal(dropped(few), true);
+  assert.equal(noted(many, 5000), 64);
+  assert.equal(dropped(many), false);
+});

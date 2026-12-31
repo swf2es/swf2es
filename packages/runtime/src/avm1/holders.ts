@@ -13,11 +13,18 @@ import type { Value } from "./values.js";
 /** How many properties a tracked object remembers before it forgets those that hold it no more. */
 const REMEMBERED = 8;
 
+/**
+ * How many may hold it at once: past that it counts as held for good, as a
+ * function called every frame that keeps its variables (keepLocals) adds one
+ * a call.
+ */
+const MOST = 64;
+
 /** The properties a tracked object was stored in. */
 export class Holders {
   /** Null for one that was deleted, or whose object is gone. */
   private list: (Property | null)[] = [];
-  /** Whether something holds it that nothing tells the end of (keepThis). */
+  /** Whether something holds it that nothing tells the end of (keepThis), or more than MOST do. */
   kept = false;
 
   constructor(
@@ -27,7 +34,7 @@ export class Holders {
 
   /** It was stored in `p`, of `o`. */
   note(o: Avm1Object | null, p: Property): void {
-    if (this.list.includes(p)) {
+    if (this.kept || this.list.includes(p)) {
       return;
     }
 
@@ -40,6 +47,11 @@ export class Holders {
     if (this.list.length >= REMEMBERED) {
       // `p` is there from here on, so that none left of the rest is not one never stored.
       this.list = this.list.filter((held) => held?.value === this.tracked);
+      if (this.list.length >= MOST) {
+        this.kept = true;
+        this.list = [];
+        return;
+      }
     }
 
     this.list.push(p);
