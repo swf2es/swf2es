@@ -286,6 +286,19 @@ package
 		}
 	}
 
+	/** A clip of eight frames, its last with a script. */
+	public class WalkActed extends MovieClip
+	{
+		public function WalkActed()
+		{
+			addFrameScript(7, acted);
+		}
+
+		private function acted():void
+		{
+		}
+	}
+
 	public class WalkPart extends MovieClip
 	{
 		public static var made:int = 0;

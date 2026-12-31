@@ -159,7 +159,8 @@ the median of a whole tick, and of a lone `runFrameScripts` that finds
 nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
 
     node --expose-gc tests/player/walk-bench.ts [--orphans N] [--menu K] [--old N]
-      [--playing N] [--churn N] [--list N [--moving K] [--scroll]] [--state N]
+      [--playing N] [--figures N] [--acting N] [--churn N]
+      [--list N [--moving K] [--scroll]] [--state N]
 
 - `--orphans N`: N hidden panels kept off the list, each held by an
   event listener, as content keeps hidden panels;
@@ -169,6 +170,9 @@ nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
   frame scripts lists;
 - `--playing N`: N clips that play on beside the still rigs, so the tick
   times mostly the advance walk;
+- `--figures N`: a crowd: N clips of 12 that play on, none with a script,
+  so that every frame each of them enters a frame with nothing to run;
+- `--acting N`: N more, whose clips have a script on their last frame;
 - `--churn N`: N clips whose timelines place and remove children every
   frame, listening for ADDED and REMOVED;
 - `--list N`: a still pointer over a scrolled list of N rows of text
