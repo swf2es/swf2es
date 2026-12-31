@@ -263,6 +263,13 @@ export class Scripting {
    * @internal
    */
   readonly woken: MovieClip[] = [];
+  /**
+   * Such clips given a script for their frame outside frame scripts since
+   * the last pass of those, whose rounds visit what holds them after the
+   * stage, as Flash does.
+   * @internal
+   */
+  readonly given: MovieClip[] = [];
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
   /**

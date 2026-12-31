@@ -21,6 +21,7 @@ import {
 import type { Scripting } from "../scripting.js";
 import { constructWaiting } from "./construct.js";
 import { landGoto } from "./frame.js";
+import { topOf } from "./lifecycle.js";
 
 /**
  * Run the frame scripts of the clips that entered a frame with one since
@@ -89,6 +90,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
       }
 
       s.lostScripts.length = 0;
+      s.given.length = 0;
       s.lateRuns.clear();
       s.lateTotal = 0;
     }
@@ -266,6 +268,10 @@ export function frameScriptRegistered(
 
   if (s.scriptDepth === 0) {
     clip.scriptAgain();
+    if (s.lifecycle.stopped(clip)) {
+      s.given.push(clip);
+    }
+
     return;
   }
 
@@ -404,7 +410,8 @@ function pruning(s: Scripting): boolean {
 /**
  * The clips a round visits, in its order, into `queue`, from the orphans,
  * newest first, those stopped with a late script (Scripting.woken), `root`,
- * what scripts made, and what buttons being made or shown have for their
+ * what scripts made, what holds those stopped that a listener gave a script
+ * (Scripting.given), and what buttons being made or shown have for their
  * states (Scripting.unstated): every one with an AS3 object. `peeked` makes
  * it change nothing (scriptChildren). The count.
  */
@@ -453,6 +460,10 @@ function queueAll(
   visit(root);
   for (const display of s.lifecycle.fresh) {
     visit(display);
+  }
+
+  for (let i = 0; i < s.given.length; i++) {
+    visit(topOf(s.given[i]));
   }
 
   for (let i = 0; i < s.unstated.length; i++) {
@@ -563,6 +574,10 @@ function queueDue(
   visit(root);
   for (const display of s.lifecycle.fresh) {
     visit(display);
+  }
+
+  for (let i = 0; i < s.given.length; i++) {
+    visit(topOf(s.given[i]));
   }
 
   for (let i = 0; i < s.unstated.length; i++) {

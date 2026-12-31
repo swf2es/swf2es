@@ -80,7 +80,7 @@ async function played() {
     (call("parts", figureName) as avm2.AsObject).$a as avm2.AsObject[];
   const main = rt.classNamed("Main", scripting.mainDomain);
   // Not in the declarations of @swf2es/player.
-  const gone = scripting as unknown as { framesMarked: number };
+  const gone = scripting as unknown as { framesMarked: number; given: MovieClip[] };
   /** The frames the rounds went by in `ticks` frames, and the scripts that ran in them. */
   const play = (ticks: number) => {
     const marked = gone.framesMarked;
@@ -101,6 +101,7 @@ async function played() {
     parts,
     display: (part: avm2.AsObject) => part.$display as MovieClip,
     lifecycle: scripting.lifecycle,
+    given: gone.given,
   };
 }
 
@@ -144,6 +145,20 @@ test("a clip that has played on without a script runs one it is given, for its f
 
   call("give", plain[7], true);
   assert.equal(play(1).ran, 2);
+  assert.equal(play(1).ran, 1);
+});
+
+test("a clip off the display list too long to play runs a script it is given, and is let go of", {
+  skip,
+}, async () => {
+  const { play, call, display, lifecycle, given } = await played();
+  const orphan = call("orphan") as avm2.AsObject;
+  play(130);
+  assert.equal(lifecycle.stopped(display(orphan)), true);
+  call("give", orphan, false);
+  assert.equal(given.length, 1);
+  assert.equal(play(1).ran, 1 + 1);
+  assert.equal(given.length, 0);
   assert.equal(play(1).ran, 1);
 });
 

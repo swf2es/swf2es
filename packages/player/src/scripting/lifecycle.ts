@@ -724,7 +724,7 @@ const ORPHAN_FRAMES = 120;
 const IDLE_CHILDREN = 8;
 
 /** What holds `display` and has no parent: the stage, one off the display list, or itself. */
-function topOf(display: DisplayObject): DisplayObject {
+export function topOf(display: DisplayObject): DisplayObject {
   let top = display;
   while (top.parent !== null) {
     top = top.parent;

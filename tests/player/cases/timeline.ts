@@ -2936,7 +2936,7 @@ export const timelineCases: PlayerCase[] = [
       ),
     script: "StoppedOrphans",
     // Flash's harness counts the EXIT_FRAMEs of the gotos.
-    frames: 200,
+    frames: 220,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

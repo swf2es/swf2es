@@ -825,8 +825,9 @@ run, and carries on from there if a script
 puts it back. The player cannot see what a script holds, so one held
 stops too, where Flash's plays on, though from version 10 a goto that
 sends it, or a clip under it, somewhere runs the script of the frame it
-lands on, and a script that a frame script gives such a clip for its frame
-runs as another would (`stopped-orphans`); one whose subtree listens for a
+lands on, and a script that such a clip is given for its frame runs as
+another would, after those of the stage where a listener gives it
+(`stopped-orphans`); one whose subtree listens for a
 frame's events plays on: a strong listener holds it in Flash as well,
 and with weak ones only, a held orphan plays on as Flash's does, and one
 held by nothing until it is collected (the orphan's entry refers to it

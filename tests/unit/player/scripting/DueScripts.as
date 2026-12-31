@@ -40,6 +40,12 @@ package
 			part.addFrameScript(part.currentFrame - (next ? 0 : 1), run);
 		}
 
+		/** A clip that is put nowhere. */
+		public function orphan():MovieClip
+		{
+			return new Acted();
+		}
+
 		/** A clip in a state of one of two buttons, each of which is in the other's. */
 		public function crossed():MovieClip
 		{

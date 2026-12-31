@@ -60,7 +60,8 @@ package
 	// held by a script that sends them elsewhere: Flash runs the script of
 	// the frame each lands on in the goto's own cycle, as on the list, after
 	// what was due there before; and one a frame script gives such a clip in
-	// the next cycle, before that of the clip whose goto it is.
+	// the next cycle, before that of the clip whose goto it is; one a listener
+	// gives it in the next cycle or the frame's scripts, after those on the list.
 	public dynamic class Main extends MovieClip
 	{
 		public static var main:Main;
@@ -95,6 +96,14 @@ package
 			trace("  " + kid.label + " from " + kid.currentFrame);
 			kid.gotoAndStop(frame);
 			trace("  to " + kid.currentFrame);
+		}
+
+		private function give(... kids):void
+		{
+			for each (var kid:Kid in kids)
+			{
+				kid.script(kid.currentFrame - 1);
+			}
 		}
 
 		private function enter(event:Event):void
@@ -139,6 +148,34 @@ package
 				case 151:
 					trace("the same, one in a button's state");
 					break;
+				case 153:
+					trace("given scripts by a listener, as one on the list is");
+					give(_removed, _pooled, _state, _playing);
+					break;
+				case 154:
+					trace("a frame later, past the last, with none due");
+					send(_removed, 99);
+					send(_pooled, 99);
+					send(_state, 99);
+					break;
+				case 155:
+					trace("given scripts by a listener, then past the last");
+					send(_removed, 1);
+					_removed.script(0);
+					send(_removed, 99);
+					break;
+				case 156:
+					addChild(_removed);
+					break;
+				case 157:
+					trace("back on the list, the last, given scripts by a listener");
+					give(_removed, _playing);
+					break;
+				case 158:
+					trace("given scripts by a listener, which then sends one on the list");
+					give(_playing, _state, _pooled);
+					send(_removed, 1);
+					break;
 			}
 		}
 
@@ -163,11 +200,7 @@ package
 
 			if (_tick == 147)
 			{
-				for each (var kid:Kid in [_removed, _pooled, _state])
-				{
-					kid.script(kid.currentFrame - 1);
-				}
-
+				give(_removed, _pooled, _state);
 				send(_playing, 3);
 			}
 

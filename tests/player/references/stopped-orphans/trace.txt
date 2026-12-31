@@ -54,3 +54,32 @@ the same, one in a button's state
     script 3 of one put there playing on 3
     script 4 of a state of a button in it on 4
   to 4
+given scripts by a listener, as one on the list is
+    script 3 of one put there playing on 3
+    script 4 of one removed on 4
+    script 1 of one in a pool on 1
+    script 4 of a state of a button in it on 4
+a frame later, past the last, with none due
+  one removed from 4
+  to 4
+  one in a pool from 1
+  to 4
+  a state of a button in it from 4
+  to 4
+given scripts by a listener, then past the last
+  one removed from 4
+    script 1 of one removed on 1
+  to 1
+  one removed from 1
+    script 4 of one removed on 4
+  to 4
+back on the list, the last, given scripts by a listener
+    script 3 of one put there playing on 3
+    script 4 of one removed on 4
+given scripts by a listener, which then sends one on the list
+  one removed from 4
+    script 3 of one put there playing on 3
+    script 1 of one removed on 1
+    script 4 of one in a pool on 4
+    script 4 of a state of a button in it on 4
+  to 1
