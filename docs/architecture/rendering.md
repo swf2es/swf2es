@@ -779,10 +779,9 @@ frame were drawn; an alpha set to 0, or from it, since the stage was
 drawn, by which an object counts as hidden then or not as it is by now;
 the same scale or rotation set again on a hidden object, which counts as
 a move here; what a few objects moved after a `BitmapData.draw` of
-another are hit by; and in AVM1 the `updateAfterEvent` of a mouse or key
-handler, after which the stage always counts as drawn here, where Flash
-passes over a `Mouse` or `Key` listener object's, and over a clip's
-`onMouseMove`'s until the next event.
+another are hit by; and in AVM1 the `updateAfterEvent` of a clip's
+`onMouseMove`, after which the stage counts as drawn here, where Flash
+passes over it until the next event.
 
 ## Scale and rotation
 

@@ -172,6 +172,7 @@ export class Frames {
   eventPictured(): void {
     if (this.movie.rt.shared.redrawAsked) {
       this.movie.rt.shared.redrawAsked = false;
+      this.movie.redrawn();
       pictureDrawn();
     }
   }

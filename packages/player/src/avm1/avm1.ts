@@ -81,7 +81,7 @@ import { LocalMessages } from "./local-messages.js";
 import { MainStage } from "./main-stage.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
-import type { Avm1Options } from "./options.js";
+import type { Avm1Options, Drawing } from "./options.js";
 import { PlayingClips } from "./playing-clips.js";
 import type { StageQuality } from "./quality.js";
 import { ActionQueue } from "./queue.js";
@@ -107,6 +107,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The operand stack, which every activation of a frame's actions shares. */
   readonly st: avm1.Value[] = [];
   readonly onUncaught: (error: unknown) => void;
+  readonly warn: (message: string) => void;
 
   /**
    * The main SWF, the one the player plays, and each SWF by its library,
@@ -208,7 +209,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
-  private readonly drawing: { drawer: Drawer | null };
+  private readonly drawing: Drawing;
   /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
   readonly input = new Avm1Input(this);
   /** The pointer, where the host gives one: what drags a clip, and shows or hides itself. */
@@ -259,6 +260,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   constructor(codegen: Codegen, options: Avm1Options = {}) {
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
+    this.warn = options.warn ?? ((message) => console.warn(message));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
     this.platform = { ...platformCapabilities(), ...options.platform };
@@ -270,7 +272,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.stageQuality = options.quality ?? { quality: "HIGH" };
     this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
-    this.drawing = options.drawing ?? { drawer: null };
+    this.drawing = options.drawing ?? { drawer: null, redraws: 0 };
     this.scrollsSet = options.scrolled ?? new Set();
     this.localMessages = new LocalMessages(this, options.deferLocal ?? null);
     this.storage = options.storage ?? defaultStorage();
@@ -363,6 +365,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } catch {
       // The system's clipboard keeps what it had.
     }
+  }
+
+  /** How often updateAfterEvent, or a key a button took, has had the stage drawn between frames. */
+  get redraws(): number {
+    return this.drawing.redraws;
+  }
+
+  redrawn(): void {
+    this.drawing.redraws++;
   }
 
   /** The host's renderer for BitmapData.draw and printing. */
@@ -683,6 +694,16 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       // Player skips future ticks for a halted movie.
       this.fileLifetime.abort();
       this.capture.destroy();
+    }
+  }
+
+  /** Stopped at actions Flash cannot read, as its player stops there, which no script hears of: the host's log is told. */
+  unreadable(): void {
+    if (!this.halted) {
+      this.halted = true;
+      this.warn(
+        `swf2es: ${this.url || "the SWF"} stopped at actions that Flash cannot read either`,
+      );
     }
   }
 

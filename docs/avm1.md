@@ -123,7 +123,11 @@ memory is bounded by the block being compiled. In
   does not know, stop the whole SWF there, as adl does, even with the
   SWF's next tag behind it: the emitter writes `V.halt(cx)`, which the
   player takes as it takes `corrupt` (Flash Player 9 and Ruffle skip the
-  unknown value type). Errors are sticky flags, never a trap.
+  unknown value type), and tells the host's log (`Avm1.unreadable`). But a
+  tag the file itself ends inside, as a response cut short leaves the last
+  one, is none to Flash, which waits for its rest: `readActions` lists no
+  block of it, and the SWF, and what loaded it, play on (Flash Player 32's
+  projector). Errors are sticky flags, never a trap.
 - `flow/`: blocks and regions. A block starts at a jump's target, an
   `If`'s, a `WaitForFrame`'s skip, and after each. A **region** is code
   Flash runs as an activation of its own: a block's whole code, or a

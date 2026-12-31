@@ -129,7 +129,11 @@ export function readActions(swf: Swf): ActionList {
     corrupt: [],
     corruptEvents: new Map(),
   };
-  walk(swf.bytes, swf.tags, null, list);
+  // A tag the file ends inside is none to Flash, which waits for its rest: the
+  // SWF plays without it (Flash Player 32's projector). Its actions, run as
+  // far as they came, would stop every SWF of the movie at the one cut short.
+  const tags = swf.truncated ? swf.tags.slice(0, -1) : swf.tags;
+  walk(swf.bytes, tags, null, list);
   return list;
 }
 

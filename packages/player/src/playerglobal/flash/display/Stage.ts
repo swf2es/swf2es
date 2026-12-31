@@ -184,9 +184,8 @@ export function stageNatives(s: Scripting): avm2.Natives {
     }
 
     set color(v: Value) {
+      // A host reads it as Player.background as it draws the next frame, as Flash Player 32 shows it.
       s.stageColor = s.rt.toUint(v) & 0xffffff;
-      // A redraw asked for: a host that reads Player.background as it draws shows it.
-      s.updates++;
     }
 
     /** The embedding's allowFullScreen; true where no host says, as before there was one. */

@@ -145,6 +145,10 @@ node tests/fuzz/saved.ts [cases, 2000] [seed, 1]   # malformed saved domains: re
 SWF2ES_FUZZ_STEPS=1000000 SWF2ES_FUZZ_SEED=12 node --test tests/unit/player/display/test-bounds.test.ts
                               # what scripts' shape tests pass over, on random lists: each asked in
                               # full too (pnpm test: 60000 steps from seed 1)
+node tests/fuzz/loads.ts [programs, 600] [seed, 1]   # an AS3 movie's random loads (AS3 and AVM1
+                              # SWFs, images, by URL and from bytes, replaced, closed, unloaded)
+                              # over a network that answers in any order, fails or never answers:
+                              # each load nothing cancelled ends in complete or ioError
 node tests/player/spans-fuzz.ts [seeds, 60] [first seed, 1] [frames, 40]   # random changes to a
                               # tree of containers and shapes in Chrome: the renderer's spans,
                               # checked on odd seeds, draw each frame as a view that takes none

@@ -494,24 +494,31 @@ export class Player {
   private readonly advances = new AdvanceWalk();
 
   /**
-   * A count that moves whenever what the player shows may have changed: a
-   * frame played, a key, a pointer event that changes a button, focus or a
-   * selection, a script's updateAfterEvent, a call from the page into
-   * the SWF through scripting or ExternalInterface, or the player activated
-   * or deactivated. A plain pointer move does not: what its listeners
-   * change shows at the next frame, as Flash and Ruffle draw it, so a fast
-   * mouse does not draw faster than the SWF. Loads and socket data arrive
-   * in a frame. A host that draws only when this moved draws every frame
-   * Flash would, and none in between, once it has drawn after start; what
-   * the host itself changes, a resize, it draws for itself.
+   * A count that moves whenever Flash would draw the stage: a frame played,
+   * a pointer event that changes a button or that an AVM1 button or clip
+   * hears, the focus's rectangle moved, a script's updateAfterEvent, a call
+   * from the page into the SWF through scripting or ExternalInterface, or
+   * the player activated or deactivated. A key, a press, a drag or a move
+   * does not by itself: what it types or selects and what its listeners
+   * change shows at the next frame, so that none shows what a script has
+   * half done and a fast mouse does not draw faster than the SWF. Loads and
+   * socket data arrive in a frame. A host that draws only when this moved
+   * draws every frame Flash would, and none in between, once it has drawn
+   * after start; what the host itself changes, a resize, it draws for itself.
    */
   get changes(): number {
+    const highlighted = this.highlighted();
+    if (highlighted !== this.lastHighlighted) {
+      this.lastHighlighted = highlighted;
+      this.highlightMoves++;
+    }
+
     return (
       this.played +
       (this.pointer?.redraws ?? 0) +
-      (this.touch?.redraws ?? 0) +
       (this.scripting?.updates ?? 0) +
-      (this.keyboard?.handled ?? 0) +
+      ((this.scripting ?? this.avm1)?.redraws ?? 0) +
+      this.highlightMoves +
       (this.scripting?.hostCalls ?? this.avm1?.external.hostCalls ?? 0) +
       this.menuChanges +
       this.activations
@@ -527,15 +534,7 @@ export class Player {
    * none shows, and measured again only as what it frames changes.
    */
   focusHighlight(): FocusHighlight | null {
-    const s = this.scripting;
-    let d: DisplayObject | null = null;
-    if (s) {
-      d = highlighted(s) ?? s.avm1Input?.highlighted() ?? null;
-    } else if (this.avm1) {
-      const tracker = this.avm1.focusTracker;
-      d = tracker.highlight === "visible" ? tracker.focusedObject : null;
-    }
-
+    const d = this.highlighted();
     if (d === null) {
       this.highlights.forget();
       return null;
@@ -543,6 +542,21 @@ export class Player {
 
     return this.highlights.around(d, this.stage);
   }
+
+  /** What the focus's rectangle is around, or null. */
+  private highlighted(): DisplayObject | null {
+    const s = this.scripting;
+    if (s) {
+      return highlighted(s) ?? s.avm1Input?.highlighted() ?? null;
+    }
+
+    const tracker = this.avm1?.focusTracker;
+    return tracker?.highlight === "visible" ? tracker.focusedObject : null;
+  }
+
+  /** What it was around as `changes` was last read, and how often that has been another. */
+  private lastHighlighted: DisplayObject | null = null;
+  private highlightMoves = 0;
 
   /** The focus's frame, measured again only as what it frames changes. */
   private readonly highlights = new Highlights();

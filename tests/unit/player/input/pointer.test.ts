@@ -520,7 +520,7 @@ test("Mouse.hide and show change the host cursor without changing pointer target
   assert.deepEqual(shown, ["pointer", "none", "pointer"]);
 });
 
-test("a pointer event asks for a redraw only where it changes a button, focus or a selection", () => {
+test("a pointer event asks for a redraw only where a SimpleButton shows another state", () => {
   const stage = new Container();
   stage.object = { $display: stage } as never;
   stage.loaderInfo = {} as never;
@@ -533,7 +533,13 @@ test("a pointer event asks for a redraw only where it changes a button, focus or
   sprite.addChildAt(new BitmapObject(new BitmapStore(20, 20, true, 0xffffffff)), 0);
   sprite.matrix.tx = 40;
   stage.addChildAt(sprite, 1);
+  const button = new ButtonObject();
+  button.object = { $display: button } as never;
+  button.hitTestState = new BitmapObject(new BitmapStore(20, 20, true, 0xffffffff));
+  button.matrix.tx = 80;
+  stage.addChildAt(button, 2);
   const scripting = {
+    showState: () => {},
     fullScreen: { mouseLock: false },
     stageWidth: 100,
     stageHeight: 100,
@@ -542,20 +548,31 @@ test("a pointer event asks for a redraw only where it changes a button, focus or
   } as unknown as Scripting;
   const input = new PointerInput(stage, scripting);
 
-  // Moves over artwork, on and off a plain sprite, show at the next frame.
-  for (const x of [5, 10, 30, 10]) {
+  // Moves over artwork, on and off a sprite, in buttonMode too, and presses show at the next
+  // frame (Flash Player 32), so that nothing a listener has half done is seen.
+  for (const x of [5, 10, 30, 10, 45, 50, 70]) {
     input.handle("move", { x, y: 5 });
   }
 
+  for (const x of [5, 45, 70]) {
+    input.handle("down", { x, y: 5 });
+    input.handle("up", { x, y: 5 });
+  }
+
   equal(input.redraws, 0);
-  input.handle("move", { x: 45, y: 5 });
-  input.handle("move", { x: 50, y: 5 });
-  input.handle("move", { x: 70, y: 5 });
-  equal(input.redraws, 2);
-  input.handle("down", { x: 70, y: 5 });
-  input.handle("up", { x: 70, y: 5 });
-  equal(input.redraws, 4);
-  equal(input.handled, 9);
+  // Over, down, over, up.
+  input.handle("move", { x: 85, y: 5 });
+  equal(input.redraws, 1);
+  input.handle("move", { x: 90, y: 5 });
+  equal(input.redraws, 1);
+  const over = input.redraws;
+  input.handle("down", { x: 90, y: 5 });
+  assert.ok(input.redraws > over);
+  const down = input.redraws;
+  input.handle("up", { x: 90, y: 5 });
+  equal(input.redraws, down + 1);
+  input.handle("leave", { x: 90, y: 5 });
+  equal(input.redraws, down + 2);
 });
 
 test("a pointer down dispatches capture, target and bubble with target-local coordinates", () => {

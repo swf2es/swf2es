@@ -198,7 +198,10 @@ never settles, as some browsers' bugs have left one, holds no load back by
 more, and in practice by nothing, its opening having had the time codegen
 and the libraries took to load. A database being made, as on a page's
 first visit, holds nothing, and a get waits for none. A put waits for
-`openTimeout`. In headless Chrome a repeat visit's database opened in 4 to
+`openTimeout`. Once it is open, a get it has not answered within
+`answerWait` (2 s) is a miss too, as SWFs link one after another and the
+rest would wait behind it: a get waits for any write to its store to end,
+another tab's too. In headless Chrome a repeat visit's database opened in 4 to
 6 ms, some 10 ms before the first get; a first visit's took about 31 ms to
 make. An IndexedDB missing, or whose `open` throws, as a page that may keep
 no site data has it, is a miss at once.
