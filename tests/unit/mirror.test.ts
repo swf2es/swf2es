@@ -67,6 +67,8 @@ const crossCutting: Record<string, string> = {
     "loads into domains the compiler let go of: loads.ts, load-progress.ts and code.ts",
   "scripting/load-images.test.ts":
     "images as Loaders' content: loads.ts, load-content.ts and bitmap's decoders",
+  "scripting/load-turns.test.ts":
+    "loads answered in another order than asked, or never: loads.ts, imports.ts and avm1-movies.ts",
   "playerglobal/air-only.test.ts":
     "AIR's classes on the web and in AIR: playerglobal's marks, codegen's series, lookups by name",
 };

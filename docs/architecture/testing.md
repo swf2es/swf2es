@@ -443,3 +443,12 @@ meanwhile, now and then finishing a revival at once; a reference that
 never compacts revives in place as each revival lands. Every domain's
 liveness and every live ABC's module must be the reference's, and no
 move may be refused.
+
+`tests/fuzz/loads.ts` plays an AS3 movie whose Loaders load at random: AS3
+SWFs, AVM1 ones, some of which load more in their first frame, images and
+bytes that are neither, by URL and from bytes, replaced, unloaded and
+closed, from frames and from other loads' events. Its network answers in
+any order, in parts, with a failure now and then, or never. Each load that
+nothing cancelled and whose answer came must end in `complete`, its content
+in its Loader and its first frame's script run, or in `ioError` where its
+bytes are no content; so one load may never hold or lose another.

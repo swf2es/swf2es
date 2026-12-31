@@ -24,6 +24,8 @@ export interface Load {
   ready: (() => () => void) | null;
   /** The IOErrorEvent text the load ended in, as Flash words one. */
   failed: string | null;
+  /** Why it failed, for the host's log (load-warning.ts). */
+  why: string;
   /** Whether it failed after its bytes came, as content of no type Flash knows. */
   arrived: boolean;
   /** The application domain its code loads into, as the Loader's context chose it when asked. */
@@ -63,6 +65,7 @@ export function newLoad(
     redirected: false,
     ready: null,
     failed: null,
+    why: "",
     arrived: false,
     streamed: false,
     told: -1,

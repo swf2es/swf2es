@@ -140,7 +140,6 @@ function makeScripting(
     fileSystem: session.air?.fileSystem ?? air?.fileSystem,
     encryptedStore: session.air?.items ?? air?.encryptedStore,
     webSocket: webSocketHost(session, access.offline),
-    warn: (message) => log("warn", message),
     apiVersion: apiVersion(attribute(element, "apiversion"), configuration().apiVersion),
     swfVersion,
     workerHost,
@@ -216,6 +215,7 @@ function movieOptions(
     fsCommand: fsCommandHost(element, access),
     onUncaught: (error: unknown) => session.report(error),
     print: (line: string) => log("info", line),
+    warn: (message: string) => log("warn", message),
   };
 }
 

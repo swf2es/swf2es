@@ -53,7 +53,7 @@ export class Events {
     }
 
     if (actions.stop === "place") {
-      movie.halted = true;
+      movie.unreadable();
       return;
     }
 
@@ -128,7 +128,7 @@ export class Events {
     }
 
     if (native.corrupt & event) {
-      this.movie.halted = true;
+      this.movie.unreadable();
       return;
     }
 

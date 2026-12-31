@@ -263,6 +263,25 @@ test("a database whose opening hangs is a miss after readWait, and a put gives u
   cache.close();
 });
 
+test("a get that an open database never answers is a miss after answerWait", async () => {
+  // As behind another tab's write that never ends.
+  const silent = {
+    open: () => {
+      const store = { get: () => ({}) };
+      const db = { transaction: () => ({ objectStore: () => store }), close() {} };
+      const request: { result: unknown; onsuccess?: () => void } = { result: db };
+      setTimeout(() => request.onsuccess?.(), 5);
+      return request;
+    },
+  } as unknown as Factory;
+  const cache = indexedDbModuleCache({ indexedDB: silent, answerWait: 100 });
+  const got = await timed(cache.get("a"));
+  assert.equal(got.error, undefined);
+  assert.equal(got.value, undefined);
+  assert.ok(got.ms >= 95 && got.ms < 1000, `the get took ${got.ms} ms`);
+  cache.close();
+});
+
 test("a database being made anew is a miss at once, before it opens", async () => {
   // Made, its upgrade run, and then slow to open: a first visit's has nothing to read.
   const making = {
