@@ -74,8 +74,8 @@ export class Avm1Sounds implements SoundClassHost {
       get frames() {
         return media.frames;
       },
-      get frameRate() {
-        return movie.frameRate;
+      get playRate() {
+        return movie.playRate;
       },
       soundClip: (character) => this.soundClip(character),
       ownMix: (d) => {

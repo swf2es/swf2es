@@ -30,7 +30,8 @@ export interface SoundHost {
   readonly now: number;
   /** The SWF frames played: what the timeline took off this frame plays its streams no more. */
   readonly frames: number;
-  readonly frameRate: number;
+  /** Frames a second as they play now: the stage's rate, or that of the stream that paces them (pacer). */
+  readonly playRate: number;
   /** A sound decoded for the device, once; null where there is no device. */
   soundClip(character: SoundCharacter): Promise<DecodedSound> | null;
   /** A display object's own transform, where a script gave it one. */
@@ -148,8 +149,8 @@ export function soundHostOf(s: Scripting): SoundHost {
       get frames() {
         return s.frames;
       },
-      get frameRate() {
-        return s.frameRate;
+      get playRate() {
+        return s.pacedRate ?? s.frameRate;
       },
       soundClip: (character) => s.symbols.soundClip(character),
       ownMix: (o) => o.object?.$soundMix,
@@ -249,11 +250,29 @@ export function setMixerMix(s: Scripting, mix: SoundMix): void {
   updateTimelineMixes(s);
 }
 
-/** Every sound the timeline, or AVM1's Sound, started stops, none completing. */
+/**
+ * Every sound the timeline, or AVM1's Sound, started stops, none
+ * completing. A clip's stream stays silent, whatever blocks its clip plays
+ * on to, until the clip stops, jumps or loops, and paces the player no more
+ * (Flash Player 32).
+ */
 export function stopTimelineSounds(h: SoundHost): void {
   for (const sound of [...(timelineSounds.get(h) ?? [])]) {
-    stopTimelineSound(h, sound);
+    if (sound.stream) {
+      silence(h, sound);
+    } else {
+      stopTimelineSound(h, sound);
+    }
   }
+
+  const streams = streamSounds.get(h);
+  for (const sound of streams ?? []) {
+    if (sound.stream) {
+      sound.stream.state = "silenced";
+    }
+  }
+
+  streams?.clear();
 }
 
 /** What plays a sound as it comes and keeps its own time: ArrivingSound, or a NetStream's sound. */
@@ -300,11 +319,33 @@ export interface TimelineSound {
   onEnd: (() => void) | null;
   /** When it was stopped, by the clock, for AVM1 Sound's position; null while it plays. */
   stoppedAt: number | null;
-  /** A stream's elapsed timeline time and the frame after its final block; null for event sounds. */
-  stream: { elapsedMs: number; endFrame: number } | null;
+  /** How a clip's stream goes with its timeline; null for event sounds. */
+  stream: StreamTimeline | null;
+}
+
+/** A clip's stream, as the clip that plays it has it from its first block until it stops, jumps or goes. */
+export interface StreamTimeline {
+  /** The frames a second its blocks were laid out at (streamRate). */
+  readonly rate: number;
+  /** The timeline's time since it started, in ms, each frame as long as its block. */
+  elapsedMs: number;
+  /** The frame after its final block. */
+  readonly endFrame: number;
+  /**
+   * `over`: its blocks have run out, and the clip's next starts another,
+   * but it paces the player on. `silenced`, by stopAll: it does neither.
+   */
+  state: "playing" | "over" | "silenced";
+  /** When it started, and the frame its clip last played, by SoundHost.frames. */
+  readonly startFrame: number;
+  lastFrame: number;
+  /** Its clip's serial, and its own place among the streams started, of every host. */
+  readonly serial: number;
+  readonly order: number;
 }
 
 const timelineSounds = new WeakMap<SoundHost, Set<TimelineSound>>();
+/** The clips' streams, those over among them while their clips play on, which these do not hold; none silenced. */
 const streamSounds = new WeakMap<SoundHost, Set<TimelineSound>>();
 
 /** How long a sound over by the clock may still sound on the device before it is stopped. */
@@ -413,11 +454,20 @@ export function updateMixes(h: SoundHost): void {
   }
 }
 
-export function stopTimelineSound(h: SoundHost, sound: TimelineSound): void {
+/** `sound` stops on the device and holds no channel. */
+function silence(h: SoundHost, sound: TimelineSound): void {
+  if (sound.stopped) {
+    return;
+  }
+
   sound.stoppedAt ??= h.now;
   sound.stopped = true;
   sound.playing?.stop();
   timelineSounds.get(h)?.delete(sound);
+}
+
+export function stopTimelineSound(h: SoundHost, sound: TimelineSound): void {
+  silence(h, sound);
   if (sound.stream) {
     streamSounds.get(h)?.delete(sound);
   }
@@ -684,8 +734,9 @@ function streamOf(stream: SoundStream): NonNullable<SoundStream["sound"]> {
 }
 
 /**
- * The block on `frame` of a playing clip with no stream playing starts it
- * from its entry, as Ruffle's sound_stream_block does, to the end of the run of
+ * The block on `frame` of a playing clip with no stream, or one that is
+ * over, starts it from its entry, as Ruffle's sound_stream_block does, but
+ * not one stopAll silenced, to the end of the run of
  * frames with blocks after it, where Ruffle's stream ends, whatever its
  * format: a gap is silence, as the frames carry no sound there, and the
  * next block starts the stream again from its own samples. An MP3 stream
@@ -696,7 +747,8 @@ function streamOf(stream: SoundStream): NonNullable<SoundStream["sound"]> {
  */
 function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: number): void {
   const block = stream.byFrame.get(frame);
-  if (block === undefined || !clip.playing || clip.stream) {
+  const before = clip.stream as TimelineSound | null;
+  if (block === undefined || !clip.playing || (before && before.stream?.state !== "over")) {
     return;
   }
 
@@ -710,11 +762,8 @@ function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: 
     return;
   }
 
-  // The last moments of its stream before, over by the clock, give way to this one.
-  for (const sound of [...(timelineSounds.get(h) ?? [])]) {
-    if (sound.clip === clip) {
-      stopTimelineSound(h, sound);
-    }
+  if (before) {
+    stopTimelineSound(h, before);
   }
 
   const { character, starts, entries } = streamOf(stream);
@@ -740,8 +789,14 @@ function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: 
   clip.stream = sound;
   if (sound) {
     sound.stream = {
+      rate: streamRate(stream.head.samplesPerBlock, rate, clip.library.frameRate || 24),
       elapsedMs: 0,
       endFrame: frame + last - block,
+      state: "playing",
+      startFrame: h.frames,
+      lastFrame: h.frames,
+      serial: clip.serial,
+      order: ++streamsStarted,
     };
     let active = streamSounds.get(h);
     if (!active) {
@@ -753,25 +808,109 @@ function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: 
   }
 }
 
-/** Whole frames by which a playing stream's device is ahead of its timeline. */
-export function streamFrames(h: SoundHost): number {
+/** The streams clips have started, all players'. */
+let streamsStarted = 0;
+
+/**
+ * The frames a second a stream's blocks were laid out at: a block a frame,
+ * of its head's `samples`, whatever the blocks themselves hold (Flash Player
+ * 32). Tools round that from the SWF's own rate, which is meant wherever it
+ * is within a sample: a SWF on a stage of its own rate so plays at exactly
+ * that. In 145,000 SWFs every stream's was. A head that says 0 samples,
+ * where Flash stays on the frame for good, leaves the SWF its rate too.
+ */
+function streamRate(samples: number, sampleRate: number, own: number): number {
+  return samples === 0 || Math.abs(samples - sampleRate / own) <= 1 ? own : sampleRate / samples;
+}
+
+/** Whether `a` paces the player rather than `b`: the last to start, and of two in one frame the clip made first. */
+const pacesBefore = (a: StreamTimeline, b: StreamTimeline): boolean =>
+  a.startFrame === b.startFrame ? a.serial < b.serial : a.order > b.order;
+
+/**
+ * The stream that paces the player: while a clip plays one, every frame
+ * lasts as long as one of its blocks, whatever the stage's rate, for every
+ * clip, script and load alike, on past its last block until the clip stops,
+ * jumps or goes (Flash Player 32). `best` is another host's, if any. Null
+ * for none, and where nothing plays sounds, as Flash without a sound device
+ * keeps to the stage's rate.
+ *
+ * The frames go by the host's time at that rate, not by the device's cursor,
+ * so a device that opens late, waits for the page's first click or tells no
+ * cursor holds nothing up; the cursor only asks for what the timeline lags
+ * by (streamFrames).
+ */
+export function pacer(h: SoundHost, best: StreamTimeline | null = null): StreamTimeline | null {
+  const streams = streamSounds.get(h);
+  if (!streams || streams.size === 0) {
+    return best;
+  }
+
+  let found: StreamTimeline | null = null;
+  for (const sound of streams) {
+    const stream = sound.stream;
+    if (!stream) {
+      continue;
+    }
+
+    if (!idle(h, stream)) {
+      found = found === null || pacesBefore(stream, found) ? stream : found;
+    } else if (stream.state === "over") {
+      // Its clip is gone, or a script's that plays no more: nothing else tells of it.
+      streams.delete(sound);
+    }
+  }
+
+  return found === null || (best !== null && best.order > found.order) ? best : found;
+}
+
+/** The frames a clip that plays may go without advancing: one a script made sits one out. */
+const IDLE_FRAMES = 2;
+
+/** Whether the clip of `stream` no longer advances, so that no frames of it are to come. */
+const idle = (h: SoundHost, stream: StreamTimeline): boolean =>
+  h.frames - stream.lastFrame > IDLE_FRAMES;
+
+/**
+ * Whole frames by which a playing stream's device is ahead of its timeline,
+ * the most of those that go at `rate`: one of another rate lags while
+ * another paces the player, and catches up once it does itself.
+ */
+export function streamFrames(h: SoundHost, rate: number): number {
   const active = streamSounds.get(h);
   if (!active || active.size === 0) {
     return 0;
   }
 
   let frames = 0;
-  const frameMs = 1000 / h.frameRate;
+  const frameMs = 1000 / rate;
   for (const sound of active) {
-    if (sound.stream && sound.clip?.stream === sound) {
+    const stream = sound.stream;
+    if (stream?.state === "playing" && stream.rate === rate && !idle(h, stream)) {
       const position = sound.playing?.positionMs;
       if (position !== undefined && Number.isFinite(position)) {
-        frames = Math.max(frames, Math.floor((position - sound.stream.elapsedMs) / frameMs + 1e-7));
+        frames = Math.max(frames, Math.floor((position - stream.elapsedMs) / frameMs + 1e-7));
       }
     }
   }
 
   return frames;
+}
+
+/**
+ * Whether `clip` waits this frame out for its own stream: one slower than
+ * the stream that paces the player has its clip alone held back to it
+ * (Flash Player 32). By the player's clock, the device's cursor or not.
+ */
+function waitsForStream(h: SoundHost, clip: MovieClip): boolean {
+  const sound = clip.stream as TimelineSound | null;
+  const stream = sound?.stream;
+  if (!sound || !stream || stream.state === "silenced" || stream.rate >= h.playRate) {
+    return false;
+  }
+
+  stream.lastFrame = h.frames;
+  return h.now - sound.started + 1e-6 < stream.elapsedMs + 1000 / stream.rate;
 }
 
 /** What the timeline took off, by the frame it did. */
@@ -854,11 +993,16 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
 
       const timeline = clip.timeline;
       const sound = clip.stream as TimelineSound | null;
-      if (sound?.stream) {
-        if (frame >= sound.stream.endFrame) {
-          stopTimelineSound(h, sound);
-        } else {
-          sound.stream.elapsedMs += 1000 / h.frameRate;
+      const stream = sound?.stream;
+      if (sound && stream) {
+        stream.elapsedMs += 1000 / stream.rate;
+        stream.lastFrame = h.frames;
+        if (stream.state === "playing" && frame >= stream.endFrame) {
+          silence(h, sound);
+          stream.state = "over";
+          // Its clip holds it, not it its clip.
+          sound.clip = null;
+          sound.owner = null;
         }
       }
 
@@ -873,12 +1017,12 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
         startStream(h, clip, timeline.stream, frame);
       }
     },
+    waits: (clip) => waitsForStream(h, clip),
     stopStream(clip) {
+      const sound = clip.stream as TimelineSound | null;
       clip.stream = null;
-      for (const sound of [...(timelineSounds.get(h) ?? [])]) {
-        if (sound.clip === clip) {
-          stopTimelineSound(h, sound);
-        }
+      if (sound) {
+        stopTimelineSound(h, sound);
       }
     },
     start(owner, library, id, info) {
@@ -893,7 +1037,7 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
       }
 
       unloaded.set(display, h.frames);
-      for (const sound of [...(timelineSounds.get(h) ?? [])]) {
+      for (const sound of [...(streamSounds.get(h) ?? [])]) {
         if (sound.clip && within(sound.clip, display)) {
           stopTimelineSound(h, sound);
         }

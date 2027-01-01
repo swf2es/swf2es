@@ -26,7 +26,7 @@ import { type Pointer, PointerInput, type PointerState } from "./input/pointer.j
 import { TouchInput } from "./input/touch.js";
 import type { AudioHost } from "./media/audio.js";
 import { embeddedVideosEnded, embeddedVideosFrame } from "./media/embedded-video.js";
-import { soundHostOf, streamFrames, warmAudioFor } from "./media/sounds.js";
+import { pacer, soundHostOf, streamFrames, warmAudioFor } from "./media/sounds.js";
 import type { Scripting } from "./scripting.js";
 import type { DeviceFontProvider } from "./text/device-fonts.js";
 
@@ -78,6 +78,29 @@ export class Player {
   originY = 0;
   /** Frames a second, the main SWF's until a script sets it. */
   frameRate = 24;
+  /**
+   * Frames a second as they play now: the stage's rate, but while a clip
+   * plays a streamed sound the rate of that, faster or slower, for the whole
+   * player, as Flash has its frames keep to a stream whatever the stage's
+   * rate (media/sounds.ts, pacer).
+   */
+  get playRate(): number {
+    return this.pacedRate() ?? this.frameRate;
+  }
+
+  /** The rate of the stream that paces the player; null while none does. */
+  private pacedRate(): number | null {
+    const s = this.scripting;
+    let stream = s ? pacer(soundHostOf(s)) : null;
+    if (this.avm1) {
+      stream = pacer(this.avm1.sounds);
+    } else if (s) {
+      stream = s.avm1Movies.pacer(stream);
+    }
+
+    return stream?.rate ?? null;
+  }
+
   /** The SWFs' own background: that of the first that has one. */
   private swfBackground: number | null;
   /** The stage's colour, 0xRRGGBB: the SWF's SetBackgroundColor until a script sets Stage.color; a host that reads it each frame follows that. */
@@ -563,7 +586,8 @@ export class Player {
 
   /**
    * Play what `dt` milliseconds are worth, as Flash paces: frames on a
-   * grid of the frame rate's duration. Without streamed audio, those a
+   * grid of the frame rate's duration, or of a streamed sound's while a clip
+   * plays one (playRate). Without streamed audio, those a
    * long frame or a stall lost are dropped, not caught up with. Flash runs
    * the frame due at once after an overrun and the next at its grid slot, never two
    * back to back (measured in adl, docs/architecture/input.md), so content that
@@ -599,7 +623,7 @@ export class Player {
     this.touch?.flush();
     const passed = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.caretBlink.passed(passed);
-    const frame = 1000 / this.frameRate;
+    const frame = 1000 / this.playRate;
     const typical = this.typicalInterval(passed);
     const overran = this.lastRan > 0 && busy / this.lastRan > frame;
     let most =
@@ -744,7 +768,7 @@ export class Player {
       this.owed = rest;
       if (ahead <= 0) {
         this.scripting?.lookAtStreams();
-        timers?.betweenFrames(frame);
+        timers?.betweenFrames(1000 / this.frameRate);
         // An AVM1 SWF's setInterval timers too.
         this.scripting?.avm1Movies.lookAtTimers();
         this.avm1?.idle();
@@ -774,13 +798,15 @@ export class Player {
     return this.owed;
   }
 
+  /** Whole frames by which the sound that paces the player is ahead of its timeline. */
   private streamFrames(): number {
+    const rate = this.playRate;
     if (this.avm1) {
-      return streamFrames(this.avm1.sounds);
+      return streamFrames(this.avm1.sounds, rate);
     }
 
     const s = this.scripting;
-    return s ? Math.max(streamFrames(soundHostOf(s)), s.avm1Movies.streamFrames()) : 0;
+    return s ? Math.max(streamFrames(soundHostOf(s), rate), s.avm1Movies.streamFrames(rate)) : 0;
   }
 
   /** `dt` recorded, and the lower median of the recent intervals; 0 until there are a few. */
@@ -831,7 +857,9 @@ export class Player {
 
     this.drawOwed = !render;
     this.played++;
-    this.caretBlink.frame(1000 / this.frameRate, this.focusedField());
+    const pacedRate = this.pacedRate();
+    const playRate = pacedRate ?? this.frameRate;
+    this.caretBlink.frame(1000 / playRate, this.focusedField());
     this.drawersFrame();
     embeddedVideosFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
@@ -842,7 +870,7 @@ export class Player {
       }
 
       // At the rate it plays at, which a host may have set (playInNode's fps).
-      this.avm1.tick(this.frameRate);
+      this.avm1.tick(this.frameRate, pacedRate);
       this.avm1Pointer?.frameEnded();
       this.avm1.external.afterFrame?.();
       if (render) {
@@ -859,7 +887,11 @@ export class Player {
       return;
     }
 
-    scripting?.timers.beginFrame(1000 / this.frameRate);
+    if (scripting) {
+      scripting.pacedRate = pacedRate;
+      scripting.timers.beginFrame(1000 / playRate);
+    }
+
     this.advances.run(
       this.stage,
       scripting?.lifecycle ?? null,

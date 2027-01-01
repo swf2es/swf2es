@@ -128,6 +128,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   rootVersion = 0;
   /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
   frameRate = 24;
+  /** The rate of the stream that paces the player (media/sounds.ts, pacer); null while none does. */
+  private pacedRate: number | null = null;
   readonly url: string;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
@@ -659,9 +661,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.frames.first();
   }
 
-  /** The next frame (frame.ts). */
-  tick(frameRate = this.frameRate): void {
+  /** The rate its frames play at now: the stream's that paces them, or the stage's. */
+  get playRate(): number {
+    return this.pacedRate ?? this.frameRate;
+  }
+
+  /** The next frame (frame.ts), at the stage's rate, or at `pacedRate` where a stream paces it. */
+  tick(frameRate = this.frameRate, pacedRate: number | null = null): void {
     this.frameRate = frameRate;
+    this.pacedRate = pacedRate;
     this.frames.tick();
   }
 

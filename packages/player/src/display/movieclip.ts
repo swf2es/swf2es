@@ -305,7 +305,11 @@ export class MovieClip extends Container {
     advancing.watch?.changed(this);
   }
 
-  /** Its timeline's stream as it plays, for what plays it (TimelineSounds); null while none does. */
+  /**
+   * Its timeline's stream, for what plays it (TimelineSounds): from its
+   * first block until it stops, jumps or goes, whether it sounds or its
+   * blocks have run out; null for none.
+   */
   get stream(): object | null {
     return this.playingStream;
   }
@@ -1112,11 +1116,16 @@ export class MovieClip extends Container {
   /**
    * On to the next frame, if it plays and has one. From the last frame it
    * loops to the first as a goto, so what the first frame placed stays.
-   * Its cases are `advances`', which must follow them.
+   * Its cases are `advances`', which must follow them, but for a clip that
+   * waits for its stream: that one is asked each frame.
    */
   advance(): void {
     if (this.fresh) {
       this.fresh = false;
+      return;
+    }
+
+    if (this.stream && this.playing && this.library.sounds?.waits(this)) {
       return;
     }
 

@@ -2053,6 +2053,9 @@ over HTTP, and in adl, which agree but where it says otherwise (the
   the clip is removed. `stop` then stops that sound alone; the global
   Sound's `stop`, on an object that has loaded nothing, and
   `stopAllSounds` stop it too.
+- `stopAllSounds` and the global Sound's `stop` silence streams as well,
+  each until its clip stops, jumps or loops (recorded in Flash Player 32;
+  [sound.md](architecture/sound.md#the-frames-keep-to-a-stream)).
 - The first `attachSound` or `loadSound` gives `Sound.prototype` the
   properties `id3`, `duration` and `position`, once: one deleted does not
   come back.

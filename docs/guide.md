@@ -768,7 +768,7 @@ it has shown it.
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
-| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
+| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate, a streamed sound's while one plays. |
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
