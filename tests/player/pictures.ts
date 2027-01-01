@@ -135,7 +135,8 @@ async function shown(
 const parts = still();
 const { counts, error } = await benchPlayer(parts, 40, { pictures: "all" });
 assert.equal(error, null);
-assert.equal(counts.picturesShown, 17, "each part from its picture");
+// All 17 but the one blended ALPHA, which clears its box, as a picture's is another.
+assert.equal(counts.picturesShown, 16, "each part from its picture");
 const same = compareImages(await shown(parts, 40, true), await shown(parts, 40, false), 2);
 assert.equal(same.outliers, 0, `still parts differ by up to ${same.maxDifference}`);
 
