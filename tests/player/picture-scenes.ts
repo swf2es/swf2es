@@ -471,14 +471,15 @@ const { value, exception } = await withPage(
     };
   }), { frames: 135, over: 48, told: some });
 
-  // In the room of others: a page full of large parts, then as many with nothing in their middle.
+  // In the room of others, soon after those left: a page full of large parts, then as many with
+  // nothing in their middle.
   const RING = [[0, 0, 200, 20], [0, 180, 200, 20], [0, 20, 20, 160], [180, 20, 20, 160]];
   scene("room", stage((root) => {
     const full = (i) => character([0xffff0000 + i, 0, 0, 200, 200], [0xff00ff00, 40, 40, 20, 20]);
     const ring = (i) => character(...RING.map(([x, y, w, h]) => [0xff0000ff - i, x, y, w, h]));
     let live = [];
     return (f) => {
-      if (f % 30 === 0) {
+      if (f % 60 === 0) {
         for (const p of live) {
           root.removeChild(p);
         }
@@ -488,7 +489,7 @@ const { value, exception } = await withPage(
       }
     };
   }), {
-    frames: 120,
+    frames: 100,
     over: 48,
     options: { keepPicturesBudget: 1 << 24 },
     told: (view) => {
@@ -497,6 +498,27 @@ const { value, exception } = await withPage(
         : bytes > 1 << 24 ? bytes + " bytes"
         : shown < 60 ? "only " + shown + " shown" : null;
     },
+  });
+
+  // A round of more than there is room for, each put on the stage again on every frame, as a script
+  // may: kept in part, not each let go of for the next just before it comes round again.
+  scene("round", stage((root) => {
+    const parts = Array.from({ length: 160 }, (_, i) =>
+      at(mode(box(shape(character([0xffff0000 + i, 0, 0, 200, 200], [0xff00ff00, 40, 40, 20, 20]))), "lighten"),
+        (i % 8) * 12, (i >> 3) % 5 * 12));
+    return (f) => {
+      const first = Math.floor(f / 20) * 40;
+      for (let i = 0; i < 40; i++) {
+        root.removeChild(parts[(Math.floor((f - 1) / 20) * 40 + i + 160) % 160]);
+      }
+      put(root, ...parts.slice(first % 160, (first % 160) + 40));
+    };
+  }), {
+    frames: 320,
+    over: 48,
+    options: { keepPicturesBudget: 1 << 24 },
+    told: (view, shown) => (view.pictureCounts.made > 260 ? view.pictureCounts.made + " made"
+      : shown < 6000 ? "only " + shown + " shown" : null),
   });
 
   // Blended by GL where what is below is opaque, and only there; the pixels' alpha is compared too.

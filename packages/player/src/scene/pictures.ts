@@ -83,11 +83,15 @@ const CREDIT_MOST = 4000;
 const CREDIT_FRAME = 8;
 /** Frames a picture not drawn is kept, at the most. */
 const UNUSED_FRAMES = 600;
-/** Frames before what no picture was had of is tried again. */
-const REFUSED_FRAMES = 120;
 /** Frames a picture goes undrawn, at the least, before another may take its room. */
 const IDLE_FRAMES = 8;
-/** How often one that stands is taken to be seen again, once it changes. */
+/**
+ * Frames before what no picture was had of is tried again: of what there was no room for, as soon as
+ * others may have gone idle, as when one scene gives way to another.
+ */
+const REFUSED_FRAMES = 120;
+const ROOM_FRAMES = IDLE_FRAMES;
+/** How often one that stands is taken to be seen again, once it changes, if it was not before. */
 const STANDING_GAP = 30;
 
 const BUCKETS = 4096;
@@ -106,14 +110,18 @@ export interface Picture {
   /** Whether it is of one linear transform, a texel a pixel of the target, and shown on whole ones. */
   readonly exact: boolean;
   readonly filtered: boolean;
-  /** Whether it draws nothing, and needs no picture. */
-  empty: boolean;
-  /** The frame none was had in, or -1. */
-  refusedAt: number;
   /** How far its filters reach past what they run on, in the target's pixels. */
   readonly padding: number;
+  /** Whether it draws nothing, and needs no picture. */
+  empty: boolean;
+  /** The frame none was had in, or -1, and the frames before it is tried again. */
+  refusedAt: number;
+  refusedFor: number;
   usedAt: number;
-  /** The most frames between two it was shown in, or seen in before it was drawn. */
+  /**
+   * The most frames between two it was shown in, or seen in before it was drawn; of one there was no
+   * room for, those it was taken to come round in.
+   */
   gap: number;
   /** Frames and objects it was shown for. */
   shown: number;
@@ -157,6 +165,8 @@ export class Pictures {
   private readonly part = new Float64Array(2);
   /** How many objects waiting for a picture the walk is in, whose pictures hold what is in them. */
   within = 0;
+  /** Whether the walk is in an object filtered by the box of what it holds (byBox). */
+  inBox = false;
   /** Whether what lies below what is drawn onto the target is opaque, so far in the frame. */
   opaque = true;
   /** Since the view was made: pictures drawn, and let go of for room. In the last frame: shown, and asked for. */
@@ -168,8 +178,6 @@ export class Pictures {
   /** In pages of `budget` bytes, drawing them for `time` ms after a frame, or as long as the last begun takes. */
   constructor(
     private readonly view: RenderView,
-  /** Whether the walk is in an object filtered by the box of what it holds (byBox). */
-  inBox = false;
     budget: number,
     private readonly time: number,
   ) {
@@ -190,6 +198,7 @@ export class Pictures {
   begin(transparent: boolean): void {
     this.opaque = !transparent;
     this.within = 0;
+    this.inBox = false;
     this.shown = 0;
     this.asked = 0;
     this.waiting.length = 0;
@@ -201,7 +210,6 @@ export class Pictures {
   }
 
   /**
-    this.inBox = false;
    * `o`, filtered or blended, met by the stage's walk under the transform at `places[from]`: a
    * picture of what is in it where there is one, else null, to be drawn as ever. One seen before
    * waits for its picture, `within` counted on, which the caller counts off once it is walked.
@@ -305,6 +313,7 @@ export class Pictures {
   private changed(asked: Asked, a: number, b: number): void {
     asked.a = a;
     asked.b = b;
+    asked.gap = 0;
     const last = asked.last as Picture | null;
     if (last) {
       asked.patience =
@@ -331,12 +340,12 @@ export class Pictures {
   /** `o` to have the picture it asked for drawn after the frame, unless none was had of late. */
   private wait(o: DisplayObject, asked: Asked, stands: boolean): boolean {
     const refused = this.picture(asked.a, asked.b, asked.exact ? null : asked.at);
-    if (refused !== null && this.view.frames - refused.refusedAt < REFUSED_FRAMES) {
+    if (refused !== null && this.view.frames - refused.refusedAt < refused.refusedFor) {
       return false;
     }
 
     asked.stands = stands;
-    if (stands) {
+    if (asked.gap === 0) {
       asked.gap = STANDING_GAP;
     }
 
@@ -517,8 +526,10 @@ export class Pictures {
       at: new Float64Array(8),
       exact,
       filtered: o.filters.length > 0,
+      padding: filtersPadding(o.filters, view.target.scale),
       empty: false,
       refusedAt: -1,
+      refusedFor: REFUSED_FRAMES,
       usedAt: frame,
       gap: asked.gap,
       shown: 0,
@@ -526,7 +537,6 @@ export class Pictures {
       index: -1,
       geometry: null,
       told: view.checked ? told(o) : null,
-      padding: filtersPadding(o.filters, view.target.scale),
     };
     const bucket = a & (BUCKETS - 1);
     p.next = this.buckets[bucket];
@@ -538,9 +548,20 @@ export class Pictures {
       return;
     }
 
-    const cell = found === REFUSED ? null : this.take(planned.width, planned.height, asked.gap);
-    if (!cell) {
+    if (found === REFUSED) {
       p.refusedAt = frame;
+      return;
+    }
+
+    // The longer it has been there, the longer it is taken to stay, shown in every frame: what comes
+    // round more seldom has no claim on the room of others until it has stayed for as long.
+    const claimed = before === null ? 0 : before.gap - (frame - before.refusedAt);
+    const gap = Math.max(1, asked.gap - asked.standing, claimed);
+    const cell = this.take(planned.width, planned.height, gap);
+    if (!cell) {
+      p.gap = gap;
+      p.refusedAt = frame;
+      p.refusedFor = ROOM_FRAMES;
       return;
     }
 
