@@ -306,6 +306,31 @@ test("a seek asked for before the index is there is forgotten", async () => {
   assert.equal(stage.picture, 0);
 });
 
+test("a seek while the first picture is decoded finds the start told, but in a handler of that", async () => {
+  // Nothing of the decoder comes before the next look.
+  const stage = await playing([pictures(30)], {}, stageOf(new LateCodecs(), true));
+  assert.equal(stage.pass(20).take(), "start");
+  stage.stream.seek(1);
+  const start = "SeekStart.Notify full onMetaData Seek.Notify";
+  assert.equal(await heard(stage, 60), `${start} Seek.Complete full`);
+  assert.equal(stage.picture, 10);
+
+  for (const [event, before] of [
+    ["start", "start"],
+    ["full", "start full"],
+  ] as const) {
+    const handled = stageOf(new LateCodecs(), true);
+    handled.on = (told) => {
+      if (told === event) {
+        handled.on = () => {};
+        handled.stream.seek(1);
+      }
+    };
+    await playing([pictures(30)], {}, handled);
+    assert.equal(await heard(handled, 200), `${before} SeekStart.Notify Seek.Notify full`);
+  }
+});
+
 test("seek(0) as a file stops plays it again, however often", async () => {
   const stage = await playing([pictures(5), sound(500)]);
   let rounds = 0;

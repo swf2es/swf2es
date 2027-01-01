@@ -187,6 +187,8 @@ export class NetStream {
   private target: number | null = null;
   /** Whether the file has begun to play: a seek before that starts it there, with less to tell. */
   private begun = false;
+  /** Whether the start of a file that was all there is being told, which ends with onMetaData. */
+  private starting = false;
   /** What is still to be told of the end, and from when on. */
   private rest: { from: number; events: (() => void)[] } | null = null;
 
@@ -229,6 +231,7 @@ export class NetStream {
 
     this.state = "opening";
     this.begun = false;
+    this.starting = false;
     this.restart({ index: 0, time: 0 });
     const download = new Download(url, () => this.came(download));
     this.download = download;
@@ -314,6 +317,12 @@ export class NetStream {
 
     this.wake();
     // What is still to be told is of where it was.
+    if (this.queue.length > 0 && this.starting) {
+      // By a handler of its start: as one before that.
+      this.starting = false;
+      this.begun = false;
+    }
+
     this.queue = [];
     this.rest = null;
     this.target = target;
@@ -456,6 +465,7 @@ export class NetStream {
     }
 
     this.tell();
+    this.starting &&= !this.begun;
     // From here on only a seek plays, from a key frame, for which there is a new decoder.
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
@@ -619,6 +629,7 @@ export class NetStream {
           this.target = null;
         }
 
+        this.starting = this.fullFirst && this.target === null;
         this.status("Play.Start");
         return;
       case "missing":
@@ -647,6 +658,14 @@ export class NetStream {
 
   private goTo(target: number): void {
     this.target = null;
+    if (this.starting) {
+      // Flash has told the rest by now: here the first picture is still being decoded.
+      this.starting = false;
+      this.begun = true;
+      this.status("Buffer.Full");
+      this.callDue(this.played);
+    }
+
     const { begun } = this;
     if (this.state === "bytes") {
       this.status("Seek.Notify", "status", { seekPoint: target / 1000 });

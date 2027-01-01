@@ -1295,6 +1295,8 @@ What Flash does that is easy to miss:
   plays `Play.NoSupportedTrackFound`, neither of level "error".
 - An MP4 with its index at the end starts once all of it is there.
 - `onMetaData` is called again with each seek that lands at the start.
+- A seek in the handler of `Play.Start` or `Buffer.Full` keeps `onMetaData` from
+  being called, as it goes elsewhere before that is due.
 - Script data's handlers are `client`'s, the stream itself by default. One that
   is missing or throws gives an `asyncError`. Some names are never called, nor
   missed, whatever their case: `play`, `pause`, `seek`, `close`, `send`,
