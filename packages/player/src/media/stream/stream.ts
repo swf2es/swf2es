@@ -53,7 +53,7 @@ export interface StreamHost {
   fetch(url: string, signal: AbortSignal, progress: FetchProgress): Promise<FetchResult>;
   /** What the player waits for before a frame where it is stepped by hand. */
   track(task: Promise<void>): void;
-  /** The version of the SWF the player plays, by which a picture stays (keepsPicture) and events are told. */
+  /** The version of the SWF the player plays, which decides how long a picture stays (keepsPicture). */
   readonly swfVersion: number;
   /** `stream` has something to do from now on: to be looked at until it rests. */
   wake(stream: NetStream): void;
