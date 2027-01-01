@@ -1183,26 +1183,35 @@ files below know of; after the reader nothing knows that the file is an FLV.
 
 - *Pictures* (`late-pictures.ts`) are decoded ahead of the reader, from the
   packets the download keeps, so that what is told of a stream is as with other
-  codecs: at most three decoded ones wait, besides the one shown. The first,
-  and a seek's, is waited for before anything plays, however long the decoder
-  takes; after that the time goes on, and a late picture is passed over.
-- *A decoder's `VideoFrame`* goes to WebGL as it is. There are few for a decoder,
-  which stands still until they are closed, so one is held only while its
-  picture is the newest of a stream that plays: what a paused, ended or closed
-  stream shows, or a `Video` keeps, is a canvas's copy (`frame-picture.ts`).
-  Without `OffscreenCanvas`, as in Node, each frame's pixels are copied as it
-  comes.
+  codecs. The first, and a seek's, is waited for before anything plays, however
+  long the decoder takes; after that the time goes on, and a late picture is
+  passed over.
+- *A decoder's `VideoFrame`* goes to WebGL as it is. There are few for a
+  decoder, which stands still until they are closed: at most three wait to be
+  shown, also in a page that hardly looks, besides the one shown. (At the file's
+  end come all that the decoder held back, two more for a stream with B-frames
+  in Chrome.) The one shown is held only while it is the newest of a stream that
+  plays: what a paused, ended or closed stream shows, or a `Video` keeps, is a
+  canvas's copy (`frame-picture.ts`). Without `OffscreenCanvas`, as in Node,
+  each frame's pixels are copied as it comes.
 - *What a script draws* with `BitmapData.draw` is the picture the stream shows at
   its time, never one still being decoded: right after a seek the old one.
 - *A stepped player* (`realTime: null`) waits for the pictures due in the next
   frame before it plays that (`Scripting.settled`), so that a run repeats.
 - *Sound* (`aac.ts`) is decoded half a second further ahead than the device is
   given, and only while there is one.
-- *A decoder that fails* is made again from the last key frame, asked for one in
-  software; where that key frame fails again, from the next. One that never gives
-  a picture is given up after three failures. A packet of AAC that does not
-  decode is as much silence. Where there is no decoder, or none that works, the
-  stream plays on without the pictures or the sound, and the console says so once.
+- *A damaged frame* ends a decoder, and a new one takes only a key frame first. One
+  that was cut, or whose units' lengths are wrong, so gets to none. At any other
+  the next decoder starts again from the last key frame, in software and one frame
+  at a time (`optimizeForLatency`), which tells the frame at fault, and the one
+  after that goes on without it. Flash loses the one picture. So does Chrome where
+  each frame builds on the one before it; with B-frames, after a damaged key frame,
+  and after four frames that ended a decoder, no picture comes, or few, until the
+  next key frame. A packet of AAC that does not decode is as much silence.
+- *Where there is no decoder*, or none that works, the stream plays on without the
+  pictures or the sound, and the console says so once. Nothing is kept for the
+  pictures then, and a packet of AAC lasts until the next one's time, whatever its
+  setup data says.
 
 WebCodecs is there on pages served over https and on localhost, in every current
 browser but Firefox for Android; Safari has its `AudioDecoder` from version 26.
