@@ -672,8 +672,9 @@ that instead, on the WebGL view alone.
   it. So neither a part with such a filter or blend nor anything in it has
   a picture: the walk carries that down (`Pictures.inBox`). Nor has an
   INVERT, SUBTRACT, ERASE or ALPHA in a layer drawn for its blend mode
-  alone, nor what is filtered or blended over one there: its pixels read
-  otherwise than they look under the rectangle of what lies over them
+  alone, nor anything drawn after one there: its pixels read otherwise
+  than they look under the rectangle of what is filtered or blended over
+  them, unless something else was drawn in that rectangle
   (`SceneList.goesByRect`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
@@ -726,14 +727,18 @@ What differs from Flash: a turned or drifting picture is read between its
 texels, so its edges and hairlines are a little softer; one that stands
 has edges of 16 samples a pixel where the stage has 4, and a filtered one
 may lie up to half a pixel off, where its picture was drawn for its like
-elsewhere in a pixel; a filter's blur is kept to within a tenth or so of
-its size as the part grows; a colour transform colours what a blend's
+elsewhere in a pixel (up to a whole one from where it is drawn without
+pictures, which rounds its place too); a filter's blur is kept to within
+an eighth of its size as the part grows; a colour transform colours what a blend's
 parts make together, up to 95 of 255 off where they overlap; and a
 filtered part that drifts steps to the nearest whole pixel, on other
 frames than its kept output would. Children that erase, or keep by their
 alpha, over each other in a layer that does the same differ too, where
-this renderer is not Flash's without pictures either. Under the page's
-`interpolate`, a picture moves between the SWF's frames and what is in it
+this renderer is not Flash's without pictures either. What is filtered
+or blended over an INVERT, SUBTRACT or ERASE in a layer drawn for its
+blend mode alone reads it as it looks where its rectangle only just
+touches the picture of a part drawn before that blend, a pixel or two
+larger than the part. Under the page's `interpolate`, a picture moves between the SWF's frames and what is in it
 does not. A part a script puts on top of its siblings again each frame
 (`addChildAt`) is taken for a new one each time, and while it turns gains
 nothing. `tests/player/picture-scenes.ts` compares each of the cases above

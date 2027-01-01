@@ -1147,6 +1147,7 @@ function walkKept(
     !view.drawRoot &&
     !view.inAlphaMask &&
     !pictures.inBox &&
+    !view.scene.goesByRect(NORMAL) &&
     (color === null || (color.aMul === 1 && color.aAdd === 0))
       ? pictures.findStanding(o, view.places, at)
       : null;

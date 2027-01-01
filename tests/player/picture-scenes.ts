@@ -683,6 +683,18 @@ const { value, exception } = await withPage(
       return (f) => at(moving, f / 7, 54);
     }), { frames: 50, told: none });
   }
+  // Nor does a plain part there, whose picture would reach into the box of what is filtered beside it.
+  for (const under of ["invert", "subtract", "erase"]) {
+    scene("beside-" + under, stage((root) => {
+      const moving = script(draw([0xff20c020, 0, 0, 4, 4]));
+      const first = mode(shape(character([0xff2848a0, 0, 0, 90, 60])), under);
+      const plain = box(...[0, 1, 2, 3, 4].map((i) => at(shape(character([0xffd04040 + i * 0x2800, 0, 0, 20 - 3 * i, 20 - 3 * i])), i, i)));
+      const blurred = filtered(box(shape(character([0xffc08040, 0, 0, 30, 20]))), { ...filterDefaults("blur"), blurX: 4, blurY: 4 });
+      const layer = mode(box(first, at(plain, 10, 10), at(blurred, 34, 10), moving), "layer");
+      put(root, at(shape(character([0xffffffff, 0, 0, 100, 60])), 0, 0), at(layer, 15, 20));
+      return (f) => at(moving, f / 7, 70);
+    }), { frames: 50, told: none });
+  }
   // Its own box too, at more pixels than one to the stage's.
   for (const resolution of [1, 3]) {
     scene("filled-" + resolution, stage((root) => {
