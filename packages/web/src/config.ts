@@ -237,6 +237,14 @@ export interface Configuration {
    */
   bitmapResolution?: "stage" | "display";
   /**
+   * Whether the parts of an animation, above all those that filters or blend
+   * modes draw, are kept as pictures, moved and turned wherever a part holds
+   * the same again, rather than drawn again each frame: many times faster for
+   * a crowd of figures, and a little softer than Flash (an experiment;
+   * RenderViewOptions' `keepPictures`). False by default.
+   */
+  keepPictures?: boolean;
+  /**
    * When the JPEG, PNG and GIF images in a SWF's tags are decoded: "load",
    * all of them as the SWF loads, before its first frame (the default), or
    * "first-use", each as something first draws it or reads its pixels, so

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ADD,
   ALPHA,
   ALPHA_MASK,
   BELOW_CLEARED,
@@ -304,6 +305,21 @@ test("draws that erase run apart from those over what is there", () => {
     [RUN, 0, 2, NORMAL],
     [RUN, 2, 2, ERASE],
     [RUN, 4, 1, NORMAL],
+  ]);
+});
+
+test("added draws share a run with those over what is there, which says it holds some", () => {
+  const scene = new SceneList();
+  for (const mode of [NORMAL, ADD, NORMAL, SCREEN, ADD, ADD, NORMAL]) {
+    scene.draw(1, 0, mode);
+  }
+
+  const commands = new Commands();
+  plan(scene, 0xffffffff, commands);
+  assert.deepEqual(ops(commands).slice(1), [
+    [RUN, 0, 3, ADD],
+    [RUN, 3, 1, SCREEN],
+    [RUN, 4, 3, ADD],
   ]);
 });
 

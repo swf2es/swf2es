@@ -461,6 +461,38 @@ drawing work; scales are capped at 4× and the default total budget is
 256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
 for eligibility, replay and lifetime limits.
 
+### Crowds of animated figures
+
+```js
+configure({ keepPictures: true });
+```
+
+Keeps the parts of an animation as pictures, above all those that glow,
+blur or blend, and moves and turns those, instead of drawing each part
+again on every frame. A part that comes round to what it showed before,
+and another like it, are shown from one picture. It helps scenes of many
+animated figures, and does little for others. The pictures take up to 128 MB
+of GPU memory.
+
+It is off by default, as some things then look other than Flash draws them:
+
+- The edges and thin lines of parts that turn, grow or drift are a little
+  softer.
+- A glow or a blur can be up to an eighth wider or narrower than it should
+  be while its part grows or shrinks.
+- Where parts blend over each other within a part that is tinted or faded,
+  their colours can be off, the tint being laid over all of them at once.
+- With `interpolate` on, a part moves smoothly between the SWF's frames, but
+  what moves inside it steps from frame to frame.
+
+What stands still differs least: its edges are smoother, and a part with a
+filter can be up to half a pixel from its place. Device text and text with
+advanced anti-aliasing, what a script masks, videos and 3D are never kept as
+pictures, nor is a part with, or inside, a shader, a displacement map,
+another filter that fills its whole rectangle or the blend mode `alpha`. See
+[kept pictures](architecture/compositing.md#kept-pictures) for which parts
+it takes.
+
 ### Drawing into bitmaps
 
 A SWF that calls `BitmapData.draw` on a display object and then reads
@@ -768,7 +800,7 @@ it has shown it.
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
-| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
+| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate, a streamed sound's while one plays. |
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
@@ -961,6 +993,7 @@ interface Configuration {
   performanceMeter?: boolean;
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
+  keepPictures?: boolean;
   imageDecoding?: "load" | "first-use";
   drawer?: "gpu" | "auto";
   loadingScreen?: boolean | LoadingScreenFactory;

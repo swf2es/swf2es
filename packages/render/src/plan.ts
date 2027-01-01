@@ -16,6 +16,7 @@ import {
   STENCIL_PUSH,
 } from "./commands.js";
 import {
+  ADD,
   ALPHA,
   DRAW,
   ERASE,
@@ -27,6 +28,7 @@ import {
   MASK_POP,
   MASK_USE,
   NO_WHOLE,
+  NORMAL,
   type SceneList,
 } from "./scene.js";
 
@@ -94,17 +96,18 @@ export function plan(scene: SceneList, background: number, out: Commands): void 
 
 /**
  * The commands for the list's entries from `from` to before `to`: a run for
- * each stretch under one blend mode, outside a mask's own draws, which its
+ * each stretch under one blend mode, or of NORMAL and ADD, outside a mask's own draws, which its
  * markers name for the stencil; masks, layers and kept outputs where their
  * markers are; a held layer's composite where it begins (heldAt). Of the
  * `stage`, not a held layer's content, which clears its own page alone.
  */
 function emit(scene: SceneList, from: number, to: number, out: Commands, stage: boolean): void {
   let first = -1;
+  let mode = NORMAL;
   let masking = false;
   const close = (end: number) => {
     if (first >= 0 && end > first) {
-      out.push(RUN, first, end - first, scene.blend[first]);
+      out.push(RUN, first, end - first, mode);
     }
 
     first = -1;
@@ -113,12 +116,21 @@ function emit(scene: SceneList, from: number, to: number, out: Commands, stage: 
   for (let i = from; i < to; i++) {
     switch (scene.kind[i]) {
       case DRAW:
-        if (!masking && first >= 0 && scene.blend[i] !== scene.blend[first]) {
-          close(i);
-        }
+        if (!masking) {
+          const blend = scene.blend[i];
+          if (first >= 0 && blend !== mode) {
+            if ((blend === ADD && mode === NORMAL) || (blend === NORMAL && mode === ADD)) {
+              // Drawn together: an added one leaves out its alpha (webgl/programs.ts, ADDED_BIT).
+              mode = ADD;
+            } else {
+              close(i);
+            }
+          }
 
-        if (!masking && first < 0) {
-          first = i;
+          if (first < 0) {
+            first = i;
+            mode = blend;
+          }
         }
 
         break;

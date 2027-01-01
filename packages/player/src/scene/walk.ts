@@ -5,17 +5,23 @@
 // asks of each kind of object is in the modules beside it.
 import { type ColorTransform, IDENTITY, type Matrix } from "@swf2es/format";
 import {
+  ADD,
+  ALPHA,
   BLEND,
   BLEND_NAMES,
   blendsDirect,
   CLAMP,
+  ERASE,
   FILL_SHADER,
+  type GeometryHandle,
   KERNEL,
   type KeepHandle,
   LAYER,
+  MULTIPLY,
   NO_WHOLE,
   NORMAL,
   RADIAL_FILL,
+  SCREEN,
   SHADED,
   SMOOTH,
   WHOLE_ALIASED,
@@ -26,7 +32,13 @@ import { BitmapObject } from "../display/bitmapobject.js";
 import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { blendsBelow, CLEAN, type DisplayObject, LOCAL_MATRIX } from "../display/displayobject.js";
+import {
+  blendsBelow,
+  CLEAN,
+  type DisplayObject,
+  LOCAL_MATRIX,
+  TRANSFORM,
+} from "../display/displayobject.js";
 import { drawnFocal, leastEntry, transformsStops } from "../display/gradients.js";
 import { sliceDrawn, sliceLayers } from "../display/scale9.js";
 import { cached, ShapeObject } from "../display/shapeobject.js";
@@ -43,10 +55,13 @@ import type { KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
 import { finenessOf } from "./fineness.js";
 import { syncHidden } from "./hidden.js";
+import { byBox } from "./insides.js";
 import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { drawBackground, drawBackgroundsBelow } from "./opaque.js";
 import { paintSampler } from "./paints.js";
+import type { Cell } from "./picture-pages.js";
+import type { Picture, Pictures } from "./pictures.js";
 import { readsElsewhere } from "./pixel-corners.js";
 import { drawPlane } from "./plane-pass.js";
 import { type PartPaint, unsupported } from "./shapes.js";
@@ -156,7 +171,11 @@ export function walkObject(
   if (bare) {
     const own = o.colorTransform;
     const color = own ? (tint ? concatAt(view, depth, tint, own) : own) : tint;
-    walkChildren(view, o as Container, color, false, first, rowsFirst);
+    if (view.pictures !== null) {
+      walkKept(view, view.pictures, o as Container, color, at + 6, first, rowsFirst);
+    } else {
+      walkChildren(view, o as Container, color, false, first, rowsFirst);
+    }
   } else {
     walkDrawn(view, o, tint, isContainer, isShape, first, rowsFirst);
   }
@@ -360,16 +379,48 @@ function walkDrawn(
   // A clip cached as a bitmap blends what it holds in a mode with its bitmap, not with what is
   // below it, as Flash draws them into the bitmap: drawn as a layer of its own where it holds
   // one, as a filtered one is, its colour still on each fill, as adl colours them.
+  // So is what a blended object's picture is drawn of, as the object's own layer holds it.
   const isolated =
     mode === NORMAL &&
     !hidden &&
     !filtering &&
     !alphaMask &&
-    !root &&
+    (!root || view.picturing !== 0) &&
     !plane &&
     childful &&
-    o.cachedAsBitmap &&
+    (o.cachedAsBitmap || root) &&
     o.blendsWithin > (blendsBelow(o.blendMode) ? 1 : 0);
+  // A picture of it drawn before, where that stands for it (Pictures), in place of its layer and of
+  // all in it, which has no flag to clear.
+  let waiting = false;
+  const pictures = view.pictures;
+  const inBox = pictures?.inBox ?? false;
+  if (pictures !== null && !view.drawRoot && (mode !== NORMAL || filtering) && !hidden) {
+    if ((mode === ERASE || mode === ALPHA || mode >= KERNEL) && !view.scene.inLayer) {
+      pictures.opaque = false;
+    } else if (
+      !(plane || o.mask || slice || view.inAlphaMask || inBox || view.scene.goesByRect(mode))
+    ) {
+      const within = pictures.within;
+      const picture = pictures.find(o, view.places, at + 6);
+      if (picture) {
+        if (!picture.empty) {
+          drawPicture(view, pictures, picture, o, at + 6, mode, color, filtering !== null);
+        }
+
+        return;
+      }
+
+      waiting = pictures.within > within;
+    }
+
+    // ALPHA clears the box of what it blends, and a blend shader runs over the one its object's
+    // filters make.
+    if (mode === ALPHA || (filtering && (mode >= KERNEL || byBox(o.filters)))) {
+      pictures.inBox = true;
+    }
+  }
+
   if (mode !== NORMAL || filtering || alphaMask || isolated) {
     if (mode === LAYER || filtering) {
       layerRow = color ? view.rows.add(1, 0, 0, 1, 0, 0, color) : -1;
@@ -535,6 +586,7 @@ function walkDrawn(
         // A shader fill's draw names its kernel's chain of the frame's filters.
         if (part.paint?.type === "shader") {
           view.unkept++;
+          view.passing++;
           if (row < 0) {
             row = view.rows.addPlaced(view.places, at + 6, color);
           }
@@ -550,6 +602,7 @@ function walkDrawn(
         // Its bitmap still to come, which no flag will tell of.
         if (textured && !texture) {
           view.unkept++;
+          view.passing++;
           continue;
         }
 
@@ -630,6 +683,7 @@ function walkDrawn(
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;
+        view.passing += drawn ? 0 : 1;
         continue;
       }
 
@@ -673,6 +727,7 @@ function walkDrawn(
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
         if (part.paint && !texture) {
           view.unkept++;
+          view.passing++;
           continue;
         }
 
@@ -680,6 +735,7 @@ function walkDrawn(
         // drawn as its stretches are, darker where they overlap.
         if (through && view.masks.full) {
           unsupported.masks++;
+          view.masks.past++;
           view.unkept++;
           for (let k = 0; !part.paint && k < through.length; k++) {
             view.scene.draw(through[k].id, placed, NORMAL);
@@ -980,7 +1036,11 @@ function walkDrawn(
       view.backend.textureLimit,
       box,
     );
-    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover, box);
+    // Its bitmap of as many whole pixels as the object is wide may cut it, as on the stage by stage
+    // pixels; by a picture's, where those are others, it would cut what the stage does not.
+    const solid =
+      fitted.solid && (view.picturing === 0 || view.filterUnits === 1 || fitted.padding > 0);
+    view.scene.padLayer(layer, fitted.padding, solid, fitted.cover, box);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -994,7 +1054,7 @@ function walkDrawn(
       }
 
       output.pad = fitted.padding;
-      output.solid = fitted.solid;
+      output.solid = solid;
       output.covered = fitted.cover !== null;
       view.filterLayers.ranLayer(output, layer);
     }
@@ -1014,6 +1074,93 @@ function walkDrawn(
   if (cut && !filtering) {
     view.masks.popMask(view.scene);
   }
+
+  if (pictures !== null) {
+    pictures.inBox = inBox;
+    if (waiting) {
+      pictures.within--;
+    }
+  }
+}
+
+/**
+ * `o`'s picture `p` drawn in blend mode `mode`, in `color`: a quad among the fills beside it, its
+ * mode GL's own where that computes it onto an opaque stage; else a layer of the quad alone, which
+ * is drawn straight onto a copy of what is below (DirectBlends.blendDirect).
+ */
+function drawPicture(
+  view: RenderView,
+  pictures: Pictures,
+  p: Picture,
+  o: DisplayObject,
+  at: number,
+  mode: number,
+  color: ColorTransform | null,
+  filtered: boolean,
+): void {
+  const { scene, moved } = view;
+  pictures.place(p, view.places, at, moved);
+  pictures.shown++;
+  const row = view.rows.addPlaced(moved, 0, color);
+  const geometry = (p.geometry as GeometryHandle).id;
+  const texture = (p.cell as Cell).page.handle.id;
+  view.geometries.use(geometry);
+  view.textures.use(texture);
+  const sampler = p.exact || !view.smoothing ? CLAMP : SMOOTH | CLAMP;
+  if (mode === NORMAL || mode === LAYER) {
+    scene.draw(geometry, row, NORMAL, texture, sampler);
+  } else if (
+    (mode === ADD || mode === SCREEN || mode === MULTIPLY) &&
+    pictures.opaque &&
+    !scene.inLayer
+  ) {
+    scene.draw(geometry, row, mode, texture, sampler);
+  } else {
+    // In a layer, which filters may run on and read past the target's sides, as far past them as its
+    // own filters reach.
+    const padding = filtered && scene.inLayer ? p.padding / view.resolution : -1;
+    scene.layerBegin(padding, -1, NO_WHOLE, false, !filtered && !cached(o));
+    scene.draw(geometry, row, NORMAL, texture, sampler);
+    scene.layerEnd(mode, -1);
+  }
+}
+
+/**
+ * A container that draws nothing itself (walkObject's bare), under the transform at `places[at]`:
+ * from a kept picture of what is in it where there is one, else its children walked. One faded is
+ * walked, as Flash fades each of the fills in it, not all as one.
+ */
+function walkKept(
+  view: RenderView,
+  pictures: Pictures,
+  o: Container,
+  color: ColorTransform | null,
+  at: number,
+  first: number,
+  rowsFirst: number,
+): void {
+  const within = pictures.within;
+  const stands = (o.dirty & ~TRANSFORM) === 0 && !o.descendantsDirty;
+  const picture =
+    stands &&
+    o.blendsWithin === 0 &&
+    !view.drawRoot &&
+    !view.inAlphaMask &&
+    !pictures.inBox &&
+    !view.scene.goesByRect(NORMAL) &&
+    (color === null || (color.aMul === 1 && color.aAdd === 0))
+      ? pictures.findStanding(o, view.places, at)
+      : null;
+  if (picture === null) {
+    walkChildren(view, o, color, false, first, rowsFirst);
+  } else {
+    view.unkept++;
+    if (!picture.empty) {
+      drawPicture(view, pictures, picture, o, at, NORMAL, color, false);
+    }
+  }
+
+  pictures.within = within;
 }
 
 /**
