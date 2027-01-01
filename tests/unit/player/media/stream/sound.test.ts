@@ -269,7 +269,7 @@ function given(packets: readonly SoundPacket[]): Played {
     sound.append(packet, null);
   }
 
-  sound.finish();
+  sound.finish(true);
   sound.play();
   while (sound.left > 0) {
     sound.advance(20);
