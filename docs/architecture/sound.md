@@ -210,10 +210,10 @@ to, until the clip stops, jumps or loops, `play()` alone not starting it
 frame script or its class's constructor alike, they leave the streams, which
 Flash starts as it goes on to the second: a soundtrack plays from the start
 all the same. In the first frame of a SWF another loads they do silence them.
-A clip's own `Sound.stop` leaves its stream playing there. A stream counts the time its clip advances, each frame as
-long as one of its blocks ("The frames keep to a stream", below).
-`PlayingSound.positionMs`, when supplied by the
-host, is elapsed playback from the requested start, including `atMs` and
+A clip's own `Sound.stop` leaves its stream playing there. A stream counts
+the time its clip advances, each frame as long as one of its blocks ("The
+frames keep to a stream", below). `PlayingSound.positionMs`, when supplied by
+the host, is elapsed playback from the requested start, including `atMs` and
 any wait for the device to start; it is NaN before playback begins, follows
 the audio device clock, and freezes when stopped or ended. Whole frames of
 audio lead request the bounded catch-up described in
