@@ -36,6 +36,15 @@ export const BELOW_SUBTRACTED = 2;
 export const BELOW_CLEARED = 3;
 
 /**
+ * How a filtered layer covers what its filters only colour again
+ * (SceneList.recolours): with the part of a pixel more right and down that
+ * Flash's bitmap of a Shape, or of what holds one, has; or as wide as it
+ * is, rounded up, as the bitmap of anything else is.
+ */
+export const RECOLOURS = 1;
+export const RECOLOURS_CLOSE = 2;
+
+/**
  * How what is drawn in mode `mode` over a fresh layer's pixel nothing drew
  * reads to what is drawn over it later (SceneList.below).
  */
@@ -267,6 +276,12 @@ export class SceneList {
    */
   solids = new Uint8Array(16);
   /**
+   * How each filtered layer covers its object where its filters only colour it again, as a tint
+   * does, which pads it by nothing: RECOLOURS or RECOLOURS_CLOSE, at the screen's pixels
+   * (filteredRect), as what it cuts off shows; else 0.
+   */
+  recolours = new Uint8Array(16);
+  /**
    * Each whole layer's object, Flash's bitmap of it, uncut by the target:
    * x, y, width and height in target pixels, as measureLayers finds it.
    * Of another filtered layer's, how many the target cut off its left and
@@ -487,6 +502,7 @@ export class SceneList {
       this.below = grow(this.below);
       this.reads = grow(this.reads);
       this.solids = grow(this.solids);
+      this.recolours = grow(this.recolours);
       const objects = new Float64Array(this.objects.length * 2);
       objects.set(this.objects);
       this.objects = objects;
@@ -504,6 +520,7 @@ export class SceneList {
     this.below[layer] = 0;
     this.reads[layer] = 0;
     this.solids[layer] = 0;
+    this.recolours[layer] = 0;
     this.keeps[layer] = keep;
     this.parents[layer] = this.open.at(-1) ?? -1;
     this.layerRect(layer, 0, 0, 0, 0);
@@ -514,7 +531,7 @@ export class SceneList {
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
    * (solids); or covering `cover` in place of that (covers); measured as
-   * `box` where given (boxes).
+   * `box` where given (boxes), else as `recolours` says (recolours).
    */
   padLayer(
     layer: number,
@@ -522,9 +539,11 @@ export class SceneList {
     solid = false,
     cover: Int32Array | null = null,
     box: ArrayLike<number> | null = null,
+    recolours = 0,
   ): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
+    this.recolours[layer] = box ? 0 : recolours;
     if (cover) {
       this.covers.set(layer, cover);
     }

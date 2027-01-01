@@ -89,6 +89,8 @@ export interface KeptOutput {
   pad: number;
   /** Whether its layer was the bitmap of its filters (SceneList.solids). */
   solid: boolean;
+  /** How its layer covered it where they only colour it again (SceneList.recolours). */
+  recolours: number;
   /** Whether its layer covered what of it showed alone (SceneList.covers), on a target of this size. */
   covered: boolean;
   width: number;
@@ -170,6 +172,7 @@ export class FilterLayers {
    * placed on the stage at `maskPlace`, clips what they run on, by its alpha where `byAlpha` says:
    * kept while it clips as it did, stands as it did against the object and nothing in it changed
    * but where it stands.
+   * `recolours` is how its layer covers it where they only colour it again (SceneList.recolours).
    * Whether it clips by alpha follows where it is on the list, which moves nothing in it.
    */
   keptOutput(
@@ -185,6 +188,7 @@ export class FilterLayers {
     mask: DisplayObject | null,
     maskPlace: Matrix | null,
     byAlpha: boolean,
+    recolours = 0,
   ): KeptOutput {
     const a = places[at];
     const b = places[at + 1];
@@ -210,6 +214,7 @@ export class FilterLayers {
         y: 0,
         pad: 0,
         solid: false,
+        recolours: 0,
         covered: false,
         width: 0,
         height: 0,
@@ -246,6 +251,7 @@ export class FilterLayers {
     const changed =
       k.seenAt !== frames - 1 ||
       k.sliceKey !== sliceKey ||
+      k.recolours !== recolours ||
       k.plan !== plan ||
       k.generation !== generation ||
       (o.dirty & ~TRANSFORM) !== 0 ||
@@ -258,6 +264,7 @@ export class FilterLayers {
       masked;
     k.seenAt = frames;
     k.sliceKey = sliceKey;
+    k.recolours = recolours;
     k.scrolled = o.scroll !== null;
     let same = false;
     if (k.covered) {
@@ -280,7 +287,7 @@ export class FilterLayers {
       moved[2] = k.area[2] + x - k.x;
       moved[3] = k.area[3] + y - k.y;
       const rect = this.keptRect;
-      filteredRect(moved, 0, k.pad, target, rect, 0, whole, null, k.solid);
+      filteredRect(moved, 0, k.pad, target, rect, 0, whole, null, k.solid, k.recolours);
       same =
         rect[2] === k.rect[2] &&
         rect[3] === k.rect[3] &&
