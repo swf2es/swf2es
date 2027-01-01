@@ -727,7 +727,7 @@ export const videoCases: PlayerCase[] = [
   {
     name: "appended-video",
     build: (compile) => bare(compile("AppendedVideo"), 1, "AppendedVideo", 360, 120),
-    // Flash draws no stage with such a stream into a bitmap, as adl's captures are.
+    // AIR tells a SWF of every version of its seeks' starts, Flash Player not one as old as this.
     projector: 2,
     files: {
       "stream-held.flv": streamed(LIT, HELD),

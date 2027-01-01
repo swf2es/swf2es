@@ -16,7 +16,7 @@ package
 	 * The pictures of "StreamedVideo", frame n with its first n + 1 macroblocks lit, which the
 	 * script loads and gives each stream itself: cut into pieces, parts one after another, after
 	 * a seek, from no key frame, after the end. What each stream was told is traced, and the
-	 * pictures leave half a second or more around the capture. Flash lets no script draw them.
+	 * pictures leave half a second or more around the capture. Flash Player lets no script draw them.
 	 */
 	public class AppendedVideo extends MovieClip
 	{
