@@ -13,8 +13,9 @@ import { copied, type Decoded, drawsFrames, FramePictures } from "./frame-pictur
 
 /**
  * While fewer pictures than this wait to be shown, the decoder gets the next
- * frame. It may be at another and have one in its queue, so three wait at
- * most besides the one shown, as a browser's decoder may have few to give.
+ * frame, as a browser's decoder may have few to give. It may be at one then:
+ * so three wait at most besides the one shown, and more only where it works
+ * on several at once.
  */
 const WAITING = 2;
 
