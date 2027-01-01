@@ -72,7 +72,13 @@ const source = (name: string, body: string) => `package {
   public class ${name} extends MovieClip {
     ${body}
   }
-}`;
+}
+import flash.utils.Proxy;
+import flash.utils.flash_proxy;
+dynamic class Failing extends Proxy {
+  override flash_proxy function getProperty(name:*):* { throw new Error("mine as well"); }
+}
+class Odd extends Error { public function toString():String { throw new Error("mine again"); } }`;
 
 test("an uncaught error is the host's to report unless a listener prevents it", {
   skip,
@@ -132,6 +138,69 @@ test("an ErrorEvent no listener hears is told as Flash words it, or prevented", 
 
   assert.deepEqual(lines, ["true", "true kept null", "true", "heard true", "true"]);
   assert.deepEqual(told, ["Error: Error #2044: Unhandled ioError:. text=lost"]);
+});
+
+test("an unheard AsyncErrorEvent and a netStatus of level error are told as Flash Player words them", {
+  skip,
+}, async () => {
+  const { lines, told } = await play(
+    "UnheardStatus",
+    `public function UnheardStatus() {
+      var d:EventDispatcher = new EventDispatcher();
+      d.dispatchEvent(new AsyncErrorEvent("asyncError", false, false, "a call failed", new TypeError("why", 7)));
+      for each (var level:String in ["error", "status", "warning"]) {
+        d.dispatchEvent(new NetStatusEvent("netStatus", false, false, { level: level, code: "A.B" }));
+      }
+      d.dispatchEvent(new NetStatusEvent("netStatus"));
+      loaderInfo.uncaughtErrorEvents.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR,
+        function (e:UncaughtErrorEvent):void {
+          trace(e.error is NetStatusEvent, e.error.info.code, e.errorID);
+          e.preventDefault();
+        });
+      d.dispatchEvent(new NetStatusEvent("netStatus", false, false, { level: "error", code: "C.D" }));
+    }`,
+    1,
+  );
+
+  assert.deepEqual(lines, ["true C.D 0"]);
+  assert.deepEqual(told, [
+    "Error: Error #2044: Unhandled AsyncErrorEvent:. text=a call failed error=TypeError: why",
+    "Error: Error #2044: Unhandled NetStatusEvent:. level=error, code=A.B",
+  ]);
+});
+
+test("a netStatus nobody hears costs the script that dispatches it nothing, whatever its info is", {
+  skip,
+}, async () => {
+  const { lines, told } = await play(
+    "OddStatus",
+    `public var level:String = "error";
+    public function get code():String { throw new Error("mine"); }
+    public function OddStatus() {
+      var d:EventDispatcher = new EventDispatcher();
+      var Made:Function = function():void {};
+      Made.prototype.level = "error";
+      Made.prototype.code = "made";
+      var odd:Object = { toString: function():String { throw new Error("mine too"); } };
+      // None but the last three count, as in Flash Player 32: no objects, or their classes' own.
+      var infos:Array = [null, this, d, "error", 5, true, [], Sprite, <a level="error"/>, { code: "no level" },
+        new Failing(), { level: "error", code: odd }, { level: "error" }, new Made()];
+      for each (var info:* in infos) {
+        trace(d.dispatchEvent(new NetStatusEvent("netStatus", false, false, info)));
+      }
+      d.dispatchEvent(new AsyncErrorEvent("asyncError", false, false, "failed", new Odd()));
+      trace("on");
+    }`,
+    1,
+  );
+
+  assert.deepEqual(lines, [...new Array<string>(14).fill("true"), "on"]);
+  assert.deepEqual(told, [
+    "Error: Error #2044: Unhandled NetStatusEvent:. level=error, code=",
+    "Error: Error #2044: Unhandled NetStatusEvent:. level=error, code=",
+    "Error: Error #2044: Unhandled NetStatusEvent:. level=error, code=made",
+    "Error: Error #2044: Unhandled AsyncErrorEvent:. text=failed error=",
+  ]);
 });
 
 test("a load's IOErrorEvent no listener hears is an uncaught error", { skip }, async () => {

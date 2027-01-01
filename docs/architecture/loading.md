@@ -74,8 +74,15 @@ a new object at each ask, as in Flash, so two are never `==`.
 
 The loaded SWF's code goes through `Codegen` and the runtime as the main
 SWF's does (`scripting/loads.ts`). Linking is asynchronous (its ABCs are hashed by `crypto.subtle`), so a load
-asked for is compiled and linked between frames, in the order asked, and
-each takes its place in the first frame after its code is linked; a host
+is compiled and linked between frames, and takes its place in the first
+frame after its code is linked, those ready for one frame in the order
+asked. No load waits for another's server: Flash's Loaders complete as
+their servers answer, and one that is slow or never answers holds no other
+(Flash Player 32's projector over HTTP, a server that stalls, answers late
+or trickles). So a load joins the chain in which AS3 SWFs link, one after
+another, only once its bytes have come, and those of the SWFs it imports,
+whose server Flash waits for alone too; images and AVM1 SWFs, which link
+nothing, are decoded beside it. A host
 that steps frames by hand awaits `Scripting.settled()` between them, as
 the tests do, to see Flash's frame. Flash has a `loadBytes`' content in
 the frame after the call whatever its size (the `loader-bytes-frames`
@@ -88,8 +95,8 @@ repeating one's lost ticks dropped, and the rest at their times after.
 Content counts on the content coming first, as a timer of a second set at
 the call that reads the `Loader`'s child. Compiling such an ABC takes a
 few hundred milliseconds here, seconds on a slow machine, so
-`Player.advance` holds the next frame while a load from bytes due next
-still compiles: the frames stop at the frame's slot and do not catch up
+`Player.advance` holds the next frame while a load from bytes still
+compiles: the frames stop at the frame's slot and do not catch up
 the time held; the timers count it, but none due after the slot fires
 until the held frame has played, its content made and `INIT` and
 `COMPLETE` told, the call in which the load came included. Each wait
@@ -97,6 +104,13 @@ lasts ten seconds at most, so that a load that never ends does not stop
 the player. Several loads from bytes asked in one frame all come in the
 next, here in the order asked; adl completes them in an order of its
 own, neither that order nor its reverse.
+
+A load that comes to nothing is told to the host's log as well as to the
+SWF (`load-warning.ts`, through Scripting's and Avm1Options' `warn`): one
+that got no answer or a status that is an error, one whose bytes are no SWF
+or image or do not link, and a SWF whose end never came. A SWF often
+listens for no error, and a browser's console has no line for an answer
+that came whole and is a page of HTML, nor Firefox's for one that failed.
 
 ### Large JPEG XR images
 
@@ -267,7 +281,9 @@ take a third argument, a `FetchProgress`, and tell it the response's head
 body was decoded from another length) and then each piece of the body
 (`data`); `responseBytes` reads a fetch `Response` that way, and the web
 element's, the test pages' and the desktop app's fetches do (the desktop
-app's main process sends the pieces over IPC). The loads cut each piece
+app's main process sends the pieces over IPC). One that takes a body by
+its pieces alone, as a `NetStream` does its file, says so (`piecesOnly`),
+and the result's bytes are then empty, so that a long file is held once. The loads cut each piece
 into reads of at most 8 KB (`piecesOf`, `pieces.ts`), each told in the
 frame after it comes, in the order it came, so that a response that stays
 open, as a server pushing messages keeps one, is heard as each comes: a

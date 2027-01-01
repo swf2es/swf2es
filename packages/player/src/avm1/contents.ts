@@ -47,6 +47,7 @@ export class Contents {
     }
 
     movie.capture.removed(target);
+    movie.streams.removed(target);
     for (const child of target.children) {
       movie.removals.markPaths(child);
       target.library.sounds?.removed(child);

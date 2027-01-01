@@ -99,7 +99,7 @@ video element from `requestVideoFrameCallback`; it does not use
 or, at unchanged dimensions, `texSubImage2D`, and draws the Video's box as a
 textured quad with its transform, colour transform, filters and smoothing.
 Unchanged frames are not uploaded again. The source interface can also carry a
-host-owned canvas or VideoFrame; NetStream playback remains unimplemented.
+host-owned canvas or VideoFrame, and a NetStream's pictures come through it.
 
 Plain `BitmapData.draw(video)` and the camera's copies read the frame on
 the CPU (`drawImage` into an `OffscreenCanvas` and `getImageData`). Copies
@@ -371,8 +371,9 @@ shares the player's enumeration and Stop control.
 
 ## 7. Not in scope
 
-NetStream playback is not implemented. The video frames a SWF holds are
-[another matter](architecture/bitmaps.md#embedded-video).
+Files that a [NetStream](architecture/bitmaps.md#netstream) plays and the
+[video frames a SWF holds](architecture/bitmaps.md#embedded-video) are
+another matter.
 
 `NetStream.attachCamera` and `attachAudio` publish to a media server over
 RTMP; without RTMP they go nowhere, as today, until a separate project

@@ -27,6 +27,7 @@ import {
   type Timeline,
 } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
+import { cutWarning, loadWarning, noAnswer, noContentIn } from "../load-warning.js";
 import { warmAudioFor } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
@@ -63,7 +64,7 @@ type Arrival =
   /** A JPEG, PNG or GIF, decoded: null pixels for one the decoder could not read. */
   | { type: "image"; pixels: BitmapPixels | null; size: number; status: number }
   /** Bytes that are neither, which leave the clip empty, as Flash's error state. */
-  | { type: "unknown"; status: number };
+  | { type: "unknown"; status: number; why: string };
 
 /** What `result`'s bytes are, read and decoded as far as a frame needs them. */
 async function arrive(
@@ -86,7 +87,7 @@ async function arrive(
   }
 
   if (!isSwf(bytes)) {
-    return { type: "unknown", status };
+    return { type: "unknown", status, why: noContentIn(bytes) };
   }
 
   let swf: Swf;
@@ -94,8 +95,8 @@ async function arrive(
   try {
     swf = readSwf(bytes);
     library = readLibrary(swf, deviceFonts, rootVersion);
-  } catch {
-    return { type: "unknown", status };
+  } catch (error) {
+    return { type: "unknown", status, why: String(error) };
   }
 
   await decodeImages(library, decode);
@@ -380,7 +381,7 @@ export class MovieLoads {
         ]);
         return { ...a, blocks, imports };
       })
-      .catch((): Arrived => ({ type: "unknown", status: 0 }));
+      .catch((error): Arrived => ({ type: "unknown", status: 0, why: String(error) }));
     // After the loads asked before it into the same clip or by the same loader, which
     // are kept by what they settle to, nothing, not by what they brought.
     const keys: object[] = loader === null ? [target] : [target, loader];
@@ -629,10 +630,12 @@ export class MovieLoads {
       case "failed":
         error();
         load.status = "done";
+        this.movie.warn(loadWarning(load.url, noAnswer(arrived.status)));
         this.tell(load, "onLoadError", [face, "URLNotFound", arrived.status]);
         return;
       case "unknown":
         error();
+        this.movie.warn(loadWarning(load.url, arrived.why));
         going = told("onLoadProgress", [face, 0, 0]);
         break;
       case "image": {
@@ -642,6 +645,8 @@ export class MovieLoads {
         if (arrived.pixels !== null) {
           swf.frameSize = frameOf(arrived.pixels);
           target.placeAtDepth(new BitmapObject(BitmapStore.of(arrived.pixels)), 1);
+        } else {
+          this.movie.warn(loadWarning(load.url, "its image cannot be decoded"));
         }
 
         going = told("onLoadProgress", [face, arrived.size, arrived.size]);
@@ -649,6 +654,11 @@ export class MovieLoads {
       }
       case "swf": {
         const { swf: file, library, size } = arrived;
+        const cut = cutWarning(load.url, file);
+        if (cut !== null) {
+          this.movie.warn(cut);
+        }
+
         const length = file.header.fileLength;
         const swf = new Avm1Swf(
           library,

@@ -42,6 +42,15 @@ it needs. Its pages, under the base path:
   bitmaps at the display's resolution; and Smooth Animation (2×), off.
   Changing one of the first two restarts the current SWF, and the choices
   are kept for the next visit.
+  A SWF opened from disk plays at `local/<name>` under the site, so its
+  relative URLs come here, where nothing of its folder is: the first that
+  fails is said in the status line and the console, with what would play
+  it (`main.ts`'s `missing`, around the element's `browserFetch`). A URL
+  the SWF names whole fails as it would anywhere, and an AIR application
+  has its files with it: neither is said.
+  A SWF that asks for `noScale` has its box shrunk to its own size, but not
+  an AIR application made for phones, which has taken the box for its
+  screen by then.
   A first visit loads
   some 17 files, two levels deep, where the packages' own modules under an
   import map were over 900, ten levels deep, in waves of round trips that

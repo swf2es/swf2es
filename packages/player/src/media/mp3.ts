@@ -252,6 +252,8 @@ export class ArrivingMp3 implements Mp3Source {
   frames = 0;
   private like: Header | null = null;
   private end = 0;
+  /** The bytes take() let go of. */
+  private taken = 0;
 
   /** How long its whole frames last: a frame cut short is not played. */
   get durationMs(): number {
@@ -293,6 +295,28 @@ export class ArrivingMp3 implements Mp3Source {
       whole.length -= 2;
       this.frames--;
     }
+  }
+
+  /**
+   * The whole frames that came since the last take, each with its place in
+   * all the bytes. They are kept no longer, nor are the bytes before them,
+   * so that a sound decoded once as it comes takes no more room the longer
+   * it lasts: what else is told here is then of the bytes left.
+   */
+  take(): { at: number; data: Uint8Array }[] {
+    const { bytes, whole, taken } = this;
+    const frames: { at: number; data: Uint8Array }[] = [];
+    for (let i = 0; i < whole.length; i += 2) {
+      frames.push({ at: taken + whole[i], data: bytes.subarray(whole[i], whole[i + 1]) });
+    }
+
+    // A tag may end past what came.
+    const gone = Math.min(this.end, bytes.length);
+    whole.length = 0;
+    this.taken += gone;
+    this.bytes = bytes.slice(gone);
+    this.end -= gone;
+    return frames;
   }
 
   private read(partial: boolean): void {

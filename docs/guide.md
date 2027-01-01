@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.78"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.79"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.78";
+import { configure } from "https://unpkg.com/swf2es@0.1.79";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,13 +121,13 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.78`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.79`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
 workers, `jpegxr-worker.js` for one that loads large JPEG XR images, the
-video decoders for one with video in its timeline, and Stage3D's backend
-once a SWF asks for a context.
+video decoders for one with video in its timeline or that plays an FLV
+file's, and Stage3D's backend once a SWF asks for a context.
 
 ### Content-Security-Policy
 
@@ -579,7 +579,7 @@ configure({ logLevel: "warn" });
 | --- | --- |
 | `off` | Nothing. |
 | `error` | Uncaught errors from the SWF. |
-| `warn` | Those, and what the player couldn't do for the SWF. |
+| `warn` | Those, and what the player couldn't do for the SWF, such as load a file it asked for. |
 | `info` | Those, and the SWF's `trace()`. The default. |
 | `debug` | Those, and each load's steps. |
 
@@ -766,7 +766,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.78";
+import { configure } from "https://unpkg.com/swf2es@0.1.79";
 
 configure({ stage3D: false });
 ```
@@ -818,7 +818,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.78/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.79/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -893,6 +893,7 @@ interface Configuration {
   sockets?: SocketHost;
   capture?: CaptureHost | null;
   allowCapture?: boolean;
+  codecs?: MediaCodecs | null;
   webSockets?: WebSocketHost | null;
   autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
@@ -935,8 +936,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.78`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.78 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.79`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.79 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -951,8 +952,14 @@ Map `@swf2es/native/image` as well if the page sets
 [`imageDecoding: "first-use"`](#large-images). Nothing else in a browser
 loads it; where it does not load, images are decoded as a SWF loads, and
 the console says so. Map `@swf2es/native/video` for SWFs that have video in
-their timeline, which stay without it otherwise, as the console says too:
-the player loads it with the first of them alone (292 KB, 103 KB compressed).
+their timeline or play it from FLV files, which stay without it otherwise, as
+the console says too: the player loads it with the first of them alone
+(292 KB, 103 KB compressed).
+
+FLV files in H.264 and AAC need the browser's WebCodecs instead, which it has on
+pages served over https and on localhost alone. Without it, as in Firefox for
+Android, and for AAC in Safari before version 26, such a file plays without its
+pictures or its sound, and the console says so.
 
 ## Workers
 
@@ -994,7 +1001,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -1025,7 +1032,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1063,9 +1070,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.78/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.78";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.79";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
@@ -1882,6 +1889,12 @@ The handle has `player` and `scripting` once ready, `frames` played,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
   without one, that draw is not supported, and nothing else needs one.
+- `codecs` takes what decodes a `NetStream`'s H.264: an object with WebCodecs'
+  `VideoDecoder` and `EncodedVideoChunk`, as a package that implements them
+  for Node exports them. The decoder has to send `dequeue` (`ondequeue`), as
+  it gets its next frame then, and to answer `flush()`, which is waited for
+  before other setup data. Without `codecs` such a file plays without its
+  pictures. Other video needs nothing, and Node plays no sound.
 - `collectGarbage: false` never has V8 collect the whole heap between two
   frames, which it does as the heap grows while the SWF has weak frame
   listeners (below).
@@ -2403,15 +2416,16 @@ content cannot reach its files or servers.
 
 ### Open an AIR application
 
-Open the application's descriptor, or drop it onto the player window:
+Open the application's package (`.air`), a `.zip` of its folder, or its
+descriptor, or drop it onto the player window:
 
 ```sh
+npx @swf2es/desktop App.air
 npx @swf2es/desktop app.xml
 ```
 
-The descriptor names the application's content SWF. See
-[AIR applications](#run-on-the-desktop) for root directories and application
-arguments.
+See [AIR applications](#run-on-the-desktop) for root directories,
+application arguments and what a package is unpacked to.
 
 ### Update or install the player
 
@@ -2498,7 +2512,7 @@ off, which the app remembers.
 
 ## Desktop command line options
 
-Pass options before the SWF or application descriptor. The
+Pass options before the SWF or AIR application. The
 [Getting started page](#play-a-swf-on-the-desktop) covers opening content
 without extra options.
 
@@ -2525,7 +2539,7 @@ without extra options.
 | `--software-gl` | Draws with SwiftShader, on the CPU: where Chromium takes no GPU (a server, Xvfb), or one that gives WebGL but not WebGL 2. Only for SWFs you trust. |
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |
 | `--proxy=http://user:pass@host:3128` | The same through an HTTP proxy, by a `CONNECT` tunnel for each connection; either kind takes a username and password. |
-| `-- arguments...` | After an AIR application's descriptor: the application's own arguments. |
+| `-- arguments...` | After an AIR application's descriptor or package: the application's own arguments. |
 
 ### SWF parameters and application arguments
 
@@ -2767,8 +2781,23 @@ them, as AIR leaves them for the application to delete.
 application's id: a page has no keychain to encrypt them by, and the
 browser keeps them as it keeps the site's other data.
 The element is its one window, at the descriptor's size, and
-`flash.display.Screen` has the one screen the page is on (`window.screen`);
-the play page opens `.air` and `.zip` files too.
+`flash.display.Screen` has the one screen the page is on (`window.screen`).
+The play page opens `.air` and `.zip` files too. A SWF opened there alone
+finds none of the files beside it on your disk, which a page cannot see:
+the page then says which it asked for.
+
+### Applications made for phones
+
+A phone's application fills its screen, and many lay themselves out by its
+size. The player gives them its own box, the element's or the desktop
+window's, as `Stage.fullScreenWidth` and `fullScreenHeight` and
+`Capabilities.screenResolutionX` and `screenResolutionY`, and the new size
+as it changes. An application is a phone's where the first profile its
+descriptor's `supportedProfiles` names is `mobileDevice` or
+`extendedMobileDevice`, or, where it names none, where it has an
+`<android>` or `<iPhone>` part and its `initialWindow` no width or height.
+Any other has the monitor's size there. Give the element a phone's
+proportions, such as 360 by 640, for one that expects them.
 
 ### HTTP error responses
 
@@ -2795,20 +2824,25 @@ and `air.net.WebSocket` is disabled unless the page sets
 ### Run on the desktop
 
 The [desktop app](#play-a-swf-on-the-desktop) runs an AIR application from
-its descriptor on disk instead, with the real file system, sockets, WebSockets and the
-network, as adl runs one:
+its descriptor on disk or its package, with the real file system, sockets,
+WebSockets and the network, as adl runs one:
 
 ```sh
 npx @swf2es/desktop app.xml [root-dir] [-- arguments...]
+npx @swf2es/desktop App.air [-- arguments...]
 ```
+
+A package, or a `.zip` of an application's folder, is unpacked into a
+directory of the desktop app's own for as long as the application plays.
+What the application stores stays, by its id.
 
 The descriptor's first window's content SWF plays from `app:/`, at the
 descriptor's size and with its title; the arguments after `--` reach its
 InvokeEvent, and `flash.display.Screen` has the system's displays, their
 `colorDepth` counted as AIR counts it (32 for true colour, where the
-system says 24). File › Open, or a descriptor dropped on the window, runs the
-application too, from its own directory; the app asks first, as an
-application reaches your files and the network unasked.
+system says 24). File › Open, or a descriptor or a package dropped on the
+window, runs the application too, from its own directory; the app asks
+first, as an application reaches your files and the network unasked.
 
 ## Sockets and files
 

@@ -140,7 +140,6 @@ function makeScripting(
     fileSystem: session.air?.fileSystem ?? air?.fileSystem,
     encryptedStore: session.air?.items ?? air?.encryptedStore,
     webSocket: webSocketHost(session, access.offline),
-    warn: (message) => log("warn", message),
     apiVersion: apiVersion(attribute(element, "apiversion"), configuration().apiVersion),
     swfVersion,
     workerHost,
@@ -186,6 +185,7 @@ function movieOptions(
   access: PageAccess,
 ) {
   const {
+    codecs,
     debugger: debug,
     fileHost,
     imageDecoding,
@@ -205,6 +205,7 @@ function movieOptions(
     sandboxType: session.air ? "application" : sandboxType,
     socket: access.offline ? undefined : socketHost(logWarningOnce),
     capture: captureHost(attribute(element, "allowcapture")?.toLowerCase() !== "false"),
+    codecs,
     navigate: access.internal ? null : undefined,
     openPage,
     fileHost,
@@ -216,6 +217,7 @@ function movieOptions(
     fsCommand: fsCommandHost(element, access),
     onUncaught: (error: unknown) => session.report(error),
     print: (line: string) => log("info", line),
+    warn: (message: string) => log("warn", message),
   };
 }
 

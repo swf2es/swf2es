@@ -7,6 +7,7 @@ element of `@swf2es/web`.
 ```sh
 npx @swf2es/desktop [options] [--flashvars=vars] [--param=name=value]... [file.swf | https://host/movie.swf]
 npx @swf2es/desktop [options] app.xml [root-dir] [-- arguments...]
+npx @swf2es/desktop [options] App.air [-- arguments...]
 ```
 
 npx takes the first `--` on its command line as the end of its own
@@ -31,10 +32,12 @@ repository builds and tests without it. `start` downloads it the first
 time, as the installed command does; `pnpm --filter @swf2es/desktop
 fetch-electron` does so ahead, for the tests.
 
-- **Open** a SWF with File › Open (Ctrl+O), by dropping it on the window,
-  by its http or https URL with File › Open URL (Ctrl+L), or on the
-  command line, a path or a URL, which also hands it to an app already
-  open; File › Open Recent lists the last ten, files and URLs. The
+- **Open** a SWF or an AIR application (`.air`, a `.zip` of its folder, or
+  its descriptor, `.xml`) with File › Open (Ctrl+O), by dropping it on the
+  window, a SWF by its http or https URL with File › Open URL (Ctrl+L), or
+  on the command line, a path or a URL, which also hands it to an app
+  already open; File › Open Recent lists the last ten, files and URLs. A
+  file it cannot open is said in the window, and what plays plays on. The
   window takes the SWF's name. View › Reload Movie (Ctrl+R) starts it
   again, View › Toggle Full Screen (F11) fills the screen, and File ›
   Close Movie (Ctrl+W) stops it. A SWF that takes more than a moment to
@@ -320,10 +323,10 @@ fetch-electron` does so ahead, for the tests.
   As in a browser, it sends the close codes 1000 and 3000 to 4999 (any
   other closes with none), answers a server's pings itself and sends
   none of the application's own.
-- **AIR applications** run by their descriptor (`app.xml`), as adl runs
-  them: its first window's content SWF, from the descriptor's directory
-  or the root directory given after it, at the descriptor's size and with
-  its title, the arguments after `--` handed to its InvokeEvent. It plays
+- **AIR applications** run packed (below) or by their descriptor
+  (`app.xml`), as adl runs them: its first window's content SWF, from the
+  descriptor's directory or the root directory given after it, at the
+  descriptor's size and with its title, the arguments after `--` handed to its InvokeEvent. It plays
   with AIR's API (NativeApplication, the window, the system's displays as
   `flash.display.Screen`, `flash.filesystem.File`)
   in AIR's application sandbox: it is played from `app:/`, reads any
@@ -339,10 +342,21 @@ fetch-electron` does so ahead, for the tests.
   beside it, encrypted by the system's keychain (Electron's
   `safeStorage`) where there is one. Only the application playing has
   that reach, and only while it plays; run one you trust, as you would
-  install it. A descriptor chosen with Open…, dropped on the window or
-  opened with the app runs the application too, from its own directory
-  with no arguments; the app asks first, once, until the descriptor
+  install it. A descriptor or a package chosen with Open…, dropped on the
+  window or opened with the app runs the application too, from its own
+  directory with no arguments; the app asks first, once, until the file
   leaves the recent list.
+- **AIR packages.** A packed application, an `.air` file or a `.zip` of its
+  folder, is unpacked into a directory of its own under the app's user
+  data, and runs from there as one unpacked by hand. That directory is
+  removed when something else opens, on Close Movie and as the app quits;
+  its storage directory stays, the same at each start. A package's
+  signature is not checked.
+- **Applications made for phones**, by their descriptor's
+  `supportedProfiles` (`mobileDevice` first), or without one by an
+  `<android>` or `<iPhone>` part and no window size, have the player's box
+  as their screen: `Stage.fullScreenWidth` and `fullScreenHeight`, and
+  `Capabilities.screenResolutionX` and `Y`. A desktop's have the monitor's.
 - **Case in names.** Windows and macOS find a file whatever case its name
   is given in, so content made there names files as it likes. On Linux, a
   path a SWF or an AIR application names that is not there exactly is

@@ -25,6 +25,7 @@ import {
   sharedNames,
 } from "../../avm1-shared-libraries.ts";
 import { shapeMaskSwf } from "../../shape-masks.ts";
+import { scriptTag, streamFile } from "../../stream-media.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import {
@@ -1616,6 +1617,23 @@ function avm1Functions(version: number): Uint8Array {
 // tests/avm1-script.ts as Flash's compiler writes it (a constant pool,
 // batched pushes, DefineFunction2 from SWF 7): the cases of the language's
 // classes, too long to read as the assembler's calls.
+/** The files of avm1/streams.as. */
+const streamFiles: Record<string, Uint8Array> = {
+  "stream-tags.flv": streamFile({
+    video: 500,
+    more: [
+      {
+        time: 100,
+        tag: scriptTag(100, "onCuePoint", { name: "a", time: 0.1, parameters: { b: 1 } }),
+      },
+      { time: 200, tag: scriptTag(200, "onFoo", 1, "two", null, true) },
+      { time: 200, tag: scriptTag(200, "onStatus", { code: "NetStream.Never" }) },
+      { time: 200, tag: scriptTag(200, "close") },
+    ],
+  }),
+  "stream-long.flv": streamFile({ video: 9000 }),
+};
+
 function avm1Script(name: string, version: number, width = 40, height = 40): Uint8Array {
   const source = readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8");
   return w.swf({
@@ -6112,6 +6130,20 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1Script("netstream", version),
       traced: true,
       frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      alone: true,
+    }),
+  ),
+  // Alone as well.
+  ...[6, 7, 8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-streams-swf${version}`,
+      swf: avm1Script("streams", version),
+      files: streamFiles,
+      traced: true,
+      frames: 90,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,

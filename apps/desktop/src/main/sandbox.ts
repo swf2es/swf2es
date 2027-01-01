@@ -43,7 +43,7 @@ async function real(path: string): Promise<string | null> {
 }
 
 /** Whether `path` lies under `root`, not `root` itself. */
-function inside(root: string, path: string): boolean {
+export function inside(root: string, path: string): boolean {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
 }

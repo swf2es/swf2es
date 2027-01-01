@@ -23,7 +23,7 @@ import {
   invoke,
   lengthOf,
   type Native,
-  Property,
+  type Property,
   READ_ONLY,
   removeOwn,
   truncate,
@@ -83,7 +83,7 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
   if (elems !== null && a.watchers === null && i >= 0 && i <= elems.length) {
     const p = i < elems.length ? elems[i] : undefined;
     if (p !== undefined) {
-      store(p, value);
+      store(a, p, value);
     } else {
       a.add(String(i), value, 0);
     }
@@ -100,16 +100,16 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
   if (p === undefined) {
     a.add(name, value, 0);
   } else {
-    store(p, value);
+    store(a, p, value);
   }
 
   a.watchers?.changed?.(name);
 }
 
-function store(p: Property, value: Value): void {
+function store(a: Avm1Object, p: Property, value: Value): void {
   if ((p.flags & READ_ONLY) === 0) {
     p.value = value;
-    hold(p, value);
+    hold(a, p, value);
   }
 }
 
@@ -139,7 +139,7 @@ function replaceElement(a: Avm1Object, i: number, value: Value, version: number)
     if (p === undefined) {
       a.add(String(i), value, 0);
     } else if (p.flags & DONT_DELETE) {
-      store(p, value);
+      store(a, p, value);
     } else {
       a.renew(p, value);
     }
@@ -249,9 +249,8 @@ export function arrayClass(realm: Realm): { constr: Avm1Function; proto: Avm1Obj
       p !== undefined &&
       p.value === elems.length
     ) {
-      const length = elems.length;
       for (let i = 0; i < args.length; i++) {
-        elems.push(new Property(String(length + i), args[i], 0));
+        self.append(elems, args[i]);
       }
 
       p.value = elems.length;

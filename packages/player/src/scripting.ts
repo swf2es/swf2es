@@ -14,7 +14,7 @@
 // goings, loads and timers.
 
 import type { Codegen } from "@swf2es/codegen";
-import type { Swf } from "@swf2es/format";
+import { madeForPhones, type Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "./as3/types.js";
 import { type ImageDecode, type ImageDecoding, imageDecoder } from "./bitmap/images.js";
@@ -79,7 +79,9 @@ import type { TouchInput } from "./input/touch.js";
 import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
 import { CaptureSession } from "./media/capture-session.js";
+import { browserCodecs, type MediaCodecs } from "./media/codecs.js";
 import { soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
+import { Streams } from "./media/stream/streams.js";
 import {
   airLibrary,
   builtinLibrary,
@@ -102,12 +104,7 @@ import {
   WeakTargets,
 } from "./scripting/events.js";
 import { gotoCycle, playFrame, throwUncaught } from "./scripting/frame.js";
-import {
-  frameScriptRegistered,
-  frameScriptTaken,
-  lateGoto,
-  runFrameScripts,
-} from "./scripting/frame-scripts.js";
+import { frameScriptRegistered, lateGoto, runFrameScripts } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
 import { HostEvents } from "./scripting/host-events.js";
@@ -115,6 +112,7 @@ import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
 import { LoaderInfos } from "./scripting/loader-infos.js";
 import { Loads } from "./scripting/loads.js";
+import { streamsHostOf } from "./scripting/streams.js";
 import { Symbols } from "./scripting/symbols.js";
 import { Timers } from "./scripting/timers.js";
 import { UncaughtErrors } from "./scripting/uncaught.js";
@@ -171,18 +169,23 @@ export class Scripting {
   readonly loaderInfos: LoaderInfos;
   /** The clocks, getTimer's, and the timers that fire by them. */
   readonly timers: Timers;
+  /** The NetStreams that play, looked at between frames. */
+  readonly streams = new Streams(streamsHostOf(this));
   /** The system's clipboard as scripts see it, and when they may read or write it. */
   readonly clipboard: Clipboard;
   /** flash.system's workers: this VM's own, and those it started on the host's threads. */
   readonly workers: Workers;
-  readonly screenCapabilities: Readonly<ScreenCapabilities>;
+  /** The host's screen, or the player's box for an AIR application made for phones (setScreenBox). */
+  screenCapabilities: Readonly<ScreenCapabilities>;
   readonly externalInterface: ExternalInterfaceHost | null;
   /** A host listener for each movie tick, including ticks batched into one draw. */
   afterFrame: (() => void) | null = null;
   /** Calls and edits from the page that can change what shows between frames. */
   hostCalls = 0;
-  /** Calls to an event's updateAfterEvent, and Stage.color set: a redraw asked for before the next frame. */
+  /** Calls to an event's updateAfterEvent: a redraw asked for before the next frame. */
   updates = 0;
+  /** How often the AVM1 movies the Loaders hold have asked for one (Avm1.redraws). */
+  redraws = 0;
   /** Mirrors can change while a TextLine removes its old children.
    * Shared elements need one counter across all their text blocks. */
   mirrorChanges = 0;
@@ -253,10 +256,24 @@ export class Scripting {
   readonly lateRuns = new Map<MovieClip, number>();
   /** @internal How many late scripts all clips ran in the passes under way (lateRun). */
   lateTotal = 0;
+  /**
+   * The clips off the display list too long for a walk to come to them
+   * (Lifecycle.stopped) that a pass of frame scripts under way took a late
+   * script of: its rounds visit them before the stage, as due before the
+   * goto whose cycle it is, in Flash (`stopped-orphans`).
+   * @internal
+   */
+  readonly woken: MovieClip[] = [];
+  /**
+   * Such clips given a script for their frame outside frame scripts since
+   * the last pass of those, whose rounds visit what holds them after the
+   * stage. Flash does where the stage had a script due first; it seems to
+   * take them before the stage where they were given theirs before that.
+   * @internal
+   */
+  readonly given: MovieClip[] = [];
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
-  /** @internal The frame of each clip a frame script took the frame's script from, cleared the same way. */
-  readonly takenScripts = new Map<MovieClip, number>();
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -278,6 +295,7 @@ export class Scripting {
    * may have it: the characters made for the states of a button being
    * made, then the button while the clips of the state it shows play again
    * (button-states.ts). Those of a button inside another's come after it.
+   * And a clip long off the list, while a goto of its own has its cycle.
    * @internal
    */
   readonly unstated: DisplayObject[] = [];
@@ -291,6 +309,7 @@ export class Scripting {
   /** air.net.WebSocket's client: the global WebSocket's by default, null for none. */
   readonly webSocket: WebSocketHost | null;
   readonly audio: AudioHost | null;
+  readonly codecs: MediaCodecs | null;
   readonly deviceFonts?: DeviceFontProvider;
   readonly captureSession: CaptureSession;
 
@@ -376,6 +395,8 @@ export class Scripting {
   readonly air: boolean;
   /** The AIR application the SWFs are, in AIR: its launch and window (NativeApplication). */
   readonly application: AirApplication | null;
+  /** Whether that is an application made for phones, whose screen is the player's box (setScreenBox). */
+  private readonly phone: boolean;
   /** In AIR, the host's file system, which flash.filesystem.File reads. */
   readonly fileSystem: FileSystemHost | null;
   /** In AIR, where EncryptedLocalStore keeps its items: the host's, or one of its own in memory. */
@@ -567,6 +588,8 @@ export class Scripting {
       socket?: SocketHost;
       webSocket?: WebSocketHost | null;
       audio?: AudioHost | null;
+      /** What decodes a NetStream's H.264 and AAC: the browser's WebCodecs by default, null for nothing. */
+      codecs?: MediaCodecs | null;
       /** Device text measurement and rendering. The browser uses its canvas by default. */
       deviceFonts?: DeviceFontProvider;
       navigate?: Navigate | null;
@@ -716,6 +739,7 @@ export class Scripting {
     this.captureSession = new CaptureSession(options.capture ?? null);
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
+    this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.navigate =
       options.navigate === undefined ? browserNavigate(options.openPage) : options.navigate;
@@ -752,6 +776,7 @@ export class Scripting {
     this.url = options.url ?? this.url;
     this.air = options.air ?? false;
     this.application = this.air ? (options.application ?? null) : null;
+    this.phone = this.application !== null && madeForPhones(this.application.descriptor);
     this.fileSystem = this.air ? (options.fileSystem ?? null) : null;
     this.encryptedStore = this.air ? (options.encryptedStore ?? memoryStore()) : null;
     this.sandboxType = options.sandboxType ?? (this.air ? "application" : "remote");
@@ -829,6 +854,11 @@ export class Scripting {
     return this.captureSession.prepare();
   }
 
+  /** Between frames: each NetStream goes on to now, and tells its events. */
+  lookAtStreams(): void {
+    this.streams.look();
+  }
+
   /**
    * Stop for good, as Flash Player's projector exits at what it cannot
    * play: the sounds and the AVM1 movies here, the frames, the events and
@@ -837,6 +867,7 @@ export class Scripting {
    */
   halt(): void {
     this.halted = true;
+    this.streams.end(null);
     stopAllSounds(this);
     this.avm1Movies.halt();
     this.workers.stopAll();
@@ -870,6 +901,7 @@ export class Scripting {
     this.code.recorder?.drop();
     this.localConnections.destroy(this);
     this.flushSharedObjects?.();
+    this.streams.end(null);
     stopAllSounds(this);
     this.audio?.close?.();
     for (const connection of [...this.connections]) {
@@ -1068,6 +1100,27 @@ export class Scripting {
     }
   }
 
+  /**
+   * The size of the box the host shows the player in, in stage pixels at
+   * noScale. To an AIR application made for phones it is the screen, as
+   * adl's simulated phone is to one (Stage.fullScreenWidth), which lays
+   * itself out by it: the monitor's would put most of it outside the box.
+   * To anything else the screen stays the monitor's.
+   */
+  setScreenBox(width: number, height: number): void {
+    const s = this.screenCapabilities;
+    // An element hidden has no box: the last one it had stands.
+    if (
+      !this.phone ||
+      !(width > 0 && height > 0) ||
+      (width === s.screenResolutionX && height === s.screenResolutionY)
+    ) {
+      return;
+    }
+
+    this.screenCapabilities = { ...s, screenResolutionX: width, screenResolutionY: height };
+  }
+
   /** Whether the SWFs may draw at the screen's pixels: an AIR application's initial window asks. */
   private screenResolution(): boolean {
     if (!this.air) {
@@ -1213,13 +1266,8 @@ export class Scripting {
    * were registered, though the clip's frame ran one already (lateScripts);
    * else it runs in the next round, again (`late-scripts`).
    */
-  frameScriptRegistered(clip: MovieClip, frame: number, had: boolean): void {
-    frameScriptRegistered(this, clip, frame, had);
-  }
-
-  /** The script of the frame `clip` is on taken away, which the walk under way goes by still. */
-  frameScriptTaken(clip: MovieClip): void {
-    frameScriptTaken(this, clip);
+  frameScriptRegistered(clip: MovieClip, frame: number, due: boolean): void {
+    frameScriptRegistered(this, clip, frame, due);
   }
 
   /**

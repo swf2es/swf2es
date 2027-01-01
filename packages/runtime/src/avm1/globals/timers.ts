@@ -7,7 +7,8 @@
 // runtime the time and has it look at them, some 60 times a second as
 // Flash Player 32 does, in its frames and between them.
 
-import { Avm1Function, Avm1Object, type Native } from "../objects.js";
+import { heldBy, release } from "../holders.js";
+import { Avm1Function, Avm1Object, type Native, type Property } from "../objects.js";
 import { toInt32 } from "../operators.js";
 import type { Realm } from "../realm.js";
 import { stringOf, type Value } from "../values.js";
@@ -28,10 +29,20 @@ export class Timer {
     public due: number,
     /** setTimeout's: it fires once. */
     readonly once: boolean,
-  ) {}
+  ) {
+    this.held = heldBy(args);
+  }
 
+  /** Its arguments hold what they are until it is gone; its object is not held (Flash Player 32). */
+  private readonly held: Property[];
   /** Cleared, or fired its once: a look that has it yet to fire passes it by. */
   gone = false;
+
+  /** Cleared, or fired its once. */
+  end(): void {
+    this.gone = true;
+    release(this.held);
+  }
 }
 
 /** A look of the player's at the timers. */
@@ -82,7 +93,7 @@ export class Timers {
       return false;
     }
 
-    this.list[i].gone = true;
+    this.list[i].end();
     this.list.splice(i, 1);
     return true;
   }
@@ -120,7 +131,7 @@ export class Timers {
 
   clear(): void {
     for (const timer of this.list) {
-      timer.gone = true;
+      timer.end();
     }
 
     this.list.length = 0;

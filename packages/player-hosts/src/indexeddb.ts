@@ -29,6 +29,13 @@ export interface IndexedDbModuleCacheOptions {
    * A put waits up to openTimeout.
    */
   readWait?: number;
+  /**
+   * How long, in ms, a get waits for the open database to answer before it
+   * is a miss. A get waits for every write to the store, another tab's too,
+   * which one stopped in its midst never ends, and SWFs link one after
+   * another: one get that waited for good would hold every load after it.
+   */
+  answerWait?: number;
   /** How long, in ms, to do without a database that did not open before trying again. */
   retryAfter?: number;
 }
@@ -84,6 +91,7 @@ export function indexedDbModuleCache(
     name = "swf2es-modules",
     openTimeout = 2000,
     readWait = 50,
+    answerWait = 2000,
     retryAfter = 30_000,
   } = options;
   // NaN, 0 or less would evict every other module at each put.
@@ -166,8 +174,9 @@ export function indexedDbModuleCache(
         return undefined;
       }
 
-      const stored = await requested<unknown>(
-        db.transaction(MODULES).objectStore(MODULES).get(key),
+      const stored = await within(
+        requested<unknown>(db.transaction(MODULES).objectStore(MODULES).get(key)),
+        answerWait,
       );
       const module = stored as CachedModule | undefined;
       if (
@@ -259,6 +268,14 @@ export function indexedDbModuleCache(
       was?.then((db) => db.close()).catch(() => {});
     },
   };
+}
+
+/** What `answer` gives, or undefined where it has not within `ms`. */
+function within<T>(answer: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    answer.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 /**

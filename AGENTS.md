@@ -120,6 +120,9 @@ node tests/fuzz/video.ts [cases, 2000] [seed, 1]   # malformed video streams: th
                               # trap nor throw, decode the same frames alike, and a valid stream
                               # right after; and random timelines over such streams show what
                               # decoding every frame from the last key frame gives
+node tests/fuzz/flv.ts [cases, 2000] [seed, 1]   # malformed FLV files: their reader never throws,
+                              # takes no more memory than their bytes ask for, and gives the same
+                              # tags however they are cut and from any of them on
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
 node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
@@ -142,6 +145,10 @@ node tests/fuzz/saved.ts [cases, 2000] [seed, 1]   # malformed saved domains: re
 SWF2ES_FUZZ_STEPS=1000000 SWF2ES_FUZZ_SEED=12 node --test tests/unit/player/display/test-bounds.test.ts
                               # what scripts' shape tests pass over, on random lists: each asked in
                               # full too (pnpm test: 60000 steps from seed 1)
+node tests/fuzz/loads.ts [programs, 600] [seed, 1]   # an AS3 movie's random loads (AS3 and AVM1
+                              # SWFs, images, by URL and from bytes, replaced, closed, unloaded)
+                              # over a network that answers in any order, fails or never answers:
+                              # each load nothing cancelled ends in complete or ioError
 node tests/player/spans-fuzz.ts [seeds, 60] [first seed, 1] [frames, 40]   # random changes to a
                               # tree of containers and shapes in Chrome: the renderer's spans,
                               # checked on odd seeds, draw each frame as a view that takes none
@@ -270,6 +277,9 @@ node tests/web/cdn.ts               # that folder served as a CDN serves it, fro
 node tests/web/jpegxr.ts            # large JPEG XR images decoded on Web Workers as the SWF plays on,
                               # and by the page where a policy refuses them or they fail, in Chrome
                               # (part of pnpm test)
+node tests/web/net-stream.ts        # an FLV with sound a NetStream plays in the web element: time,
+                              # pictures and what is heard in step, and the same where the browser
+                              # holds the sound until a click (part of pnpm test)
 pnpm --filter @swf2es/desktop fetch-electron   # Electron's binary, once; pnpm install skips it
 pnpm --filter @swf2es/desktop start [--trace] [file.swf]   # the desktop app (apps/desktop), which
                               # npm has as @swf2es/desktop (npx @swf2es/desktop file.swf);

@@ -1,6 +1,7 @@
 // Independent ray crossings check both fill rules, including self-intersecting contours and
 // convex ones, some far larger, which the module fills by a fan within libtess2's range, small
-// concave stars, crescents and combs, contours that almost cross or touch themselves, and many
+// concave stars, crescents and combs, contours that almost cross or touch themselves, ones whose
+// points differ in a double's last bits alone, and many
 // small ones scattered, which the module fills a group that touches at a time (apart.zig); and
 // every eight fills tessellated as a layer must give each what it gave alone: by libtess2, and
 // by the bands the module fills by where libtess2 fails (bands.zig); and one in 61 of them by the
@@ -239,6 +240,8 @@ for (const by of [tessellator, banded, rowed]) {
       }
     }
 
+    // Two in 32 on a few lines each way, their points off those by a few of a double's last bits.
+    const near = i % 32 === 18 || i % 32 === 21;
     for (
       let j = 0, count = contours.length === 0 ? 1 + Math.floor(random() * 3) : 0;
       j < count;
@@ -246,8 +249,11 @@ for (const by of [tessellator, banded, rowed]) {
     ) {
       const points: number[] = [];
       for (let k = 0; k < 3 + Math.floor(random() * 20); k++) {
-        const x = Math.floor(random() * 100);
-        const y = Math.floor(random() * 100);
+        const [x, y] = [0, 0].map(() =>
+          near
+            ? (1 + Math.floor(random() * 6)) * 16.1 + Math.floor(random() * 5 - 2) * 2 ** -46
+            : Math.floor(random() * 100),
+        );
         // A repeated point, or a closing one, the layer's flattening drops, as the player's does.
         if (
           (points.length > 0 && points.at(-2) === x && points.at(-1) === y) ||

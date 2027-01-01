@@ -22,6 +22,7 @@
 // only as control's going there keeps them.
 import type { Activation } from "./activation.js";
 import { Avm1Throw } from "./errors.js";
+import { keepLocals } from "./holders.js";
 import { Avm1Object } from "./objects.js";
 import { MAX_SCOPES, retarget, SCOPE_With, Scope } from "./scope.js";
 import type { Value } from "./values.js";
@@ -103,6 +104,10 @@ function heldOf(cx: Activation): Held[] {
 
 /** `object` on top of the scope chain, held over the blocks from `from` to `to`. */
 function pushScope(cx: Activation, object: Avm1Object, from: number, to: number): void {
+  if (!cx.kept) {
+    keepLocals(cx);
+  }
+
   const below = cx.scope;
   cx.scope = new Scope(below, SCOPE_With, object);
   heldOf(cx).push(new ScopeHeld(from, to, cx.scope, below));

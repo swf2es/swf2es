@@ -1132,6 +1132,151 @@ async function check(): Promise<void> {
           },
         ],
         [
+          "an AIR application made for phones keeps the box it laid itself out by",
+          async () => {
+            const source = `package {
+  import flash.display.Sprite;
+  public class SitePhone extends Sprite {
+    public function SitePhone() {
+      trace("site phone: " + stage.fullScreenWidth + "x" + stage.fullScreenHeight);
+      stage.scaleMode = "noScale";
+      trace("site phone: laid out");
+    }
+  }
+}`;
+            const abc = compileScripts([{ name: "SitePhone", source }], `${out}scripts`).get(
+              "SitePhone",
+            ) as Uint8Array;
+            writeFileSync(
+              `${out}phone.air`,
+              zip([
+                {
+                  name: "META-INF/AIR/application.xml",
+                  data: `<application xmlns="http://ns.adobe.com/air/application/51.3"><id>org.example.phone</id><supportedProfiles>mobileDevice</supportedProfiles><initialWindow><content>SitePhone.swf</content></initialWindow></application>`,
+                },
+                {
+                  name: "SitePhone.swf",
+                  data: w.swf({
+                    width: 160,
+                    height: 240,
+                    frameRate: 30,
+                    frameCount: 1,
+                    tags: [
+                      w.fileAttributes(true),
+                      w.doAbc(abc, "SitePhone"),
+                      w.symbolClass([[0, "SitePhone"]]),
+                      w.showFrame(),
+                      w.end(),
+                    ],
+                  }),
+                },
+              ]),
+            );
+            const { result } = await send<{ result: { objectId: string } }>("Runtime.evaluate", {
+              expression: "document.getElementById('file')",
+            });
+            await send("DOM.setFileInputFiles", {
+              objectId: result.objectId,
+              files: [`${out}phone.air`],
+            });
+            await until(playing("phone.air"));
+            await until(logHas("site phone: laid out"));
+            const box = await value<string>(
+              "(({ clientWidth, clientHeight }) => clientWidth + 'x' + clientHeight)(document.getElementById('player'))",
+            );
+            assert.equal(await value<boolean>(logHas(`site phone: ${box}`)), true, box);
+          },
+        ],
+        [
+          "a SWF opened from disk that asks for a file beside it says which, once",
+          async () => {
+            // It loads what its name lists in turn, each after the last has failed.
+            const source = `package {
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.events.IOErrorEvent;
+  import flash.events.SecurityErrorEvent;
+  import flash.net.URLLoader;
+  import flash.net.URLRequest;
+  public class SiteBeside extends Sprite {
+    private var urls:Array = [URLS];
+    public function SiteBeside() {
+      next();
+    }
+    private function next(e:Event = null):void {
+      if (urls.length == 0) {
+        trace("site beside: done");
+        return;
+      }
+      var loader:URLLoader = new URLLoader();
+      loader.addEventListener(IOErrorEvent.IO_ERROR, next);
+      loader.addEventListener(SecurityErrorEvent.SECURITY_ERROR, next);
+      loader.load(new URLRequest(urls.shift()));
+    }
+  }
+}`;
+            const { result } = await send<{ result: { objectId: string } }>("Runtime.evaluate", {
+              expression: "document.getElementById('file')",
+            });
+            const open = async (name: string, urls: string[]) => {
+              const abc = compileScripts(
+                [
+                  {
+                    name: "SiteBeside",
+                    source: source.replace("URLS", JSON.stringify(urls).slice(1, -1)),
+                  },
+                ],
+                `${out}scripts/${name}`,
+              ).get("SiteBeside") as Uint8Array;
+              writeFileSync(
+                `${out}${name}.swf`,
+                w.swf({
+                  width: 100,
+                  height: 100,
+                  frameRate: 30,
+                  frameCount: 1,
+                  tags: [
+                    w.fileAttributes(true),
+                    w.doAbc(abc, "SiteBeside"),
+                    w.symbolClass([[0, "SiteBeside"]]),
+                    w.showFrame(),
+                    w.end(),
+                  ],
+                }),
+              );
+              await send("DOM.setFileInputFiles", {
+                objectId: result.objectId,
+                files: [`${out}${name}.swf`],
+              });
+              await until(logHas("site beside: done"));
+            };
+
+            // A server's own failure is not the page's to explain.
+            await open("elsewhere", ["http://127.0.0.1:1/assets/a.png"]);
+            await until(playing("elsewhere.swf"));
+            assert.equal(await value<boolean>(logHas("asked for")), false);
+
+            await open("beside", ["assets/a%20b.png", "assets/second.xml"]);
+            await until(
+              "document.getElementById('status').textContent.startsWith('beside.swf asked for assets/a b.png, ')",
+            );
+            const status = await value<string>("document.getElementById('status').textContent");
+            assert.match(status, /The desktop app can play it with its folder\./);
+            assert.match(status, /as its \.air or a \.zip/);
+            assert.equal(
+              await value<number>(
+                "document.getElementById('log').innerText.split('asked for').length - 1",
+              ),
+              1,
+            );
+            assert.equal(await value<boolean>("document.getElementById('loading').hidden"), true);
+
+            // The next SWF's line is its own.
+            await open("after", []);
+            await until(playing("after.swf"));
+          },
+        ],
+        [
           "a SWF's workers share a Mutex and memory, the page isolated by its service worker",
           async () => {
             const abc = compileScripts(["WorkerMutex"], `${out}scripts`).get(

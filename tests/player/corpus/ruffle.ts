@@ -271,7 +271,7 @@ function test(path: string, dir: string, values: Map<string, string>): RuffleTes
     });
   }
 
-  const needs = ["with_audio", "with_video", "with_default_font"].some(
+  const needs = ["with_audio", "with_default_font"].some(
     (k) => values.get(`player_options.${k}`) === "true",
   );
   const input = join(dir, "input.json");

@@ -5,9 +5,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   Avm1Object,
+  dropped,
   type Host,
   keys,
+  letGo,
   Runtime,
+  trackHolders,
   type Value,
 } from "../../../../packages/runtime/dist/avm1/index.js";
 
@@ -217,4 +220,67 @@ test("where an array keeps its elements changes nothing a script sees", () => {
     `${byIndex} by index, ${withHoles} with holes`,
   );
   assert.ok(byIndex < 400 * 60);
+});
+
+test("a tracked object knows when no property has it, one of an object that is gone counted out", () => {
+  const [clip, other, more] = [new Avm1Object(), new Avm1Object(), new Avm1Object()];
+  const [tracked, second] = [new Avm1Object(), new Avm1Object()];
+  const all = () => true;
+  trackHolders(tracked, rt.shared);
+  trackHolders(second, rt.shared);
+  assert.equal(dropped(tracked), false, "never stored");
+
+  set(clip, "o", tracked);
+  set(other, "p", tracked);
+  set(other, "p", null);
+  assert.equal(dropped(tracked), false);
+  assert.equal(letGo(other, all), false, "it has it not");
+  assert.equal(dropped(tracked), false);
+  set(clip, "s", second);
+  assert.equal(
+    letGo(clip, (o) => o === tracked),
+    true,
+  );
+  assert.deepEqual([dropped(tracked), dropped(second)], [true, false], "one of two");
+
+  // Stored again, in the same property too.
+  set(clip, "o", tracked);
+  assert.equal(dropped(tracked), false);
+  set(more, "o", tracked);
+  letGo(clip, all);
+  assert.deepEqual([dropped(tracked), dropped(second)], [false, true]);
+  letGo(more, all);
+  assert.equal(dropped(tracked), true);
+
+  // An array's elements hold it as properties do, however they are set.
+  const list = array();
+  call(list, "push", tracked);
+  assert.equal(dropped(tracked), false);
+  call(list, "pop");
+  assert.equal(dropped(tracked), true);
+  rt.realm.newArray([1, tracked], 8);
+  assert.equal(dropped(tracked), false);
+});
+
+test("a tracked object that very many hold counts as held for good, and remembers none of them", () => {
+  const [few, many] = [new Avm1Object(), new Avm1Object()];
+  const noted = (o: Avm1Object, holders: number) => {
+    trackHolders(o, rt.shared);
+    const held = Array.from({ length: holders }, () => new Avm1Object());
+    let most = 0;
+    for (const holder of held) {
+      set(holder, "o", o);
+      most = Math.max(most, (o.holders as unknown as { list: unknown[] }).list.length);
+    }
+
+    for (const holder of held) {
+      set(holder, "o", null);
+    }
+
+    return most;
+  };
+  assert.equal(noted(few, 60), 60);
+  assert.equal(dropped(few), true);
+  assert.equal(noted(many, 5000), 64);
+  assert.equal(dropped(many), false);
 });

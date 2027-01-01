@@ -5,6 +5,7 @@
 //   electron apps/desktop [--trace] [--flashvars=vars] [--param=name=value]...
 //                         [file.swf | http(s)://host/movie.swf]
 //   electron apps/desktop [--trace] app.xml [root-dir] [-- arguments...]
+//   electron apps/desktop [--trace] App.air [-- arguments...]
 //
 // --ignore-certificate-errors[=host,...] leaves HTTPS and WSS certificates unchecked.
 // --ignore-policy-files[=host,...] takes every public host's, or those hosts', cross-domain
@@ -24,7 +25,8 @@
 //   (raster-threads.ts), none by default; most use with --software-gl.
 // --flashvars and --param give the SWF what a page's <object> or <embed> would (embedding.ts).
 //
-// The second runs an AIR application by its descriptor, as adl does.
+// The second runs an AIR application by its descriptor, as adl does; the third one packed, a ZIP
+// of its folder too.
 //
 // Its parts: state.ts, what they share; switches.ts, the command line's;
 // open.ts, what plays and opening it; permissions.ts, sockets and
@@ -48,6 +50,7 @@ import type { NetworkResponse, StartState } from "../shared/api.js";
 import { build } from "./about.ts";
 import { airCommand } from "./air.ts";
 import { listenForAir } from "./air-bridge.ts";
+import { AirPackages } from "./air-package.ts";
 import { allowedSocketsArgument } from "./allowed-sockets.ts";
 import { capturePermissions, releaseRetiredCapture, resetCapture } from "./capture.ts";
 import { chooseLibrary, fromPrompt, prompt, showOpenDialog, showUrlDialog } from "./dialogs.ts";
@@ -67,6 +70,7 @@ import {
   openChosen,
   openEntry,
   openUrl,
+  otherFromArguments,
   reloadMovie,
   remoteUrl,
 } from "./open.ts";
@@ -77,9 +81,11 @@ import { proxyArgument, sameProxy } from "./proxy.ts";
 import { SettingsFile } from "./settings.ts";
 import { bridgeSockets } from "./sockets.ts";
 import {
+  airPackages,
   httpCache,
   listening,
   sandbox,
+  setAirPackages,
   setHttpCache,
   setListening,
   setPageGone,
@@ -639,7 +645,8 @@ app.on("second-instance", (_event, given, workingDirectory, data) => {
   }
 
   // Its own embedding, what it leaves out said by the second start itself, below.
-  const entry = movieFromArguments(argv, workingDirectory);
+  const entry =
+    movieFromArguments(argv, workingDirectory) ?? otherFromArguments(argv, workingDirectory);
   if (entry && settings) {
     const allowing = allowedSocketsArgument(argv.slice(1));
     void openEntry(
@@ -650,11 +657,12 @@ app.on("second-instance", (_event, given, workingDirectory, data) => {
   }
 });
 
-let pending = movieFromArguments(process.argv);
-// Whether `pending` came from the system's "open with", not the command line: asked as a drop is.
-let pendingChosen = false;
 // An AIR application named adl's way, which the command line's SWF gives way to.
 const pendingAir = airCommand(process.argv.slice(process.defaultApp ? 2 : 1), process.cwd());
+let pending =
+  movieFromArguments(process.argv) ?? (pendingAir ? null : otherFromArguments(process.argv));
+// Whether `pending` came from the system's "open with", not the command line: asked as a drop is.
+let pendingChosen = false;
 // The command line's embedding for what it names, what it leaves out said once, here, by the
 // start it was given to, a second start's too, whose app already open plays it.
 const settled = settleEmbedding(embedding.params, pending, pendingAir !== null);
@@ -704,6 +712,12 @@ void app.whenReady().then(() => {
   }
 
   setSettings(new SettingsFile(app.getPath("userData")));
+  // Under the user data, which this app alone has open (requestSingleInstanceLock): what is there
+  // is an app's that crashed. Removed on `exit`, which comes however the app quits, an AIR
+  // application's own exit among them.
+  setAirPackages(new AirPackages(join(app.getPath("userData"), "air-packages")));
+  airPackages.clear();
+  process.on("exit", () => airPackages.clear());
   // Before the first window, which then opens in the theme's colours rather than flashing the
   // system's.
   nativeTheme.themeSource = themeOverride ?? settings.theme;

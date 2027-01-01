@@ -13,6 +13,7 @@ import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import type { FullScreenHost } from "../../../../packages/player/dist/index.js";
 import type { AudioHost } from "../../../../packages/player/dist/media/audio.js";
+import type { MediaCodecs } from "../../../../packages/player/dist/media/codecs.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import {
@@ -22,12 +23,15 @@ import {
   sharedMovie,
   soundMovie,
   stageMovie,
+  streamMovie,
   timerMovie,
   unloadMovie,
 } from "../../../avm1-lifecycle.ts";
 import { bare } from "../../../player/cases.ts";
 import { libraryAbcs } from "../../../player/libraries.ts";
 import { compiler } from "../../../player/scripts.ts";
+import { scriptTag, streamFile } from "../../../stream-media.ts";
+import { CODED, LateCodecs } from "../media/stream/late-codecs.ts";
 
 const out = fileURLToPath(new URL("../../out/loaded-avm1-lifecycle/", import.meta.url));
 let skip: string | false = false;
@@ -51,20 +55,34 @@ const audio: AudioHost = {
   },
 };
 
+/** What a movie's NetStreams play. */
+const STREAMS: Record<string, Uint8Array> = {
+  "stream.flv": streamFile({ video: 9000, sound: 9000 }),
+  "silent.flv": streamFile({ video: 9000, more: [{ time: 500, tag: scriptTag(500, "onCue") }] }),
+};
+
 async function play(
   movie: Uint8Array,
   url = "http://example.test/swf/main.swf",
   realTime: (() => number) | null = null,
   fullScreen: FullScreenHost | null = null,
+  device = audio,
+  codecs: MediaCodecs | null = null,
 ) {
   const lines: string[] = [];
+  const files = codecs ? { ...STREAMS, "stream.flv": CODED } : STREAMS;
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
     realTime,
     url,
-    audio,
+    audio: device,
+    codecs,
     fullScreen,
-    fetch: async () => ({ bytes: movie, status: 200, headers: [] }),
+    fetch: async (request) => ({
+      bytes: files[request.url.split("/").at(-1) as string] ?? movie,
+      status: 200,
+      headers: [],
+    }),
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(
@@ -195,6 +213,78 @@ test("a loaded movie's sounds play under SoundMixer: one transform, one stop, 32
       "as3:play null",
       "as3:play channel",
     ]);
+  } finally {
+    p.player.destroy();
+  }
+});
+
+test("a loaded movie's stream plays between the player's frames under SoundMixer, until its unload", {
+  skip,
+}, async () => {
+  for (const command of ["unloadAndStop", "unload"]) {
+    let now = 0;
+    const log: string[] = [];
+    const device: AudioHost = {
+      ...audio,
+      stream(mix) {
+        log.push(`volume ${mix.volume}`);
+        return {
+          positionMs: 0,
+          append() {},
+          finish() {},
+          stop: () => log.push("stop"),
+          setMix: (mix) => log.push(`volume ${mix.volume}`),
+        };
+      },
+    };
+    const p = await play(streamMovie(), undefined, () => now, null, device);
+    /** A call of advance too short for a frame. */
+    const between = async () => {
+      await p.scripting.settled();
+      now += 1;
+      assert.equal(p.player.advance(1), 0);
+    };
+    try {
+      p.control("load");
+      await p.until("avm1:asked");
+      assert.deepEqual(p.lines.splice(0), ["avm1:asked"]);
+      for (let i = 0; i < 4; i++) {
+        await between();
+      }
+
+      assert.deepEqual(p.lines, [
+        "avm1:NetStream.Play.Start",
+        "avm1:NetStream.Buffer.Full",
+        "avm1:width 16",
+      ]);
+      p.control("setMixer 0.5 0");
+      assert.deepEqual(log, ["volume 1", "volume 0.5", "volume 0.25"]);
+      if (command === "unload") {
+        p.control(command);
+      } else {
+        // The movie plays that frame, and its streams tell nothing more in it.
+        p.later("enterFrame", command);
+        await p.scripting.settled();
+        now += 600;
+      }
+
+      await p.tick();
+      assert.equal(log.at(-1), "stop", command);
+      assert.ok(!p.lines.includes("avm1:cue"), command);
+    } finally {
+      p.player.destroy();
+    }
+  }
+});
+
+test("a loaded movie's stream decodes H.264 with what the player is given", { skip }, async () => {
+  const kit = new LateCodecs();
+  const p = await play(streamMovie(), undefined, null, null, undefined, kit.codecs);
+  try {
+    p.control("load");
+    await p.until("avm1:NetStream.Play.Stop");
+    const pictures = kit.decoded.filter((n) => n < 100);
+    assert.deepEqual(pictures, [0, 1, 2, 3, 4, 5, 6, 7]);
   } finally {
     p.player.destroy();
   }

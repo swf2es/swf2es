@@ -5,7 +5,8 @@ import type { FetchProgress, FetchResult } from "./hosts.js";
 /**
  * `response`'s body, read as it comes and each piece told to `progress`
  * after its head, `head` as the host's result will have it; read whole
- * where nothing asks to hear of it.
+ * where nothing asks to hear of it, and empty where the pieces are all that
+ * is asked for.
  */
 export async function responseBytes(
   response: Response,
@@ -19,7 +20,7 @@ export async function responseBytes(
 
   const declared = declaredLength(response);
   progress.open(head, declared);
-  const gathered = new Gathered(declared);
+  const gathered = progress.piecesOnly ? null : new Gathered(declared);
   const reader = body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
@@ -27,11 +28,11 @@ export async function responseBytes(
       break;
     }
 
-    gathered.add(value);
+    gathered?.add(value);
     progress.data(value);
   }
 
-  return gathered.whole();
+  return gathered ? gathered.whole() : new Uint8Array(0);
 }
 
 /** Above this, a buffer for the length told grows to it only as the bytes come. */

@@ -117,9 +117,7 @@ export function hostOf(movie: Avm1, options: Avm1Options): avm1.Host {
         target.playing = false;
       }
     },
-    halt: () => {
-      movie.halted = true;
-    },
+    halt: () => movie.unreadable(),
     root: (base) => face(movie.levels.rootOf(base as DisplayObject)),
     heldRoot: () => (movie.hosted ? face(movie.root) : undefined),
     main: () => face(movie.root),

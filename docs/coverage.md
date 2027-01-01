@@ -39,24 +39,25 @@ recurses until the host's stack runs out, and
 Ten of `ecma3/Date`'s tests (`e15_9_5_10` to `e15_9_5_34_1`) count
 differently in avmshell with the date or the hour, as they work out the
 expected time with daylight saving rules of their own. `baseline.json`
-does not compare their counts, so they are left out of the score against
-avmshell; swf2es' own counts, under its fixed clock, are still compared
-with `swf2es-baseline.json`.
+does not compare their counts, nor those of `regress-303213`, which
+avmshell runs to its end on one machine and dies in on another. They are
+left out of the score against avmshell; swf2es' own counts, under its
+fixed clock, are still compared with `swf2es-baseline.json`.
 
 ### What differs
 
-Of the 2,578 tests avmshell compiled, 2,566 are scored: those whose
+Of the 2,578 tests avmshell compiled, 2,565 are scored: those whose
 counts are compared and whose result does not vary. Checks passed are
 left out of the score: a test may pass more checks in swf2es than
-avmshell runs, so their sum over a directory overstates. 32 of the
-2,566 differed on 2026-12-27:
+avmshell runs, so their sum over a directory overstates. 31 of the
+2,565 differed on 2026-12-31:
 
 | Tests | Reason |
 |---|---|
 | 11 | avmshell's sampler (`flash.sampler`, `as3/sampling`), which a SWF in the player does not use |
 | 7 | Fewer checks passed than in avmshell |
 | 6 | The same checks passed, but others failed |
-| 4 | Ended otherwise: 2 ran to their end where avmshell ended with an AS3 exception nothing caught (`Array/insertremove`, `Vector/insertremove`), 2 where avmshell itself died (exit code 128): `regress-303213`, which swf2es runs to its end, and `regress-157652`, where swf2es times out (124) |
+| 3 | Ended otherwise: 2 ran to their end where avmshell ended with an AS3 exception nothing caught (`Array/insertremove`, `Vector/insertremove`), 1 where avmshell itself died (exit code 128) and swf2es times out (124): `regress-157652` |
 | 4 | The host's limits: a string, an array or the stack too large |
 
 ### Since the first run (2015, 78.2%)
@@ -87,8 +88,8 @@ unit tests hold to what is registered.
 `pnpm corpus` plays Ruffle's test corpus (fetched by
 `tests/player/corpus/fetch-ruffle.ts`, not in the repository) in Chrome:
 its `avm1/`, `avm2/`, `timeline/`, `import_assets/` and `mixed_avm/` tests
-that have Flash's `output.txt`, less those Ruffle skips or that need audio,
-video or a default font; the input Ruffle recorded for a test is played into it
+that have Flash's `output.txt`, less those Ruffle skips or that need audio
+or a default font; the input Ruffle recorded for a test is played into it
 (`tests/player/replay.ts`). Each test's trace is compared with Flash's line by line,
 and `tests/player/corpus/baseline.json` records how far it got: the lines
 matched before the first difference, of the lines Flash traced, how many

@@ -516,6 +516,23 @@ test("a response past maxResponseBytes, counted decoded, fails the load", async 
   );
 });
 
+test("a body wanted by its pieces alone is not held for the end", async () => {
+  const port = await listen(createHttpServer((_request, response) => response.end("pieces")));
+  const network = new NodeNetwork({
+    swf: `http://127.0.0.1:${port}/main.swf`,
+    classify: () => "public",
+  });
+  const told: string[] = [];
+  const progress = {
+    piecesOnly: true,
+    open: (_: unknown, total: number) => told.push(`open ${total}`),
+    data: (chunk: Uint8Array) => told.push(`${text(chunk)}`),
+  };
+  const url = `http://127.0.0.1:${port}/file`;
+  const { status, bytes } = await nodeFetchHost(network)(request(url), signal(), progress);
+  assert.deepEqual([status, text(bytes), told], [200, "", ["open 6", "pieces"]]);
+});
+
 test("a URL policy file is read up to 1 MB as it comes, and refused past it", async () => {
   const total = 32 * 1024 * 1024;
   let sent = 0;

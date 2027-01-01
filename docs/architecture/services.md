@@ -364,8 +364,22 @@ with a POSIX host's paths in place of Windows'.
 ## AIR applications in the desktop app
 
 The desktop app (`apps/desktop`) runs an AIR application by its
-descriptor, adl's way (`app.xml [root-dir] [-- arguments...]`; the
-descriptor read in `main/descriptor.ts`, the launch in `main/air.ts`).
+descriptor, adl's way (`app.xml [root-dir] [-- arguments...]`; the launch
+in `main/air.ts`), or packed, an `.air` file or a ZIP of its folder
+(`main/air-package.ts`). `format` reads both, for the page too: the
+descriptor (`air-descriptor.ts`), and which file of a package is what
+(`air-package.ts`, over `zip.ts`). A package is unpacked rather than
+served from memory, so that `applicationDirectory.nativePath`, `file:`
+URLs and whatever else takes a path of the disk's work as for a folder.
+Each goes under `air-packages/` in the user data, into a directory named
+by the application's id, a number after it while that one still plays, as
+over a reload. `readAirPackage` leaves out a name that climbs out of the
+package, and each path is checked again before it is written. The
+directory goes as the next movie opens, on Close Movie and as the process
+exits, and a start removes what a crash left: one app at a time has a user
+data directory. The application's storage is elsewhere, by its id alone.
+A file is taken for an application by its name, never its bytes, since a
+SWF plays in a sandbox and an application in none.
 `@swf2es/web`'s `configure({ air })` makes the element play as AIR does:
 AIR's library loaded after playerglobal, `air: true`, the host's
 `AirApplication` and `FileSystemHost`, and Security.sandboxType
@@ -379,7 +393,26 @@ reads its content SWF),
 and its requests and sockets go unjudged, without policy files or a
 prompt, as AIR's application sandbox has them (`network.ts`'s
 "application" movie). `tests/desktop/smoke.ts` runs one in headless
-Electron.
+Electron, `tests/desktop/air-package.ts` one packed.
+
+## AIR applications made for phones
+
+adl runs an application in the first profile its `supportedProfiles`
+names. In `mobileDevice` and `extendedMobileDevice` it simulates a phone:
+measured in AIR 51.5's adl on a 1920 × 1080 monitor, `Stage.fullScreenWidth`
+and `fullScreenHeight` are the phone's (320 × 480, or `-screensize`'s), and
+so is the stage of a `fullScreen` window. In
+`desktop`, and with no profile named and no `-profile`, they are the
+monitor's. `madeForPhones` (`format`'s `air-descriptor.ts`) follows that,
+and takes one that names none for a phone's too where it has an `<android>`
+or `<iPhone>` part and its window no size: packaged for phones, it never
+ran as adl runs it by default. The element tells Scripting its box
+(`setScreenBox`), as it is laid out and before the first script runs, and
+for such an application alone the box is `screenCapabilities`' resolution.
+`Capabilities.screenResolutionX` and `Y` are the box too, as on a phone;
+adl leaves them the monitor's, as it does `Screen.mainScreen`, which stays
+so here. Of the rest adl simulates, nothing is: `NativeWindow` is
+supported, `displayState` starts normal and no orientation changes.
 
 ## Full screen
 
@@ -601,7 +634,9 @@ an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
 CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
 A timeline's DefineVideoStream shows its own frames
 ([embedded video](bitmaps.md#embedded-video)), or, attached to one, a camera's.
-NetStream playback is still missing.
+A NetStream's file plays into the Video it is attached to
+([NetStream](bitmaps.md#netstream)), H.264 and AAC by the browser's WebCodecs
+or the decoders a host gives (`codecs`).
 
 An optional `CaptureHost` provides Camera and Microphone devices, frames, mono PCM,
 and permission state. The browser host in `@swf2es/player-hosts` uses getUserMedia,

@@ -74,6 +74,8 @@ const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a can
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
   "avm1-sound-lockroot": SOUND,
+  "streamed-h264":
+    "plays H.264, which node decodes with a host's decoder alone (playInNode's codecs)",
 };
 if (!deviceFonts) {
   for (const name of ["text-direction", "text-line", "text-line-reuse", "text-spacing"]) {
@@ -201,6 +203,8 @@ const TIMEOUT = 60_000;
  */
 function caseFetch(job: CaseJob): FetchHost {
   return async (request, _signal, progress) => {
+    // No server answers within the call.
+    await null;
     const url = new URL(request.url);
     let name: string | null = null;
     try {

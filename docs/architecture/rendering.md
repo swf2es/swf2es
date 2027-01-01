@@ -87,7 +87,10 @@ triangles checked along scanlines against the contours' winding before they are 
 (`native/src/render/crossings.zig`, `lyon.zig`), whose sweep takes a tenth
 of the time libtess2's quadratic one does there; every other fill stays
 with libtess2, which fills a few self-crossing even-odd shapes correctly
-that lyon covers twice in places. What libtess2 or lyon refuses or fails
+that lyon covers twice in places. Coordinates all but equal are made equal
+first (`merged` in `tessellate.zig`): of points a few of a double's last bits
+apart, as a nine-slice whose middle has no width gives, it lost whole loops.
+What libtess2 or lyon refuses or fails
 at, the module fills itself by bands: each horizontal band between vertices and
 crossings filled as disjoint trapezoids under its winding rule
 (`bands.zig`). A fill that crosses itself some 200,000 times or more, for
@@ -779,10 +782,9 @@ frame were drawn; an alpha set to 0, or from it, since the stage was
 drawn, by which an object counts as hidden then or not as it is by now;
 the same scale or rotation set again on a hidden object, which counts as
 a move here; what a few objects moved after a `BitmapData.draw` of
-another are hit by; and in AVM1 the `updateAfterEvent` of a mouse or key
-handler, after which the stage always counts as drawn here, where Flash
-passes over a `Mouse` or `Key` listener object's, and over a clip's
-`onMouseMove`'s until the next event.
+another are hit by; and in AVM1 the `updateAfterEvent` of a clip's
+`onMouseMove`, after which the stage counts as drawn here, where Flash
+passes over it until the next event.
 
 ## Scale and rotation
 

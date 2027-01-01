@@ -57,7 +57,7 @@ export interface Movie extends GeomHost {
   /** The stage's focus rectangle's, `_focusrect` up to SWF 5 and on the root. */
   focusRect: boolean;
   soundBufferTime: number;
-  readonly capture: { attachAudio(clip: MovieClip, value: Value): void };
+  readonly streams: { attachAudio(clip: MovieClip, args: Value[]): void };
   /**
    * Whether getBounds has switched the invalid bounds it gives in another
    * clip's space to 6710886.4, which it does for good once code of SWF 8 or

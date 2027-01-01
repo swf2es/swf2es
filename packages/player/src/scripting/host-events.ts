@@ -20,7 +20,7 @@ export class HostEvents {
   private readonly ready: (() => void)[] = [];
   /** LocalConnection's deliveries, AS3's and the loaded AVM1 movies'. */
   private readonly local: (() => void)[] = [];
-  /** The host's tasks still under way, apart from the order in which loads are prepared. */
+  /** The host's tasks still under way, the loads of Loaders among them. */
   readonly asked = new Set<Promise<void>>();
 
   constructor(private readonly s: Scripting) {}

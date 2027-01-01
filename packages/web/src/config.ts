@@ -14,6 +14,7 @@ import {
   type FileSystemHost,
   type ImageDecoding,
   type JpegXrDecode,
+  type MediaCodecs,
   type MemoryUsage,
   type ModuleCache,
   type OpenPage,
@@ -80,6 +81,12 @@ export interface Configuration {
    * a desktop app's, which reaches TCP itself.
    */
   sockets?: SocketHost;
+  /**
+   * What decodes a NetStream's H.264 and AAC, in place of the browser's
+   * WebCodecs: null for nothing, and a stream in them then plays without
+   * its pictures or its sound.
+   */
+  codecs?: MediaCodecs | null;
   /** Camera/microphone capture: browser consent by default, null disables it. */
   capture?: CaptureHost | null;
   /** Refuse all device capture even when a capture host was supplied. */

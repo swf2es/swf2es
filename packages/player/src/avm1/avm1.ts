@@ -38,6 +38,7 @@ import {
 } from "../hosts.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
+import { browserCodecs, type MediaCodecs } from "../media/codecs.js";
 import {
   type SoundHost,
   stopMoviesSounds,
@@ -81,13 +82,14 @@ import { LocalMessages } from "./local-messages.js";
 import { MainStage } from "./main-stage.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
-import type { Avm1Options } from "./options.js";
+import type { Avm1Options, Drawing } from "./options.js";
 import { PlayingClips } from "./playing-clips.js";
 import type { StageQuality } from "./quality.js";
 import { ActionQueue } from "./queue.js";
 import { Removals } from "./removals.js";
 import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
+import { Avm1Streams } from "./streams.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 import { TextFields } from "./text-fields.js";
 import { Timelines } from "./timelines.js";
@@ -107,6 +109,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The operand stack, which every activation of a frame's actions shares. */
   readonly st: avm1.Value[] = [];
   readonly onUncaught: (error: unknown) => void;
+  readonly warn: (message: string) => void;
 
   /**
    * The main SWF, the one the player plays, and each SWF by its library,
@@ -189,6 +192,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly localMessages: LocalMessages;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
+  /** Its NetStreams. */
+  readonly streams = new Avm1Streams(this);
   readonly storage: SharedObjectStorage;
   /** The SharedObjects its scripts have open. */
   readonly sharedObjects = new OpenObjects(this);
@@ -208,7 +213,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
-  private readonly drawing: { drawer: Drawer | null };
+  private readonly drawing: Drawing;
   /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
   readonly input = new Avm1Input(this);
   /** The pointer, where the host gives one: what drags a clip, and shows or hides itself. */
@@ -232,6 +237,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly printing = new Avm1Printing(this);
 
   readonly audio: AudioHost | null;
+  readonly codecs: MediaCodecs | null;
   /** What the timeline's sounds, and Sound's, play by. */
   readonly sounds: SoundHost;
   /** Sound's side: its transforms, the sounds it decodes and those that ended. */
@@ -259,6 +265,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   constructor(codegen: Codegen, options: Avm1Options = {}) {
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
+    this.warn = options.warn ?? ((message) => console.warn(message));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
     this.platform = { ...platformCapabilities(), ...options.platform };
@@ -270,7 +277,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.stageQuality = options.quality ?? { quality: "HIGH" };
     this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
-    this.drawing = options.drawing ?? { drawer: null };
+    this.drawing = options.drawing ?? { drawer: null, redraws: 0 };
     this.scrollsSet = options.scrolled ?? new Set();
     this.localMessages = new LocalMessages(this, options.deferLocal ?? null);
     this.storage = options.storage ?? defaultStorage();
@@ -287,6 +294,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
     this.fullScreenHost = options.fullScreen ?? null;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
+    this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
     const decode = imageDecoder(options);
     this.imagesAtUse = decode === decodeAtUse;
     const jpegXr = new JpegXrThreads(options.decodeJpegXr ?? null);
@@ -363,6 +371,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } catch {
       // The system's clipboard keeps what it had.
     }
+  }
+
+  /** How often updateAfterEvent, or a key a button took, has had the stage drawn between frames. */
+  get redraws(): number {
+    return this.drawing.redraws;
+  }
+
+  redrawn(): void {
+    this.drawing.redraws++;
   }
 
   /** The host's renderer for BitmapData.draw and printing. */
@@ -653,7 +670,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     takeScrolls(this.scrollsSet);
   }
 
-  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire (frame.ts). */
+  /** Between frames: what the network answered is delivered, the streams go on, and the timers due by the real clock fire (frame.ts). */
   idle(): void {
     this.frames.idle();
   }
@@ -663,7 +680,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.frames.network();
   }
 
-  /** Between frames: the timers due by the real clock fire (frame.ts). */
+  /** Between frames: the streams go on, and the timers due by the real clock fire (frame.ts). */
   lookAtTimers(): void {
     this.frames.lookAtTimers();
   }
@@ -683,6 +700,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       // Player skips future ticks for a halted movie.
       this.fileLifetime.abort();
       this.capture.destroy();
+      this.streams.end();
+    }
+  }
+
+  /** Stopped at actions Flash cannot read, as its player stops there, which no script hears of: the host's log is told. */
+  unreadable(): void {
+    if (!this.halted) {
+      this.halted = true;
+      this.warn(
+        `swf2es: ${this.url || "the SWF"} stopped at actions that Flash cannot read either`,
+      );
     }
   }
 
@@ -1053,6 +1081,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private stop(): void {
     this.fileLifetime.abort();
     this.capture.destroy();
+    this.streams.end();
     this.net.destroy();
     this.saveSharedObjects();
     stopTimelineSounds(this.sounds);

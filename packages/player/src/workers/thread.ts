@@ -106,6 +106,7 @@ export function runWorkerThread(port: ThreadPort): void {
       // Its Mutexes, Conditions and channels' queues are among the primordial's.
       sync: { memory: init.sync, thread: init.id },
       audio: null,
+      codecs: null,
       navigate: null,
       fileHost: null,
       clipboard: null,

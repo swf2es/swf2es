@@ -593,6 +593,7 @@ export class Playback {
     // The browser's zoom is in the ratio too, which Flash kept apart as browserZoomFactor: a
     // back buffer configured for best resolution follows both.
     scripting?.setContentsScaleFactor(this.dpr);
+    scripting?.setScreenBox(this.box.clientWidth, this.box.clientHeight);
     this.stage3D?.layout(
       rect ? stageAround(rect, view, this.player.width, this.player.height) : placed,
       this.player.width,

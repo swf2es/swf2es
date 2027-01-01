@@ -156,8 +156,8 @@
   SharedObject that `avm1/shared_object#reload` starts from. Flash Player 32
   writes those files byte for byte in UTC, the zone a date's offset is
   written in, so these tests play in UTC. The frames
-  Flash drew are the oracle's matter (above), and a test needing audio,
-  video or a default font is ignored, as the collector marks it. A test's
+  Flash drew are the oracle's matter (above), and a test needing audio
+  or a default font is ignored, as the collector marks it. A test's
   `input.json`, the mouse, keys and text Ruffle's runner plays into it, is
   played as Ruffle plays it (`tests/player/replay.ts`): after each frame,
   the events up to the next `Wait`. A key's press sends its events and
@@ -199,7 +199,10 @@ placed in the
 SWF the test builds as a `DoABC` with a `SymbolClass`. Flash's trace of
 the SWF is recorded by `--update` beside its frames, and the player's
 must match it line for line, as the conformance cases must match
-avmshell's.
+avmshell's. adl crashes in its container on H.264, so a case of that has its
+trace and its one frame from Flash Player's projector (`projector`,
+`tests/player/projector.ts`), which counts no frames: what it shows has to
+stay for a second or two.
 
 Node checks the same traces and stage captures without a browser or GPU.
 `tests/player/node.ts` builds cases as `run.ts` does (`jobs.ts`) and
@@ -269,7 +272,8 @@ at llvmpipe's 16384 took more memory than a test may.
 Flash drew them, each with why and with what it reports, word for word. A
 listed case that passes, or fails otherwise, fails the run, so that a
 mended one leaves the list. The six are llvmpipe's rounding: Chrome
-draws the same pixels on Mesa's lavapipe.
+draws the same pixels on Mesa's lavapipe. `streamed-h264` is left out there but
+when it is named: Firefox decodes H.264 with what the system has, or not at all.
 
 CI plays them in thirds, in a job that does not fail the run while it is
 new: a failing one shows as failed among a PR's checks, and in its log.
@@ -420,6 +424,12 @@ cut short or garbage alone. `readPbj` must refuse each with PbjError
 whatever it reads over a few pixels, any parameters and images, writing
 only its output.
 
+`tests/fuzz/flv.ts` does it for the reader of FLV files, which come from
+a server a piece at a time: files of random tags, broken in the same ways or
+with sizes forged. The reader must not throw, must take memory only for bytes
+that came, and must give the same tags however the file is cut, each with
+the file's own bytes, and what follows any of them when it starts there.
+
 `tests/fuzz/domains.ts` gives two instances the same ABCs, child domains
 and findings in a seeded random order, and lets one of them also drop,
 evict, revive (in place, or by a new instance's load, as a stepped revival
@@ -437,3 +447,12 @@ meanwhile, now and then finishing a revival at once; a reference that
 never compacts revives in place as each revival lands. Every domain's
 liveness and every live ABC's module must be the reference's, and no
 move may be refused.
+
+`tests/fuzz/loads.ts` plays an AS3 movie whose Loaders load at random: AS3
+SWFs, AVM1 ones, some of which load more in their first frame, images and
+bytes that are neither, by URL and from bytes, replaced, unloaded and
+closed, from frames and from other loads' events. Its network answers in
+any order, in parts, with a failure now and then, or never. Each load that
+nothing cancelled and whose answer came must end in `complete`, its content
+in its Loader and its first frame's script run, or in `ioError` where its
+bytes are no content; so one load may never hold or lose another.

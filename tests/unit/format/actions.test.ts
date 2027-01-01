@@ -372,14 +372,16 @@ test("a malformed button action ends the button's list; an action offset of 0 ha
   );
 });
 
-test("DoInitAction too short for its sprite id, and a tag cut by the file's end", () => {
+test("DoInitAction too short for its sprite id has no block, nor a tag the file ends inside", () => {
+  // As Flash Player 32's projector: a tag whose rest never comes is not run as far as it came.
+  const whole = w.doAction([0x07, 0x00]);
   const cut = w.doAction([0x96, 0x05, 0x00, 0x00, 0x61, 0x62, 0x00, 0x26, 0x00]);
   const file = w.swf({
     version: 7,
     width: 1,
     height: 1,
     frameCount: 1,
-    tags: [w.tag(tags.DoInitAction, new Uint8Array([5])), cut],
+    tags: [w.tag(tags.DoInitAction, new Uint8Array([5])), whole, cut],
   });
   const swf = readSwf(file.subarray(0, file.length - 3));
   const list = readActions(swf);
@@ -387,7 +389,7 @@ test("DoInitAction too short for its sprite id, and a tag cut by the file's end"
   assert.equal(swf.truncated, true);
   assert.deepEqual(
     list.blocks.map((b) => [b.owner.type, bytesOf(swf, b)]),
-    [["frame", [0x96, 0x05, 0x00, 0x00, 0x61, 0x62]]],
+    [["frame", [0x07, 0x00]]],
   );
 });
 

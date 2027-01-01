@@ -2,8 +2,9 @@
 
 The parsers of [swf2es](https://github.com/swf2es/swf2es): the SWF
 container and its tags (shapes, fonts, text, bitmaps, sounds, buttons,
-filters), DoABC's bytes, AVM1 action blocks, Pixel Bender bytecode, AIR
-descriptors and the ZIP archives AIR packages are. No DOM or node APIs.
+filters), DoABC's bytes, AVM1 action blocks, Pixel Bender bytecode, FLV
+files read as they come, AIR descriptors and the ZIP archives AIR packages
+are. No DOM or node APIs.
 The compiler and the player use it; most pages want
 [`@swf2es/web`](https://www.npmjs.com/package/@swf2es/web).
 

@@ -37,7 +37,7 @@ export async function showOpenDialog(): Promise<void> {
     title: "Open a SWF or an AIR application",
     properties: ["openFile"],
     filters: [
-      { name: "SWF and AIR application descriptors", extensions: ["swf", "xml"] },
+      { name: "SWFs and AIR applications", extensions: ["swf", "air", "zip", "xml"] },
       { name: "All files", extensions: ["*"] },
     ],
   });

@@ -130,6 +130,7 @@ export class Avm1Movies {
     return {
       print: s.rt.print,
       warnings: s.avm1Warnings,
+      warn: s.warn,
       // AVM1 has no event for it: the host's alone.
       onUncaught: (error) => s.tellHost(error),
       // One from bytes has the URL of the SWF that loaded it, not its LoaderInfo's
@@ -139,6 +140,7 @@ export class Avm1Movies {
       fetch: s.fetch ?? undefined,
       socket: s.socket ?? undefined,
       audio: s.audio,
+      codecs: s.codecs,
       deviceFonts: s.deviceFonts,
       mixer: sharedMixerOf(s),
       captureSession: s.captureSession,
@@ -253,7 +255,7 @@ export class Avm1Movies {
     }
   }
 
-  /** Between frames: the AVM1 movies' timers, which wait as AS3's do while a frame is held. */
+  /** Between frames: the AVM1 movies' streams and timers, which wait as AS3's do while a frame is held. */
   lookAtTimers(): void {
     if (this.s.timers.held) {
       return;
@@ -304,6 +306,7 @@ export class Avm1Movies {
     const movie = this.playing.get(root);
     if (movie) {
       stopTimelineSounds(movie.vm.sounds);
+      movie.vm.streams.end();
       movie.vm.rt.shared.timers.clear();
     }
   }

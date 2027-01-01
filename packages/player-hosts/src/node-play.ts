@@ -21,6 +21,7 @@ import {
   type FetchResult,
   fileAttributes,
   type ImageDecoding,
+  type MediaCodecs,
   type PlatformCapabilities,
   Player,
   playerglobalLibrary,
@@ -162,6 +163,13 @@ export interface NodePlayOptions
    * frame, or "first-use", each as something first needs its pixels, which then waits for it.
    */
   imageDecoding?: ImageDecoding;
+  /**
+   * What decodes a NetStream's H.264: WebCodecs' classes, as a package that
+   * implements them for node exports them. None by default, and a stream
+   * in it then plays without its pictures. Nothing is heard in node, so
+   * AAC needs none.
+   */
+  codecs?: MediaCodecs;
   /** Measure and draw device fonts, for example with canvasFonts(createCanvas). */
   deviceFonts?: DeviceFontProvider;
   /** The fetch of what the SWF loads: nodeFetchHost, judged as Flash judged it, by default. */
@@ -331,6 +339,7 @@ export function nodeFetchHost(network: NodeNetwork): FetchHost {
         ...(progress && {
           head: (status, head, total) => progress.open({ status, headers: head, ...moved }, total),
           data: (chunk) => progress.data(chunk),
+          piecesOnly: progress.piecesOnly,
         }),
       });
       const next = redirectOf(url, response);
@@ -606,6 +615,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       deviceFonts: options.deviceFonts,
       realTime: options.manual ? null : undefined,
       audio: null,
+      codecs: options.codecs ?? null,
       navigate: null,
       fileHost: null,
     };

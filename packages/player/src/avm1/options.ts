@@ -24,11 +24,20 @@ import type {
 import type { LocalConnections } from "../localconnection.js";
 import type { AudioHost } from "../media/audio.js";
 import type { CaptureSession } from "../media/capture-session.js";
+import type { MediaCodecs } from "../media/codecs.js";
 import type { SharedMixer } from "../media/sounds.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { ShownOn } from "./clip-native.js";
 import type { Avm1Navigate } from "./host.js";
 import type { RepeatOptions } from "./repeat.js";
+
+/** A player's renderer, and the redraws its AVM1 movies ask between frames. */
+export interface Drawing {
+  /** The host's renderer for BitmapData.draw and printing. */
+  drawer: Drawer | null;
+  /** How often updateAfterEvent, or a key a button took, has asked for one. */
+  redraws: number;
+}
 
 export interface Avm1Options extends RepeatOptions {
   /** The LocalConnection registry shared with other VMs of this player. */
@@ -44,6 +53,12 @@ export interface Avm1Options extends RepeatOptions {
    * "\r" in it breaks Flash's log's line as a "\n" does.
    */
   print?: (line: string) => void;
+  /**
+   * Where the player's warnings go, as Scripting's: a load that brought
+   * nothing, a SWF stopped at actions no player can read. The console's
+   * warn by default.
+   */
+  warn?: (message: string) => void;
   /** An error a block threw that nothing caught: the console's by default. The SWF plays on. */
   onUncaught?: (error: unknown) => void;
   /** The SWF's URL, which `_url` gives. */
@@ -68,6 +83,8 @@ export interface Avm1Options extends RepeatOptions {
   storage?: SharedObjectStorage;
   /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
   audio?: AudioHost | null;
+  /** What decodes a NetStream's H.264 and AAC: the browser's WebCodecs by default, null for nothing. */
+  codecs?: MediaCodecs | null;
   /** Device text measurement and rendering. The browser uses its canvas by default. */
   deviceFonts?: DeviceFontProvider;
   /** Where System.setClipboard's text goes: the browser's clipboard by default, null for none. */
@@ -84,8 +101,8 @@ export interface Avm1Options extends RepeatOptions {
   quality?: { quality: string };
   /** The stage of the AS3 player that loaded the movie, and its main SWF's root; its own without one. */
   shownOn?: ShownOn;
-  /** A loaded movie draws and prints with the AS3 player's current renderer. */
-  drawing?: { drawer: Drawer | null };
+  /** What a loaded movie draws and prints with, the AS3 player's; its own without one. */
+  drawing?: Drawing;
   /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
   scrolled?: Set<DisplayObject>;
   /**

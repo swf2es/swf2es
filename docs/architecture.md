@@ -31,7 +31,7 @@ topic each:
   scaling.
 - [Bitmaps](architecture/bitmaps.md): BitmapData, drawing into a bitmap,
   bitmaps on the GPU, a SWF's bitmaps, bitmap and gradient fills, PNG
-  and JPEG encoding.
+  and JPEG encoding, embedded video, FLV files.
 - [Text](architecture/text.md).
 - [Colour, blends, filters and masks](architecture/compositing.md):
   colour transforms, blend modes, filters and the native CPU filters,

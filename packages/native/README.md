@@ -26,7 +26,7 @@ pinned Zig:
 - `@swf2es/native/video`: synchronous Sorenson H.263 and VP6 decoding,
   frame by frame, to premultiplied RGBA. The module is
   [swf2es/video-decoders](https://github.com/swf2es/video-decoders)'
-  release; the player loads it only for a SWF that holds such video.
+  release; the player loads it only for a SWF that has or streams such video.
 - `@swf2es/native/memory`: `nativeMemory()`, the bytes the other modules'
   live instances hold in their memories, for a host that shows them.
 

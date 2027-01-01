@@ -101,6 +101,8 @@ export interface NodeExchange {
   head?: (status: number, headers: [string, string][], total: number) => void;
   /** Told of each piece of a body as it comes. */
   data?: (chunk: Uint8Array) => void;
+  /** Whether `data` is all that is wanted of the body: the response then has none of its bytes. */
+  piecesOnly?: boolean;
 }
 
 const MAX_REDIRECTS = 10;
@@ -690,7 +692,10 @@ export class NodeNetwork {
             return;
           }
 
-          chunks.push(chunk);
+          if (!init.piecesOnly) {
+            chunks.push(chunk);
+          }
+
           init.data?.(chunk);
         };
         const finish = () => {

@@ -79,6 +79,7 @@ import { fileFilterNatives } from "./flash/net/FileFilter.js";
 import { fileReferenceNatives } from "./flash/net/FileReference.js";
 import { localConnectionNatives } from "./flash/net/LocalConnection.js";
 import { netConnectionNatives } from "./flash/net/NetConnection.js";
+import { netStreamNatives } from "./flash/net/NetStream.js";
 import { navigateNatives } from "./flash/net/navigateToURL.js";
 import { secureSocketNatives } from "./flash/net/SecureSocket.js";
 import { sharedObjectNatives } from "./flash/net/SharedObject.js";
@@ -240,6 +241,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...fileReferenceNatives(s),
     ...fsCommandNatives(s),
     ...netConnectionNatives(s),
+    ...netStreamNatives(s),
     ...stage3DNatives(s),
     ...xmlDocumentNatives(s),
     ...videoNatives(s),

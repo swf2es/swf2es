@@ -1001,8 +1001,8 @@ and decodes them through jxrlib's decoder.
 A DefineVideoStream's pictures are VideoFrame tags of the SWF's own
 timeline, and a placed Video shows the one its place's `ratio` names, in
 AS3 and AVM1 alike. Sorenson H.263 (codec 2), VP6 (4) and VP6 with alpha
-(5) are decoded; a stream of another codec shows nothing. FLV files,
-`NetStream` and `StageVideo` are not played.
+(5) are decoded; a stream of another codec shows nothing. FLV files are
+[NetStream's](#netstream); `StageVideo` is not played.
 
 **Reading.** `readLibrary` keeps each stream's frames by number as it reads
 the SWF (`VideoCharacter.frames`), wherever their tags are. Flash has those
@@ -1088,8 +1088,220 @@ its own nearest texel, so that a texel's edges are coloured a pixel off;
 here a picture is sampled whole. With alpha, and in the last column of a VP6
 picture without, Flash limits luma to 16 to 235 and chroma to 16 to 240
 before it converts them, which the decoders do not: some dark pixels of a
-video with alpha are up to 12 of 255 brighter there. AVM1's `attachVideo` with a `NetStream`
-empties a stream's Video in Flash and does nothing here.
+video with alpha are up to 12 of 255 brighter there.
+
+A camera or a [NetStream](#netstream) attached to a stream's Video covers the
+frame that is on with its first picture, and is covered by the next frame
+until its own next picture.
+
+## FLV files
+
+`FlvReader` (`packages/format/src/flv.ts`) reads an FLV as it comes from the
+network, in pieces of any size, for [NetStream](#netstream) to play. An MP4
+reader is to give the same packets ([roadmap.md](../roadmap.md)), whose types
+are therefore in a file of their own (`packets.ts`).
+
+- **Packets** are frames of video, pieces of sound and script data, in the
+  file's order, each with its time in ms and its place in the file. A frame's
+  bytes are without what FLV puts before them: what
+  `@swf2es/native/video` takes, and `@swf2es/native/audio`, and WebCodecs for
+  H.264 and AAC. What H.264 and AAC decoders have to know first comes as a
+  packet of its own, in the form that MP4 has too.
+- **Codecs** go by name, those that nothing here decodes too: Screen Video,
+  Speex, G.711. A sound's rate and channels are its decoder's, where FLV's
+  flags say others for some codecs, and are left out for AAC, whose setup
+  alone knows them.
+- **Script data** stays AMF0: AS3 and AVM1 make objects of their own of it.
+- **Broken files.** The reader never throws. It tells that the bytes are no
+  FLV (`refused`), that they end inside a tag (`cut`), that the size before
+  a tag is not the last tag's or that a tag is of another stream than 0 (a
+  `fault` before it, and the tag all the same), and gives a tag it cannot
+  read as `unknown`: an encrypted one, one of a type or kind FLV does not have, one
+  too short. Times stand as the file has them. The player is to do with each
+  what Flash does.
+- **Memory.** A tag whole in one piece is a view of that piece, any other is
+  put together once, in room that grows with the bytes that came: 64 KB at
+  first, whatever length the tag says.
+- **Seeking.** The reader keeps nothing it gave, and no index: each video
+  packet says whether it is a key frame, when it is due and where it starts,
+  of which the player can make one. A reader may start at any tag, without
+  the file's header, as `appendBytes` goes on after a seek.
+
+## NetStream
+
+A `NetStream` on a `NetConnection` connected to `null` plays an FLV file into
+a `Video`. The core (`packages/player/src/media/stream/`) knows neither
+virtual machine: it tells events by name and script data as AMF0, and
+`playerglobal/flash/net/NetStream.ts` makes AS3's objects of them,
+`avm1/streams.ts` ActionScript 1's and 2's. It does as Flash Player 32 does,
+measured with its projector. What follows is AS3's where it names events;
+[avm1.md](../avm1.md#streams) has what differs there.
+
+**Two machines** go side by side over the packets the download keeps:
+
+- *The reader* takes them ahead of the time played: `bufferTime` at once to
+  start, then 150 ms of the file for each 20 ms that go by, until 2.35 s are
+  ahead, or more with a longer `bufferTime`. It tells `Buffer.Flush` at the
+  file's end.
+- *Playback* has the time. It calls what script data is due, shows the picture
+  due, and tells `Buffer.Full`, `Buffer.Empty` and `Play.Stop`.
+
+The player looks at its streams between its frames, so events come there,
+never inside a script but for the four that Flash tells in the call:
+`Pause.Notify`, `Unpause.Notify`, `SeekStart.Notify` and `Seek.Failed`. A
+picture shows with the SWF's next frame and asks for none itself. A SWF
+without a NetStream pays nothing, and a stream that rests is not looked at.
+
+**The clock** is the sound's, where the file has any: it is played end to end,
+whatever its tags' times say, and the time is that of the piece being heard, as
+Flash has it, so sound that starts late or has a hole makes the time jump.
+While no device plays it (the browser holds sound back until a click, or there
+is none) the player's clock moves the sound's place on, and the device joins at
+that place; one that is opening is waited for until the browser is known to
+hold it, about a second. Without sound, the player's clock is the stream's. With
+`realTime: null`, as in tests, it always is, and a run repeats exactly. The
+time never goes back but for a seek.
+
+**Sound** goes through the mixer as any that arrives
+([services](services.md)): one of the 32 channels, `soundTransform`,
+`SoundMixer`'s and `stopAll`. MP3, ADPCM, Nellymoser and PCM are decoded, a part
+of a tag at a time and no further ahead than the device needs, as one tag may
+hold minutes of sound.
+
+**Pictures** are Sorenson H.263 and VP6, by embedded video's decoders, one
+decoded picture at a time. Late playback decodes the pictures it passes over,
+as the next builds on them, but no more than some 40 ms of work a look: the
+rest comes with the next, the last picture staying meanwhile. A codec that is
+not decoded (Screen Video, Speex) is played as Flash plays one it does not know,
+time and events without its pictures or sound, and named once on the console. So
+is a file that does not play, with why, as other loads are.
+
+**H.264 and AAC** are decoded by the browser's WebCodecs, or by classes with the
+same interface that a host gives (`MediaCodecs`, `media/codecs.ts`): the player
+has no decoder of its own for them. These decoders answer later, which only the
+files below know of; after the reader nothing knows that the file is an FLV.
+
+- *Pictures* (`late-pictures.ts`) are decoded ahead of the reader, from the
+  packets the download keeps, so that what is told of a stream is as with other
+  codecs. The first, and a seek's, is waited for before anything plays, however
+  long the decoder takes; after that the time goes on, and a late picture is
+  passed over.
+- *A decoder's `VideoFrame`* goes to WebGL as it is. There are few for a decoder,
+  which stands still until they are closed: while two wait to be shown it gets no
+  more to decode, also in a page that hardly looks. So three wait at most with
+  Chrome's software decoder, besides the one shown; a decoder that works on
+  several at once gives those too. (At the file's end, and before other setup
+  data, come all that the decoder held back: with B-frames in Chrome six were
+  open at an end, and eight before other setup data.) The one shown is held only while it is the newest of a stream that
+  plays: what a paused, ended or closed stream shows, or a `Video` keeps, is a
+  canvas's copy (`frame-picture.ts`). Without `OffscreenCanvas`, as in Node, each
+  frame's pixels are copied as it comes.
+- *What a script draws* with `BitmapData.draw` is the picture the stream shows at
+  its time, never one still being decoded: right after a seek the old one.
+- *A stepped player* (`realTime: null`) waits for the pictures due in the next
+  frame before it plays that (`Scripting.settled`), so that a run repeats.
+- *Sound* (`aac.ts`) is decoded half a second further ahead than the device is
+  given, and only while there is one.
+- *A damaged frame* ends a decoder, and a new one takes only a key frame first. One
+  that was cut, or whose units' lengths are wrong, so gets to none. At any other
+  the next decoder starts again from the last key frame, in software and one frame
+  at a time (`optimizeForLatency`), which tells the frame at fault, and the one
+  after that goes on without it. Flash loses the one picture. So does Chrome where
+  each frame builds on the one before it; with B-frames, after a damaged key frame,
+  and after four frames that ended a decoder, no picture comes, or few, until the
+  next key frame. During the search the time and the sound go on and the picture
+  stands still, the longer the further the key frame is back: in Chrome some 2 s for
+  1080p at 60 frames a second, 6.7 s after it. A packet of AAC that does not decode
+  is as much silence.
+- *Setup data that is refused*, in software and then without asking for that, costs
+  the pictures up to the next that a decoder takes. Before a decoder gets other
+  setup data it gives all pictures it has, so that an error is known to be the setup
+  data's or a frame's.
+- *Where there is no decoder*, or none that works, the stream plays on without the
+  pictures or the sound, and the console says so once. Eighteen failures in a row
+  with no new picture between them end H.264 for the file, for seeks back too.
+  Nothing is kept for the pictures then, and a packet of AAC lasts until the next
+  one's time, whatever its setup data says.
+
+WebCodecs is there on pages served over https and on localhost, in every current
+browser but Firefox for Android; Safari has its `AudioDecoder` from version 26.
+Which codecs it has is the browser's: a Firefox without the system's H.264 has
+none.
+
+**Seeks** go to the key frame at or after the time asked, in what has come:
+past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.
+The file is kept as it came, so seeking back loads nothing. Without pictures, a
+seek goes to the sound at that time.
+
+**A stream ends** with the player, with a SWF that `unloadAndStop` stops, or once
+its `NetStream` object is collected: its download, sound and decoder stop, as
+with `close()` and `dispose()`. As in Flash, a `Video` it is attached to keeps
+it, on the stage or not; its listeners, its `client` and its `NetConnection` do
+not. So a stream nothing refers to falls silent when the browser collects
+garbage, which it does in its own time, and those of a SWF that was unloaded or
+replaced do with that SWF. One that still listens for `ENTER_FRAME` lives on,
+and so do its streams, here as in Flash.
+
+What Flash does that is easy to miss:
+
+- A file whole by the first look tells `Play.Start`, `Buffer.Full` and then
+  calls `onMetaData`; for one still coming `onMetaData` is before `Buffer.Full`.
+- `bufferTime` is 0.1 s at least, and a file shorter than it plays at its end.
+- A file cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
+  cut elsewhere ends as a whole one.
+- Script data's handlers are `client`'s, the stream itself by default. One that
+  is missing or throws gives an `asyncError`. Some names are never called, nor
+  missed, whatever their case: `play`, `pause`, `seek`, `close`, `send`,
+  `onStatus` and others (`NEVER_CALLED`, `script-tag.ts`), so a file cannot stop
+  the stream it plays in. `resume` and `dispose` are called.
+- An unheard `netStatus` of level "error" is an uncaught error, as an
+  ErrorEvent is. Only a dynamic object's `level` counts, not one a class
+  declares.
+- The picture shown is the one nearest to the time, so up to half a picture
+  early.
+- `clear()` leaves the Video empty until the next picture. `close()` and the
+  end leave the last picture. Up to SWF 14 so do `attachNetStream(null)`,
+  another stream that shows nothing yet and `play()` of another file; from SWF
+  15 on they leave the Video empty. The version is the root SWF's, but an AVM1
+  movie's own inside an AS3 one (`keepsPicture`, `pictures.ts`).
+- `videoWidth` of a Video that no stream is attached to is that of the last
+  picture it showed.
+
+What differs from Flash, on purpose or as not worth its cost:
+
+- `seek(0)` in the handler of `Play.Stop`, a usual way to loop, always plays
+  the file again. In Flash it at times gets stuck.
+- `BitmapData.draw` always draws a stream's picture, as it draws an image from
+  any host. Flash throws SecurityError 2122 for one from another host without
+  its leave, and 2123 for a Video whose stream is closed or has played nothing.
+- H.264's colours are the browser's, whose conversion to RGB is another than
+  Flash's: up to 2 of 255 apart for BT.601, up to 13 in blue for BT.709 in
+  Chrome's own, and up to 36 where a file says full range and no matrix, which
+  Flash takes for BT.709 and Chrome for BT.601. What the graphics card decodes
+  may differ again.
+- A damaged packet of AAC is silence, where Flash plays on with the next at once.
+- H.264 that has no setup data shows nothing, without the `Buffer.Full` and
+  `Buffer.Empty` that Flash then tells for ever.
+- In a browser, the CPU's drawer (`drawer: "cpu"`) leaves out H.264's pictures in
+  what holds a Video, as it does a camera's; a Video drawn itself is there.
+- Several streams' events at one look come in the order the streams were
+  started, where Flash's come in the reverse of the order they were made.
+- Where Flash itself varies from run to run or file to file, such as whether
+  `onPlayStatus` comes before `Play.Stop`, there is one order here.
+- With slow data and the least `bufferTime`, the pairs of `Buffer.Empty` and
+  `Buffer.Full` are not as many as Flash's. Nor is there its extra pair for
+  pictures whose first is seconds late or no key frame, or its extra
+  `Buffer.Empty` for sound of an unknown codec.
+- Tags with times below 0 are played, where Flash ends at once.
+- In a page that is hidden a timer plays the frames (`playback.ts` of
+  `@swf2es/web`), and a browser slows that to one a second: a stream's time and
+  sound go on, but its events come that seldom.
+- `appendBytes`, `play2`, `step`, `inBufferSeek`, publishing and peers are not
+  supported yet, and say so. `play(null)` stops the stream.
+
+Three of Ruffle's corpus tests are left to fail, as Flash Player 11 and 32 do
+otherwise than they expect: `avm1/netstream_play_flv`, and
+`netstream_seek_flv` for both machines.
 
 ## Pixel Bender
 

@@ -1413,12 +1413,20 @@ test("a round of frame scripts passes by the clips of a SWF of version 9 that ha
   }
 
   assert.equal(clips.length, count);
-  // Something changed that a round reads, so that one walks; then a clip is due, which it finds.
+  // Something changed that a round reads, so that one walks.
   scriptWork.changes++;
   scripting.runFrameScripts(player.stage);
   assert.equal(reads, 0);
 
+  // A clip sent to a frame without a script costs a round nothing; given one there, it is due.
   clips[7].gotoFrame(2);
+  reads = 0;
+  scripting.runFrameScripts(player.stage);
+  assert.equal(reads, 0);
+
+  const { rt } = scripting;
+  const script = rt.getProperty(rt.toplevelGlobal, avm2.qname(avm2.publicNs, "isNaN"));
+  clips[7].setFrameScript(2, script);
   scripting.runFrameScripts(player.stage);
   assert.equal(clips[7].scriptedFrame, 2);
   assert.ok(reads < 20, `${reads} reads for one clip due`);
