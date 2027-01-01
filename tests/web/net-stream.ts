@@ -57,7 +57,9 @@ const pictures = Array.from({ length: LENGTH / PICTURE }, (_, n) => {
 const streams = fileURLToPath(new URL("out/net-stream/streams/", import.meta.url));
 mkdirSync(streams, { recursive: true });
 const aac = new Uint8Array(readFileSync(new URL("../player/sounds/beeps.aac", import.meta.url)));
-// Two of every three pictures are shown before the one decoded ahead of them.
+// Two of every three pictures are shown before the one decoded ahead of them, which puts all of
+// them a picture later.
+const LATER = PICTURE;
 const h264 = h264Tags({ count: LENGTH / PICTURE, frame: PICTURE, between: 2 });
 for (const [name, tags] of [
   ["step", [...pictures, ...beeps()]],
@@ -224,19 +226,29 @@ const start = (swf: Uint8Array, files: string, without: string[] = []): string =
 
 const ended = ({ statuses }: Run) => statuses.some(([code]) => code === "Buffer.Empty");
 
-/** The time never goes back, and the picture is the one nearest to it, or was until this frame. */
-function inStep({ frames }: Run): void {
+/**
+ * The time never goes back, and the picture is the one nearest to it, or was
+ * since the frame before, where the file's first is shown at `first` ms.
+ */
+function inStep({ frames }: Run, first = 0): void {
   // A busy machine draws few: each is looked at.
   assert.ok(frames.length >= 10, `${frames.length} frames`);
+  const nearest = (seconds: number) => {
+    const n = Math.round((seconds * 1000 - first) / PICTURE);
+    return Math.max(0, Math.min(n, pictures.length - 1));
+  };
   let before = 0;
   for (const [, time, blue] of frames) {
     assert.ok(time >= before, `${time} after ${before}`);
-    before = time;
     if (time > 0) {
       const shown = numberOf(Uint8Array.of(blue));
-      const due = Math.min(Math.round((time * 1000) / PICTURE), pictures.length - 1);
-      assert.ok(shown === due || shown === due - 1, `picture ${shown} at ${time}`);
+      const due = nearest(time);
+      // A busy machine's frames may lie further apart than two pictures.
+      const least = Math.min(due - 1, nearest(before));
+      assert.ok(shown <= due && shown >= least, `picture ${shown} at ${time}, after ${before}`);
     }
+
+    before = time;
   }
 }
 
@@ -293,7 +305,7 @@ for (const [name, swf, file] of [
     toldOf(file, swf === as2),
   );
   assert.deepEqual([run.events, run.said], [[], []]);
-  inStep(run);
+  inStep(run, file === "step.flv" ? 0 : LATER);
   heard(run, 0);
   const [, time] = run.frames[run.statuses[stopped][1] - 1];
   assert.ok(time > 2.9 && time < 3.1, `ended at ${time}`);
