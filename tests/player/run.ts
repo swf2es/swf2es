@@ -20,7 +20,8 @@
 //
 // With --browser firefox they play in Firefox, on Mesa's software GL
 // (firefox.ts), held to the same references and tolerances. The cases it is
-// known to draw apart are in firefox-gaps.ts, and must differ just as listed.
+// known to draw apart are in firefox-gaps.ts, and must differ just as listed,
+// with those left out there.
 //
 // With --drawer, those draws are drawn on the CPU (docs/cpu-raster.md,
 // section 5), the stage still by WebGL: under cpu by the CPU's drawer
@@ -41,12 +42,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { plainFileName, runFlash } from "../../oracle/flash.ts";
+import { type FlashResult, plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
 import { FILTERED_FURTHEST, FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
 import { type Browser, type DrawerResult, runPlayer } from "./chrome.ts";
-import { FIREFOX_GAPS, firefoxProblems } from "./firefox-gaps.ts";
+import { FIREFOX_GAPS, firefoxProblems, NOT_IN_FIREFOX } from "./firefox-gaps.ts";
 import { differenceImage, encodePng, type Image } from "./image.ts";
 import {
   buildJobs,
@@ -57,6 +58,7 @@ import {
   traceMismatch,
   traceReference,
 } from "./jobs.ts";
+import { runProjector } from "./projector.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -258,16 +260,26 @@ if (all && (!drawer || names.length)) {
 // A case marked as a known gap runs only when named; left out, its SWF is
 // still built, so that a gap case that no longer builds is noticed. Shards
 // take every n-th case, which mixes slow and fast ones alike.
+const left = browser === "firefox" ? NOT_IN_FIREFOX : [];
 const chosen = cases
   .filter((c) =>
-    names.length ? names.includes(c.name) : drawer && !all ? listed.includes(c.name) : !c.gap,
+    names.length
+      ? names.includes(c.name)
+      : drawer && !all
+        ? listed.includes(c.name)
+        : !c.gap && !left.includes(c.name),
   )
   .filter((_, i) => i % shards === shard - 1);
 const gaps = update || names.length || shard > 1 || drawer ? [] : cases.filter((c) => c.gap);
-for (const name of [...CPU_CASES, ...CHECK_CASES, ...Object.keys(FIREFOX_GAPS)]) {
+for (const name of [
+  ...CPU_CASES,
+  ...CHECK_CASES,
+  ...Object.keys(FIREFOX_GAPS),
+  ...NOT_IN_FIREFOX,
+]) {
   if (!cases.some((c) => c.name === name && !c.gap)) {
     throw new Error(
-      `CPU_CASES, CHECK_CASES or FIREFOX_GAPS: no case ${name}, or one marked as a gap`,
+      `CPU_CASES, CHECK_CASES, FIREFOX_GAPS or NOT_IN_FIREFOX: no case ${name}, or one marked as a gap`,
     );
   }
 }
@@ -301,19 +313,27 @@ if (update) {
   // The harness loads each SWF with a Loader, where an AVM1 SWF runs as an
   // AVM1Movie, whose first frame's traces adl prints only with its second:
   // it is given two frames at least.
-  const results = await runFlash(
-    jobs.map((job, i) => {
-      const flash = chosen[i].flash;
+  const inAdl = jobs.filter((job) => job.projector === undefined);
+  const drawn = await runFlash(
+    inAdl.map((job) => {
+      const { flash, script } = job;
       const swf =
         typeof flash === "function"
-          ? flash(scripts.get(chosen[i].script ?? "") as Uint8Array)
+          ? flash(scripts.get(script ?? "") as Uint8Array)
           : (flash ?? job.swf);
       const frames = !job.root && isAvm1(swf) ? Math.max(job.frames, 2) : job.frames;
       return { ...job, swf, frames };
     }),
   );
-  for (const [i, c] of chosen.entries()) {
-    const r = results[i];
+  const results = new Map(inAdl.map((job, i) => [job.name, drawn[i]]));
+  for (const job of jobs) {
+    if (job.projector !== undefined) {
+      results.set(job.name, runProjector(job, job.projector));
+    }
+  }
+
+  for (const c of chosen) {
+    const r = results.get(c.name) as FlashResult;
     if (r.incomplete) {
       console.log(`${c.name}: Flash did not finish`);
       process.exitCode = 1;

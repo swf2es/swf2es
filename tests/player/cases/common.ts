@@ -34,6 +34,12 @@ export interface PlayerCase {
    * to build it around the compiled script.
    */
   flash?: Uint8Array | ((abc: Uint8Array) => Uint8Array);
+  /**
+   * The references are Flash Player's projector's (projector.ts), for what
+   * adl does not play in its container: its window this many seconds after
+   * it opens is the one frame captured, by when it must stay as it is.
+   */
+  projector?: number;
   /** Played as a host whose renderer is made with `antialias: true` draws it, multisampled; Flash draws it as ever. */
   antialias?: boolean;
   /**

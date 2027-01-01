@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { FlvReader, type SoundPacket } from "../../../../../packages/format/dist/index.js";
 import { decodeAdpcm, NellymoserDecoder } from "../../../../../packages/native/dist/audio/index.js";
 import { Mp3Decoder, prepareMp3 } from "../../../../../packages/native/dist/mp3/index.js";
-import type { AudioHost, SoundMix } from "../../../../../packages/player/dist/media/audio.js";
 import { mp3Frames } from "../../../../../packages/player/dist/media/mp3.js";
 import {
   stopTimelineSounds,
@@ -13,100 +12,10 @@ import {
 import { StreamSound } from "../../../../../packages/player/dist/media/stream/sound.js";
 import { flv, flvTag } from "../../../../flv-writer.ts";
 import { numbered, soundTag, streamTags, videoTag } from "../../../../stream-media.ts";
+import { Device, lengthOf, type Played } from "./device.ts";
 import { Stage } from "./stage.ts";
 
 await prepareMp3();
-
-/** One stream of a device, as streaming-audio.ts has them. */
-interface Played {
-  /** What it was given, of the left channel and the right. */
-  samples: number[][];
-  /** In how many runs. */
-  runs: number;
-  heard: number;
-  finished: boolean;
-  stopped: boolean;
-  mix: SoundMix;
-}
-
-/** A device whose clock is its own: `speed` of the player's. */
-class Device {
-  waiting = false;
-  blocked = false;
-  speed = 1;
-  /** Whether it throws at what it is given. */
-  broken = false;
-  readonly streams: Played[] = [];
-  readonly audio: AudioHost;
-
-  constructor() {
-    const device = this;
-    this.audio = {
-      decode: () => Promise.reject(new Error("not a stream")),
-      get blocked() {
-        return device.blocked;
-      },
-      stream(mix) {
-        const played: Played = {
-          samples: [[], []],
-          runs: 0,
-          heard: 0,
-          finished: false,
-          stopped: false,
-          mix,
-        };
-        device.streams.push(played);
-        return {
-          get positionMs() {
-            return played.heard;
-          },
-          get waiting() {
-            return device.waiting;
-          },
-          get ended() {
-            return played.stopped || (played.finished && played.heard >= lengthOf(played));
-          },
-          append(channels) {
-            if (device.broken) {
-              throw new Error("broken");
-            }
-
-            played.runs++;
-            channels.forEach((channel, i) => {
-              for (const sample of channel) {
-                played.samples[i].push(sample);
-              }
-            });
-          },
-          finish() {
-            played.finished = true;
-          },
-          stop() {
-            played.stopped = true;
-          },
-          setMix(mix) {
-            played.mix = mix;
-          },
-        };
-      },
-    };
-  }
-
-  /** The stream that plays now. */
-  get last(): Played {
-    return this.streams.at(-1) as Played;
-  }
-
-  pass(ms: number): void {
-    const { last } = this;
-    if (last && !this.waiting && !last.stopped) {
-      last.heard = Math.min(lengthOf(last), last.heard + ms * this.speed);
-    }
-  }
-}
-
-/** How much a stream was given, in ms. */
-const lengthOf = ({ samples }: Played): number => samples[0].length / 44.1;
 
 /** Ten samples a ms of a sound that says its time: PCM at 44.1 kHz whose samples are the ms they are of. */
 function counting(from: number, to: number): { time: number; tag: Uint8Array }[] {
@@ -353,9 +262,11 @@ function given(packets: readonly SoundPacket[]): Played {
         rightToLeft: 0,
         rightToRight: 1,
       },
+    null,
+    () => {},
   );
   for (const packet of packets) {
-    sound.append(packet);
+    sound.append(packet, null);
   }
 
   sound.finish();

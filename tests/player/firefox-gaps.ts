@@ -51,6 +51,9 @@ export const FIREFOX_GAPS: Record<string, FirefoxGap> = {
   },
 };
 
+/** Played in Firefox only when named: its H.264 is the system's, there on one machine and not on another. */
+export const NOT_IN_FIREFOX = ["streamed-h264"];
+
 /**
  * What is wrong with `problems`, those the case `name` reported in Firefox:
  * each of them, or for a listed gap whatever is not as it is listed.

@@ -772,15 +772,13 @@ test("a stream that stands still at an encrypted tag lets go of its device and i
 
 test("a video codec that is not decoded fails the stream, and tells the console its name", async () => {
   for (const [codec, name] of [
-    [7, "H.264"],
+    [6, "Screen Video 2"],
     [3, "Screen Video"],
     [9, "a codec FLV does not have"],
   ] as const) {
     const tags = [scriptTag(0, "onMetaData", { width: 64, height: 48 })];
     for (let time = 0; time < 1000; time += 100) {
-      // An H.264 tag says first that it holds pictures.
-      const body = codec === 7 ? new Uint8Array([1, 0, 0, 0, 9]) : new Uint8Array(20);
-      tags.push(videoTag(time, body, { codec }));
+      tags.push(videoTag(time, new Uint8Array(20), { codec }));
     }
 
     const stage = await playing(flv(tags));

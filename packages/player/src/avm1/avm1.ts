@@ -38,6 +38,7 @@ import {
 } from "../hosts.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
+import { browserCodecs, type MediaCodecs } from "../media/codecs.js";
 import {
   type SoundHost,
   stopMoviesSounds,
@@ -236,6 +237,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly printing = new Avm1Printing(this);
 
   readonly audio: AudioHost | null;
+  readonly codecs: MediaCodecs | null;
   /** What the timeline's sounds, and Sound's, play by. */
   readonly sounds: SoundHost;
   /** Sound's side: its transforms, the sounds it decodes and those that ended. */
@@ -292,6 +294,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
     this.fullScreenHost = options.fullScreen ?? null;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
+    this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
     const decode = imageDecoder(options);
     this.imagesAtUse = decode === decodeAtUse;
     const jpegXr = new JpegXrThreads(options.decodeJpegXr ?? null);

@@ -4,6 +4,7 @@
 // 0 and 5, which light all up to their own: what is lit tells which frames
 // were decoded.
 import { flv } from "../../flv-writer.ts";
+import { type H264File, h264Tags, type Yuv } from "../../h264-writer.ts";
 import { scriptTag, videoTag } from "../../stream-media.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
@@ -546,6 +547,21 @@ const streamed = ({ frames }: VideoFile, times: number[]): Uint8Array =>
 const HELD = [0, 40, 80, 120, 800, 4000, 4040, 4080, 9000];
 
 /**
+ * LIT's pictures in H.264 as an FLV, two of three shown before the one that
+ * is decoded ahead of them: in greys, which every decoder's conversion to
+ * RGB gives alike.
+ */
+const streamedH264 = (frame: number[], more: Partial<H264File> = {}): Uint8Array => {
+  const [white, grey]: Yuv[] = [
+    [235, 128, 128],
+    [40, 128, 128],
+  ];
+  const paint = (n: number, column: number, row: number) => (row * 5 + column <= n ? white : grey);
+  const file = { width: 80, height: 48, count: frame.length, frame, key: 5, between: 2, paint };
+  return flv(h264Tags({ ...file, ...more }).map(({ tag }) => tag));
+};
+
+/**
  * Placed videos stopped at frame 2, with streams attached: `covered`'s shows picture 4;
  * `later`'s is paused there and its clip goes on to frame 8; `cleared`'s is paused and its video
  * cleared. None is idle or taken off: Flash then refuses to draw the stage into the capture's
@@ -636,6 +652,23 @@ export const videoCases: PlayerCase[] = [
     frames: 40,
     capture: [39],
     tolerance: ENLARGED,
+    maxOutliers: 0,
+  },
+  {
+    name: "streamed-h264",
+    // The projector decodes no H.264 of these files' in an older SWF.
+    build: (compile) => bare(compile("StreamedVideo"), 1, "StreamedVideo", 560, 160, 11),
+    projector: 2,
+    files: {
+      "stream-held.flv": streamedH264(HELD),
+      "stream-short.flv": streamedH264(upTo(12).map((i) => i * 40)),
+      // Cut on two sides, its pixels half as wide again as high.
+      "stream-coded.flv": streamedH264(HELD, { width: 72, height: 44, aspect: [3, 2] }),
+    },
+    frames: 40,
+    capture: [39],
+    // Flash rounds these greys down, white to 254, and the browser up.
+    tolerance: 3,
     maxOutliers: 0,
   },
   ...[true, false].map(

@@ -45,3 +45,11 @@ ffmpeg -loglevel error -y \
   -af "volume='if(lt(mod(t,1),0.75),0,2)':eval=frame" \
   -c:a libmp3lame -b:a 16k -reservoir 0 -write_xing 0 -id3v2_version 0 beeps.mp3
 ```
+
+`beeps.aac` is the same sound in AAC LC at 22.05 kHz mono and 16 kbit/s, in
+ADTS frames, loud at the same times. The same FFmpeg made it with that command,
+but for its last line:
+
+```sh
+  -c:a aac -b:a 16k -bitexact beeps.aac
+```

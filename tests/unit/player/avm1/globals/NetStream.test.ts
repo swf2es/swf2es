@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FetchRequest } from "../../../../../packages/player/dist/hosts.js";
+import * as w from "../../../../swf-writer.ts";
+import { LateCodecs } from "../../media/stream/late-codecs.ts";
 import { files, movie, playSwf, take } from "../network.ts";
 import { run, trace } from "../streams.ts";
 
@@ -166,13 +168,13 @@ _root.ns = ns;`,
 
 test("a file that is none, in a codec not decoded, or with an error's status is told", async () => {
   const played = await run(
-    `names = ["none.flv", "page.html", "h264.flv"];
+    `names = ["none.flv", "page.html", "screen.flv"];
 streams = [];
 for (i = 0; i < 3; i++) { var ns = open(names[i] + " "); ns.play(names[i]); streams.push(ns); }`,
   );
   const lines = take(await played.tick(8));
   assert.deepEqual(
-    ["none.flv", "page.html", "h264.flv"].map((name) =>
+    ["none.flv", "page.html", "screen.flv"].map((name) =>
       lines.filter((line) => line.startsWith(name)).map((line) => line.slice(name.length + 1)),
     ),
     [
@@ -181,6 +183,32 @@ for (i = 0; i < 3; i++) { var ns = open(names[i] + " "); ns.play(names[i]); stre
       ["Play.Start", "Buffer.Full", "Play.Failed", "Play.Stop"],
     ],
   );
+  played.player.destroy();
+});
+
+test("H.264 and AAC are played with the decoders the movie is given", async () => {
+  const kit = new LateCodecs();
+  const played = await run(
+    `var ns = open(""); video.attachVideo(ns); ns.play("coded.flv"); frame = 0;
+onEnterFrame = function() { frame++; if (frame == 12) { trace((ns.decodedFrames > 5) + " " + video.width); } };`,
+    {
+      codecs: kit.codecs,
+      placed: [w.videoStream(1, 16, 16), w.place({ depth: 1, character: 1, name: "video" })],
+    },
+  );
+  await played.tick(30);
+  assert.deepEqual(take(played), [
+    "Play.Start",
+    "Buffer.Full",
+    "Video.DimensionChange",
+    "Buffer.Flush",
+    "true 32",
+    "Buffer.Flush",
+    "Play.Stop",
+    "Buffer.Empty",
+  ]);
+  // Nothing sounds here: only the pictures are decoded.
+  assert.equal(kit.decoded.join(" "), "0 1 2 3 4 5 6 7");
   played.player.destroy();
 });
 
