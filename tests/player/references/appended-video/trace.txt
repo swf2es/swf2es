@@ -1,0 +1,8 @@
+pieces: error 2004, point 0 64, point 4 343, onMetaData, Buffer.Full
+joined: error 2004, point 0 64, point 0.2 343, point 0 64, point 4 343, onMetaData, Buffer.Full, onMetaData
+ended: error 2004, point 0 64, point 0.2 343, onMetaData, Buffer.Full, Buffer.Flush, Buffer.Full, Buffer.Empty
+goesOn: error 2004, point 0 64, point 0.2 343, onMetaData, Buffer.Full, Buffer.Flush, Buffer.Full, Buffer.Empty, point 0 64, point 4 343, onMetaData, Buffer.Full
+sought: error 2004, point 0 64, point 4 343, onMetaData, Buffer.Full, point 4 0, Seek.Notify 4, Buffer.Full
+again: error 2004, point 0 64, point 0.2 343, onMetaData, Buffer.Full, point 4 0, Buffer.Full
+unkeyed: error 2004, point 0 64, point 0.2 343, onMetaData, Buffer.Full, point 4 39, Seek.Notify 1, Buffer.Full
+foreign: error 2004
