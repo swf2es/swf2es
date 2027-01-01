@@ -1191,8 +1191,8 @@ files below know of; after the reader nothing knows that the file is an FLV.
   more to decode, also in a page that hardly looks. So three wait at most with
   Chrome's software decoder, besides the one shown; a decoder that works on
   several at once gives those too. (At the file's end, and before other setup
-  data, come all that the decoder held back, two more for a stream with B-frames
-  in Chrome.) The one shown is held only while it is the newest of a stream that
+  data, come all that the decoder held back: with B-frames in Chrome six were
+  open at an end, and eight before other setup data.) The one shown is held only while it is the newest of a stream that
   plays: what a paused, ended or closed stream shows, or a `Video` keeps, is a
   canvas's copy (`frame-picture.ts`). Without `OffscreenCanvas`, as in Node, each
   frame's pixels are copied as it comes.

@@ -5,7 +5,8 @@
  * WebCodecs' classes, as a page has them: a package that implements them
  * for node is given as it is. Those of video decode H.264, those of audio
  * AAC; a NetStream plays on without what none is there for. A decoder has to
- * send `dequeue` (`ondequeue`) as it takes a chunk: it gets the next then.
+ * send `dequeue` (`ondequeue`) as it takes a chunk, as it gets the next then,
+ * and to answer `flush()`, which is waited for before other setup data.
  */
 export interface MediaCodecs {
   readonly VideoDecoder?: typeof VideoDecoder;

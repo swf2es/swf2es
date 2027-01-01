@@ -1892,7 +1892,8 @@ The handle has `player` and `scripting` once ready, `frames` played,
 - `codecs` takes what decodes a `NetStream`'s H.264: an object with WebCodecs'
   `VideoDecoder` and `EncodedVideoChunk`, as a package that implements them
   for Node exports them. The decoder has to send `dequeue` (`ondequeue`), as
-  it gets its next frame then. Without `codecs` such a file plays without its
+  it gets its next frame then, and to answer `flush()`, which is waited for
+  before other setup data. Without `codecs` such a file plays without its
   pictures. Other video needs nothing, and Node plays no sound.
 - `collectGarbage: false` never has V8 collect the whole heap between two
   frames, which it does as the heap grows while the SWF has weak frame
