@@ -129,6 +129,12 @@ export class LatePictures {
   private due: Entry | null = null;
   /** Up to when pictures are needed, however many that is. */
   private until = Number.NEGATIVE_INFINITY;
+  /** When those are shown that were found to have no picture ahead of the reader, and how many of them the time has passed. */
+  private missing: number[] = [];
+  private missed = 0;
+  /** How many frames without one were let go of since the picture shown last, and when the last of them was to be shown. */
+  private gone = 0;
+  private goneAt = Number.NEGATIVE_INFINITY;
   /** Whether the first picture is shown at its time (Pictures.restart). */
   private waits = false;
   /** One more with each start: pixels copied for an older one are not taken. */
@@ -192,6 +198,10 @@ export class LatePictures {
     this.sent = [];
     this.copying = [];
     this.there = [];
+    this.missing = [];
+    this.missed = 0;
+    this.gone = 0;
+    this.goneAt = Number.NEGATIVE_INFINITY;
     this.at = Number.NaN;
     this.due = null;
     this.until = Number.NEGATIVE_INFINITY;
@@ -234,21 +244,35 @@ export class LatePictures {
 
   /** As Pictures.next. */
   nextAt(time: number): number {
-    return this.at > time ? this.at : (this.order[0]?.at ?? Number.NaN);
+    if (this.at > time) {
+      return this.at;
+    }
+
+    const next = this.order[0]?.at ?? Number.NaN;
+    const missing = this.missing[this.missed] ?? Number.NaN;
+    return missing < next || Number.isNaN(next) ? missing : next;
   }
 
-  /** The frames read and not yet passed. */
+  /** The frames read and not yet passed, but those no picture comes of. */
   get buffered(): VideoPacket[] {
-    return this.order.filter(({ index }) => index < this.read).map(({ packet }) => packet);
+    return this.order
+      .filter(({ index, state }) => index < this.read && state !== "lost")
+      .map(({ packet }) => packet);
   }
 
   /** The picture due at `time`, or the last one before it that is there; what comes too late shows at the next look. */
   look(time: number): void {
     const { order } = this;
+    this.letGo(time);
     let due = -1;
-    let before = this.at;
+    let before = Math.max(this.at, this.goneAt);
     for (let i = 0; i < order.length; i++) {
       const { at, index, state } = order[i];
+      if (state === "lost" && at <= time) {
+        // The next is due no earlier than if this one had been shown.
+        before = Number.isNaN(before) ? before : at;
+      }
+
       if (index >= this.read || state === "lost") {
         continue;
       }
@@ -269,6 +293,27 @@ export class LatePictures {
     }
 
     this.pump();
+  }
+
+  /** The first ones up to `time` are let go of that no picture comes of: there may be none to pass them for. */
+  private letGo(time: number): void {
+    const { missing, order } = this;
+    for (; missing[this.missed] <= time; this.missed++) {
+      this.gone++;
+      this.goneAt = missing[this.missed];
+    }
+
+    let count = 0;
+    while (count < order.length && order[count].state === "lost" && order[count].at <= time) {
+      this.entries.delete(order[count].index);
+      this.goneAt = Math.max(this.goneAt, order[count].at);
+      count++;
+    }
+
+    if (count > 0) {
+      order.splice(0, count);
+      this.gone += count;
+    }
   }
 
   /**
@@ -314,7 +359,9 @@ export class LatePictures {
     }
 
     this.at = shown.at;
-    this.show(shown.picture as Decoded, last);
+    const passedOver = last + this.gone;
+    this.gone = 0;
+    this.show(shown.picture as Decoded, passedOver);
   }
 
   /** Where the decoder is so late that it is before a key frame due, it goes on from there. */
@@ -610,9 +657,18 @@ export class LatePictures {
 
   /** No picture comes of the frame at `index`, if it is one and has none. */
   private lose(index: number): void {
-    const entry = this.entries.get(index);
-    if (entry?.state === "waits" && !entry.picture) {
-      entry.state = "lost";
+    const { entries, order } = this;
+    const entry = entries.get(index);
+    if (!entry || entry.picture || entry.state === "coming") {
+      return;
+    }
+
+    entry.state = "lost";
+    if (index >= this.read) {
+      // Up to the next key frame there may be many, all found in one go.
+      order.splice(order.lastIndexOf(entry), 1);
+      entries.delete(index);
+      this.missing.push(entry.at);
     }
   }
 

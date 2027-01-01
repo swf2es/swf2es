@@ -414,6 +414,29 @@ test("a packet that is cut gets to no decoder, and only its picture is missing",
   assert.match(stage.take(), /Seek.Complete .*stop/);
 });
 
+test("what no picture comes of is not kept, however long the next key frame takes", async () => {
+  for (const options of [{ damaged: [2, 3, 4, 5, 6] }, { refuses: true }]) {
+    const stage = new Stage({ codecs: new LateCodecs(options).codecs, live: true });
+    stage.stream.bufferTime = 1;
+    await stage.play(file(setup(), ...pictures(200, { key: 200 })));
+    await stage.live(15_000);
+    assert.ok(stage.stream.time > 13);
+    assert.deepEqual(stage.stream.info.video, { length: 0, bytes: 0 });
+    stage.stream.close();
+  }
+
+  // The time does not jump to the next key frame, as it does over a hole in the file.
+  const stage = new Stage({ codecs: new LateCodecs({ damaged: [2, 3, 4, 5, 6] }).codecs });
+  await stage.play(file(setup(), ...pictures(200, { key: 100 })));
+  await stage.step(6000);
+  assert.ok(Math.abs(stage.stream.time - 6) < 0.1, `${stage.stream.time}`);
+  assert.deepEqual([stage.picture, stage.stream.info.droppedFrames], [1, 0]);
+  // Nor does the next key frame's picture come before its time.
+  assert.match(await shownBy(stage, 4500), /^100@99\d\d 101@100\d\d 102@/);
+  // All those left out, and no other.
+  assert.equal(stage.stream.info.droppedFrames, 98);
+});
+
 test("a decoder that the browser takes back is made again as it was", async () => {
   const kit = new LateCodecs();
   const stage = new Stage({ codecs: kit.codecs, live: true });
