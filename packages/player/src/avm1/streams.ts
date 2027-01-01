@@ -254,6 +254,7 @@ export class Avm1Streams {
   /** What `object`, of a SWF of `version`, is told while a script has it. */
   private listener(object: WeakRef<Obj>, set: Builtins, version: number): StreamListener {
     return {
+      version,
       status: (code, level, more) => {
         const self = object.deref();
         if (self) {

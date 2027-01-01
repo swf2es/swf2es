@@ -84,6 +84,7 @@ const scripted = (name: string): Uint8Array =>
     name,
     100,
     50,
+    // Older ones are told less, as ActionScript 2's here is.
     32,
   );
 const as3 = scripted("StreamInStep");

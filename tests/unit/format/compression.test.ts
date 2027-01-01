@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  attributesSoFar,
   CompressedDataError,
   CompressedDataTooLargeError,
   decompressSwf,
@@ -91,6 +92,24 @@ test("FileAttributes reads from a SWF's start, compressed or not", () => {
   }
 
   assert.equal(fileAttributes(fws(body)), 0);
+});
+
+test("a SWF that is still coming tells its FileAttributes once its first tag has come", () => {
+  const attributed = fws(new Uint8Array([0, 0, 24, 1, 0, 0x44, 0x11, 0x09, 0, 0, 0, 0x40, 0]));
+  const told = Array.from(attributed, (_, n) => attributesSoFar(attributed.subarray(0, n)));
+  // The flags are the 16th byte: 8 of header, 1 of rect, 4, the tag's 2.
+  assert.deepEqual(told, [...Array(16).fill(null), ...Array(attributed.length - 16).fill(0x09)]);
+
+  for (const swf of [cws(attributed), zws(attributed)]) {
+    assert.equal(attributesSoFar(swf), 0x09);
+    assert.equal(attributesSoFar(swf.subarray(0, 12)), null);
+  }
+
+  // Another first tag tells there are none, and what is no SWF tells nothing.
+  const other = fws(new Uint8Array([0, 0, 24, 1, 0, 0x43, 0x02, 255, 255, 255, 0x40, 0]));
+  assert.equal(attributesSoFar(other), 0);
+  assert.equal(attributesSoFar(other.subarray(0, 14)), null);
+  assert.equal(attributesSoFar(new Uint8Array(100)), null);
 });
 
 test("neither a SWF nor its start trusts a header that names 4 GB", () => {

@@ -132,6 +132,8 @@ export interface RunOptions {
   drawer?: "cpu" | "check" | "auto";
   /** Threads the CPU's or automatic drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
   threads?: number;
+  /** The view keeps pictures of the parts that stand, "all" whatever time they take (page.ts's ?pictures). */
+  pictures?: boolean | "all";
 }
 
 const QUALITIES = ["low", "medium", "high", "best"];
@@ -324,7 +326,7 @@ export type PageRun<T> = (
 ) => Promise<T>;
 
 /** The page to open at the served `url`, the options its own query says in it (page.ts). */
-export function pageUrl(url: string, { page = "", drawer, threads }: RunOptions): string {
+export function pageUrl(url: string, { page = "", drawer, threads, pictures }: RunOptions): string {
   // The checked build's tests have the player check its own shortcuts
   // too, SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal, and the drawer
   // option draws BitmapData's draws on the CPU (page.ts).
@@ -333,6 +335,7 @@ export function pageUrl(url: string, { page = "", drawer, threads }: RunOptions)
     ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
     ...(drawer ? [`drawer=${drawer}`] : []),
     ...(threads ? [`threads=${threads}`] : []),
+    ...(pictures ? [pictures === "all" ? "pictures=all" : "pictures"] : []),
   ];
 
   return `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`;
@@ -738,6 +741,8 @@ export interface BenchOptions {
   toggleEvery?: number;
   /** Drawn multisampled. */
   antialias?: boolean;
+  /** Pictures kept of parts that stand (RenderViewOptions' keepPictures). */
+  pictures?: boolean | "all";
   /** Sample the heap, keeping the profile at `profilePath` if given. */
   allocs?: boolean;
   profilePath?: string;
@@ -940,7 +945,12 @@ export function benchPlayer(
       );
     },
     gpu,
-    { mounts, drawer: options.drawer, threads: options.threads },
+    {
+      mounts,
+      drawer: options.drawer,
+      threads: options.threads,
+      pictures: options.pictures,
+    },
   );
 }
 
@@ -995,6 +1005,8 @@ export function playPlayer(
     bitmapResolution?: "stage" | "display";
     /** No wait for the GPU after each frame drawn. */
     pipelined?: boolean;
+    /** Pictures kept of parts that stand (RenderViewOptions' keepPictures). */
+    pictures?: boolean | "all";
   } = {},
 ): Promise<PlayResult> {
   const {
@@ -1056,6 +1068,7 @@ export function playPlayer(
       mounts,
       drawer: options.drawer,
       threads: options.threads,
+      pictures: options.pictures,
       args: ["--autoplay-policy=no-user-gesture-required"],
     },
   );

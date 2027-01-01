@@ -62,6 +62,8 @@ export interface StreamHost {
 
 /** What hears a stream's events, each in its turn. */
 export interface StreamListener {
+  /** The version of the SWF by which Flash tells events: the root's for AS3, for older scripts that of their own. */
+  readonly version: number;
   /** A NetStatus: `code` without its "NetStream.", and what its info has besides code and level. */
   status(code: string, level: "status" | "error", more: Readonly<Record<string, unknown>>): void;
   /** A script tag is due: `data` calls the client's `handler`. */
@@ -86,10 +88,10 @@ export type AppendAction = "resetBegin" | "resetSeek" | "endSequence";
 const NONE = Number.NEGATIVE_INFINITY;
 
 /**
- * What Flash tells by the version of the SWF it plays, AS3's and older
- * scripts alike. From 10 on a server's error ends the stream as a file's
- * end does; up to 10 one more Buffer.Flush comes before Play.Stop; and from
- * 12 on a seek's start, a file's pauses and Play.Complete are told.
+ * What a stream is told by its version, AS3's and older scripts' alike. From
+ * 10 on a server's error ends the stream as a file's end does; up to 10 one
+ * more Buffer.Flush comes before Play.Stop; and from 12 on a seek's start,
+ * a file's pauses and Play.Complete are told.
  */
 const ERROR_STOPS = 10;
 const ONE_FLUSH = 11;
@@ -373,7 +375,7 @@ export class NetStream {
     if (this.state !== "idle") {
       this.paused = true;
       this.sound?.pause();
-      this.paces("Pause.Notify", "Pausing");
+      this.start("Pause.Notify", "Pausing", this.appending);
     }
   }
 
@@ -388,12 +390,12 @@ export class NetStream {
       this.sound?.play();
     }
 
-    this.paces("Unpause.Notify", "Unpausing");
+    this.start("Unpause.Notify", "Unpausing", this.appending);
   }
 
-  /** In the call. Of what a script gives each version is told. */
-  private paces(code: string, description: string): void {
-    if (this.appending || this.host.swfVersion >= ALL_TOLD) {
+  /** What is told in the call that starts it, to a SWF that hears of it: of the pauses of bytes a script gives each does. */
+  private start(code: string, description: string, always = false): void {
+    if (always || this.listener.version >= ALL_TOLD) {
       this.listener.status(code, "status", { description });
     }
   }
@@ -449,11 +451,7 @@ export class NetStream {
   }
 
   private startSeek(target: number): void {
-    if (this.host.swfVersion >= ALL_TOLD) {
-      this.listener.status("SeekStart.Notify", "status", {
-        description: `Start Seeking ${target}`,
-      });
-    }
+    this.start("SeekStart.Notify", `Start Seeking ${target}`);
   }
 
   /** Nothing of `appended` is left to play: the next bytes are taken at once, or where `shut` after a reset. */
@@ -698,7 +696,7 @@ export class NetStream {
 
   /** Play.Stop is due, in an older SWF with one more Buffer.Flush before it. */
   private stops(): void {
-    if (this.host.swfVersion < ONE_FLUSH) {
+    if (this.listener.version < ONE_FLUSH) {
       this.status("Buffer.Flush");
     }
 
@@ -838,7 +836,7 @@ export class NetStream {
 
   private open(download: Download): void {
     const { verdict } = download;
-    const stops = download.isError && this.host.swfVersion >= ERROR_STOPS;
+    const stops = download.isError && this.listener.version >= ERROR_STOPS;
     // An older SWF is told of an error's short body as of any other.
     switch (verdict === "empty" && download.isError && !stops ? "missing" : verdict) {
       case "waits":
@@ -1238,7 +1236,7 @@ export class NetStream {
     this.played = Math.max(this.played, last);
     this.stops();
     const complete = () => {
-      if (this.host.swfVersion >= ALL_TOLD) {
+      if (this.listener.version >= ALL_TOLD) {
         this.listener.complete();
       }
     };

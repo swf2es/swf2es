@@ -83,6 +83,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         }
       });
     return {
+      version: s.rt.swfVersion,
       status: teller((self, code, level, more) => {
         const info: Value[] = ["code", `NetStream.${code}`, "level", level];
         for (const [name, value] of Object.entries(more)) {

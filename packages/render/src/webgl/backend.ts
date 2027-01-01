@@ -110,24 +110,27 @@ export class WebGLBackend implements Backend {
   /**
    * A backend on a WebGL 2 context of `canvas`, made with `attributes`, or
    * of a canvas of its own, whose context it then loses with itself
-   * (destroy). Throws where the browser gives no WebGL 2.
+   * (destroy). Throws where the browser gives no WebGL 2. `added` as the
+   * constructor takes it.
    */
   static onCanvas(
     canvas: HTMLCanvasElement | undefined,
     attributes: WebGLContextAttributes,
+    added = false,
   ): WebGLBackend {
     const gl = (canvas ?? document.createElement("canvas")).getContext("webgl2", attributes);
     if (!gl) {
       throw new Error("the renderer needs WebGL 2");
     }
 
-    const backend = new WebGLBackend(gl);
+    const backend = new WebGLBackend(gl, added);
     backend.owned = !canvas;
 
     return backend;
   }
 
-  constructor(gl: WebGL2RenderingContext) {
+  /** `added` for lists with draws in ADD among them (SceneList.draw), which its fill programs then take. */
+  constructor(gl: WebGL2RenderingContext, added = false) {
     this.gl = gl;
     this.state = new GlState(gl);
     this.losses = new LinkLosses(gl);
@@ -161,6 +164,7 @@ export class WebGLBackend implements Backend {
         sampler: (bits) => this.gpu.sampler(bits),
       },
       this.kernels,
+      added,
     );
     this.blends = new DirectBlends(this.state, this.draws, this.compositor);
     this.holds = new HeldLayers(gl, this.state, this.pool, this.draws, this.compositor, this.gpu);

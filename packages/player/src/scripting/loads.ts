@@ -5,7 +5,7 @@
 // What a load is, what its LoaderInfo hears as its bytes come, and how its
 // content is put in its Loader are load.ts's, load-progress.ts's and
 // load-content.ts's; the loads of anything but a Loader are requests.ts's.
-import { definesImports, isAs3, isSwf, readSwf, type Swf } from "@swf2es/format";
+import { decompressSwf, definesImports, isAs3, isSwf, readSwf, type Swf } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
@@ -23,7 +23,7 @@ import { dispatchEvent } from "./events.js";
 import type { ImportGraph } from "./imports.js";
 import { type Load, live, newLoad } from "./load.js";
 import { dropContent, placeAvm1, placeImage, placeSwf } from "./load-content.js";
-import { allCame, lookAt, piecesFor, tellProgress } from "./load-progress.js";
+import { allCame, lookAt, piecesFor, startTells, tellProgress } from "./load-progress.js";
 import { NO_BYTES, NO_PARAMETERS } from "./loader-infos.js";
 import { errorText, fetchRequest } from "./requests.js";
 
@@ -50,6 +50,15 @@ interface Avm1Load {
   failed: string | null;
   /** What it imports, gathered as its images decode, which its VM takes as it is made. */
   imports: Gathered[];
+}
+
+/** A SWF's bytes decompressed, as a LoaderInfo has them, or as they are where they do not decompress. */
+function unpacked(bytes: Uint8Array): Uint8Array {
+  try {
+    return decompressSwf(bytes);
+  } catch {
+    return bytes;
+  }
 }
 
 export class Loads {
@@ -112,6 +121,12 @@ export class Loads {
     tellProgress(this.s, info, 0);
     if (loader.$generation !== generation) {
       return;
+    }
+
+    if (this.s.disableAvm1Loading && startTells(bytes) === "avm1") {
+      info.$bytes = unpacked(bytes);
+      info.$loaded = bytes.length;
+      throw this.s.rt.error("SecurityError", 2111);
     }
 
     tellProgress(this.s, info, bytes.length);
@@ -268,7 +283,7 @@ export class Loads {
       .then((result) => {
         load.status = result.status;
         load.redirected = result.url !== undefined;
-        if (result.bytes) {
+        if (result.bytes && url === null) {
           lookAt(this.s, load, result.bytes, true);
         }
 
@@ -525,6 +540,25 @@ export class Loads {
     }
 
     dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
+  }
+
+  /**
+   * A load of a URL ended by Security.disableAVM1Loading, in place of the
+   * PROGRESS of the bytes that told it an AVM1 SWF: the rest is not fetched,
+   * and its LoaderInfo knows the bytes and no more. Both events come whatever
+   * a listener of the first does, closing the Loader or loading anew
+   * included, as Flash Player 32 tells them.
+   */
+  refuseAvm1(load: Load): void {
+    const info = this.s.loaderInfos.of(load.loader);
+    if (load.whole) {
+      info.$bytes = unpacked(load.bytes);
+    }
+
+    this.closeLoad(load.loader);
+    this.warn(load, "it is an AVM1 SWF, and Security.disableAVM1Loading is true");
+    dispatchEvent(this.s, info, this.s.httpStatus(load.status, load.redirected));
+    dispatchEvent(this.s, info, this.s.securityErrorEvent(errorText(2111), 2111));
   }
 
   /** The host's log told that `load` came to nothing, which its SWF may tell no one of. */

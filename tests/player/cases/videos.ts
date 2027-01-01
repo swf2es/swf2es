@@ -727,7 +727,7 @@ export const videoCases: PlayerCase[] = [
   {
     name: "appended-video",
     build: (compile) => bare(compile("AppendedVideo"), 1, "AppendedVideo", 360, 120),
-    // AIR tells a SWF of every version of its seeks' starts, Flash Player not one as old as this.
+    // adl's harness is a newer SWF, and by its version this one would be told of its seeks' starts.
     projector: 2,
     files: {
       "stream-held.flv": streamed(LIT, HELD),

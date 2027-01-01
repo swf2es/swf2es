@@ -153,6 +153,10 @@ const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
 // Workers besides the page's thread, however small the draw (chrome.ts's `threads`): the pixels must
 // be the same. A bench shares only the draws large enough to, as an app does.
 const THREADS = Number(new URLSearchParams(location.search).get("threads") ?? 0);
+// Under ?pictures the view keeps pictures of parts that stand (RenderViewOptions' keepPictures);
+// under ?pictures=all it takes the time for each asked for, so that a frame has the same ones on
+// any machine.
+const PICTURES = new URLSearchParams(location.search).get("pictures");
 const rasterThreads = (minSamples?: number) =>
   webRasterThreads({
     url: "/worker/player-hosts/web-raster-thread.js",
@@ -1117,6 +1121,8 @@ async function surfaceFor(
   const view = new RenderView({
     canvas,
     bitmapResolution,
+    keepPictures: PICTURES !== null,
+    keepPicturesTime: PICTURES === "all" ? Number.POSITIVE_INFINITY : undefined,
     drawer: DRAWER === "auto" ? "auto" : "gpu",
     width: player.width,
     height: player.height,
@@ -2114,6 +2120,7 @@ async function benchSwf(
       ...lineCounts,
       ...view.drawerCounts,
       ...(cpu ? { unsupported: cpu.unsupported, refused: cpu.refused } : {}),
+      ...pictureTally(view),
     };
     const heap: [number, number] = [heapBefore, heapNow()];
     const geometry = geometryTally(view);
@@ -2162,6 +2169,19 @@ async function benchSwf(
   } finally {
     performance.now = now;
   }
+}
+
+/** What the pictures `view` keeps come to (RenderViewOptions' keepPictures); empty without them. */
+function pictureTally(view: RenderView): Record<string, number> {
+  const counts = view.pictureCounts;
+  return counts
+    ? {
+        pictureMB: counts.bytes / (1 << 20),
+        picturesHeld: counts.held,
+        picturesMade: counts.made,
+        picturesShown: counts.shown,
+      }
+    : {};
 }
 
 /** The scene playing, and what it has counted since last asked. */

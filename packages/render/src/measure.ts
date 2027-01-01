@@ -1,14 +1,9 @@
 import type { Geometries } from "./geometry.js";
 import { ROW_FLOATS, type Rows } from "./rows.js";
 import {
-  ALPHA,
   ALPHA_MASK,
-  BELOW_CLEARED,
-  BELOW_INVERTED,
-  BELOW_SUBTRACTED,
   DRAW,
-  ERASE,
-  INVERT,
+  itemReads,
   KEPT,
   KERNEL,
   LAYER_BEGIN,
@@ -18,7 +13,6 @@ import {
   MASK_USE,
   NO_WHOLE,
   type SceneList,
-  SUBTRACT,
   WHOLE_ALIASED,
 } from "./scene.js";
 
@@ -646,24 +640,6 @@ function placeDraw(
   stack[n - 3] = Math.min(stack[n - 3], ty + Math.min(b * x0, b * x1) + Math.min(d * y0, d * y1));
   stack[n - 2] = Math.max(stack[n - 2], tx + Math.max(a * x0, a * x1) + Math.max(c * y0, c * y1));
   stack[n - 1] = Math.max(stack[n - 1], ty + Math.max(b * x0, b * x1) + Math.max(d * y0, d * y1));
-}
-
-/**
- * How what is drawn in mode `mode` over a fresh layer's pixel nothing drew
- * reads to what is drawn over it later (SceneList.below).
- */
-function itemReads(mode: number): number {
-  switch (mode) {
-    case INVERT:
-      return BELOW_INVERTED;
-    case SUBTRACT:
-      return BELOW_SUBTRACTED;
-    case ERASE:
-    case ALPHA:
-      return BELOW_CLEARED;
-    default:
-      return 0;
-  }
 }
 
 /**

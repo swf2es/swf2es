@@ -202,6 +202,7 @@ export class Playback {
       background: player.background,
       transparent: wmode === "transparent",
       bitmapResolution: configuration().bitmapResolution,
+      keepPictures: configuration().keepPictures,
       drawer: configuration().drawer,
     });
 
