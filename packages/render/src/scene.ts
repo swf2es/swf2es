@@ -34,6 +34,25 @@ export const KERNEL = 14;
 export const BELOW_INVERTED = 1;
 export const BELOW_SUBTRACTED = 2;
 export const BELOW_CLEARED = 3;
+
+/**
+ * How what is drawn in mode `mode` over a fresh layer's pixel nothing drew
+ * reads to what is drawn over it later (SceneList.below).
+ */
+export function itemReads(mode: number): number {
+  switch (mode) {
+    case INVERT:
+      return BELOW_INVERTED;
+    case SUBTRACT:
+      return BELOW_SUBTRACTED;
+    case ERASE:
+    case ALPHA:
+      return BELOW_CLEARED;
+    default:
+      return 0;
+  }
+}
+
 /**
  * Not Flash's: an alpha mask's layer composited onto the unfiltered layer
  * that ends after it, the layer of what it masks, keeping only what the
@@ -237,6 +256,8 @@ export class SceneList {
    * (BELOW_INVERTED and the rest, measureLayers); else 0, as it is stored.
    */
   below = new Uint8Array(16);
+  /** Whether each layer is a fresh one with a blend in it that reads otherwise (itemReads). */
+  private reads = new Uint8Array(16);
   /**
    * Whether each filtered layer, or kept output, covers the bitmap Flash
    * draws its object's filters into, as their padding is that bitmap's on
@@ -291,7 +312,16 @@ export class SceneList {
     this.open.length = 0;
   }
 
-  /** A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. */
+  /** Whether what is drawn now is drawn in a layer, not onto the target itself. */
+  get inLayer(): boolean {
+    return this.open.length > 0;
+  }
+
+  /**
+   * A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. Onto a
+   * target opaque throughout, a flat one (GeometryData.flat) may be drawn in ADD, MULTIPLY or
+   * SCREEN too, by GL's blending alone (readsBelow): ADD among NORMAL's, in one run.
+   */
   draw(geometry: number, row: number, blend: number, texture = -1, sampler = 0): void {
     this.push(DRAW, geometry, row, blend, texture, sampler);
   }
@@ -421,7 +451,29 @@ export class SceneList {
     const layer = this.newLayer(-1, keep);
     this.solids[layer] = solid ? 1 : 0;
     this.layerRect(layer, x, y, width, height);
+    this.ended(mode);
     this.push(KEPT, layer, row, mode, keep, 0);
+  }
+
+  /** A layer of mode `mode` drawn into the one open now. */
+  private ended(mode: number): void {
+    const into = this.open.length - 1;
+    if (into >= 0 && itemReads(mode) !== 0 && this.fresh[this.open[into]] === 1) {
+      this.reads[this.open[into]] = 1;
+    }
+  }
+
+  /**
+   * Whether a layer of mode `mode` drawn now lies over blends that read otherwise than they are
+   * stored, or is one (below): how all under its rectangle reads then goes by that rectangle.
+   */
+  goesByRect(mode: number): boolean {
+    const into = this.open.length - 1;
+    return (
+      into >= 0 &&
+      this.fresh[this.open[into]] === 1 &&
+      (this.reads[this.open[into]] === 1 || itemReads(mode) !== 0)
+    );
   }
 
   private newLayer(padding: number, keep: number): number {
@@ -433,6 +485,7 @@ export class SceneList {
       this.groups = grow(this.groups);
       this.fresh = grow(this.fresh);
       this.below = grow(this.below);
+      this.reads = grow(this.reads);
       this.solids = grow(this.solids);
       const objects = new Float64Array(this.objects.length * 2);
       objects.set(this.objects);
@@ -449,6 +502,7 @@ export class SceneList {
     this.groups[layer] = 0;
     this.fresh[layer] = 0;
     this.below[layer] = 0;
+    this.reads[layer] = 0;
     this.solids[layer] = 0;
     this.keeps[layer] = keep;
     this.parents[layer] = this.open.at(-1) ?? -1;
@@ -483,6 +537,7 @@ export class SceneList {
   /** The layer begun last ended: filtered by `chain` (or -1), composited in `mode`, coloured by `row`. */
   layerEnd(mode: number, row: number, chain = -1): void {
     this.open.pop();
+    this.ended(mode);
     this.push(LAYER_END, mode, row, 0, chain, 0);
   }
 

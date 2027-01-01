@@ -2,7 +2,11 @@ import { blendsDirect, NORMAL } from "./scene.js";
 
 /** Clear the target to a colour: params red, green, blue, alpha. */
 export const CLEAR = 1;
-/** Draw the scene list's entries from `a`, `b` of them: under blend mode `c`, NORMAL or ERASE. */
+/**
+ * Draw the scene list's entries from `a`, `b` of them: under blend mode `c`, NORMAL or ERASE, or on
+ * an opaque target (SceneList.draw) MULTIPLY, SCREEN or ADD, which last may have NORMAL ones among
+ * them. A backend that does not draw the last three refuses them.
+ */
 export const RUN = 2;
 /**
  * A mask: entries from `a`, `b` of them, drawn into the stencil, where what

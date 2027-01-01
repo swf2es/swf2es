@@ -143,6 +143,36 @@ export function needsBitmapEdges(records: readonly FilterRecord[]): boolean {
 }
 
 /**
+ * Whether one of `records` goes by the box of what it filters: it fills it,
+ * as a gradient with colour where nothing is does too, or reads it, or its
+ * place in it, as a displacement does.
+ */
+export function goesByBox(records: readonly FilterRecord[]): boolean {
+  if (needsBitmapEdges(records)) {
+    return true;
+  }
+
+  for (const f of records) {
+    switch (f.kind) {
+      case "displacementMap":
+        return true;
+      case "gradientGlow":
+      case "gradientBevel": {
+        // The colour of no alpha, or of no difference of it; an inner one keeps to the object.
+        const clear = f.kind === "gradientBevel" ? 128 : 0;
+        if (!isInner(f) && gradientTable(f)[clear] >>> 24 !== 0) {
+          return true;
+        }
+
+        break;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
  * Whether one of `records` is a colour matrix, which maps the last pixels
  * of a row by how wide adl's bitmap is, though none of it shows there.
  */

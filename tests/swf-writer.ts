@@ -537,6 +537,8 @@ export interface PlaceSpec {
    * `angle` degrees; `hide`, its object hidden (no composite source).
    */
   shadows?: { blur: number; distance: number; angle: number; hide?: boolean }[];
+  /** Colour matrices after the shadows, 20 numbers each, as ColorMatrixFilter's. */
+  colorMatrices?: number[][];
   /** The passes of each of its filters, 1 to 31; 1 by default. */
   quality?: number;
   /** A blend mode by its number, 1 normal to 14 hard light. */
@@ -619,7 +621,10 @@ export function place(spec: PlaceSpec): Uint8Array {
   }
 
   const filters =
-    (spec.blurs?.length ?? 0) + (spec.glows?.length ?? 0) + (spec.shadows?.length ?? 0);
+    (spec.blurs?.length ?? 0) +
+    (spec.glows?.length ?? 0) +
+    (spec.shadows?.length ?? 0) +
+    (spec.colorMatrices?.length ?? 0);
   if (spec.blurs !== undefined || filters > 0) {
     flags2 |= 0x01;
   }
@@ -712,6 +717,10 @@ export function place(spec: PlaceSpec): Uint8Array {
         .u32(fixed(shadow.distance))
         .u16(256)
         .u8((shadow.hide ? 0 : 0x20) | passes);
+    }
+
+    for (const matrix of spec.colorMatrices ?? []) {
+      w.u8(6).raw(new Uint8Array(Float32Array.from(matrix).buffer));
     }
   }
 
