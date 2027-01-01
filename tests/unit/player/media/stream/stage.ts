@@ -178,10 +178,10 @@ export class Stage {
     return this;
   }
 
-  /** As pass(), decoders that answer later given the time to between looks. */
-  async live(ms: number, every = 20): Promise<this> {
+  /** As pass(), decoders that answer later given the time to between looks: `turns` of the event loop. */
+  async live(ms: number, every = 20, turns = 4): Promise<this> {
     for (const end = this.now + ms; this.now < end; ) {
-      await settled(1);
+      await settled(turns);
       this.pass(Math.min(every, end - this.now), every);
     }
 

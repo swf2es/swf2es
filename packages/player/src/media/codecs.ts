@@ -13,6 +13,10 @@ export interface MediaCodecs {
   readonly EncodedAudioChunk?: typeof EncodedAudioChunk;
 }
 
+/** Whether two decoders' setup data say the same: a file may send it again and again. */
+export const sameSetup = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((byte, i) => byte === b[i]));
+
 /** The page's own, which it has over https and on localhost only; none in node. */
 export function browserCodecs(): MediaCodecs {
   const { VideoDecoder, EncodedVideoChunk, AudioDecoder, EncodedAudioChunk } =

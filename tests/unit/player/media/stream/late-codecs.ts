@@ -1,30 +1,44 @@
 // WebCodecs' classes as a test wants them: decoders that answer later, hold
 // pictures back as those of H.264 do, and fail where they are told to. A
-// frame's data is its number, and a setup's its picture's size.
+// packet's last byte is its number, and a setup's its picture's size.
 import type { MediaCodecs } from "../../../../../packages/player/dist/media/codecs.js";
 import { flv, flvTag } from "../../../../flv-writer.ts";
 import { videoTag } from "../../../../stream-media.ts";
 
-/** Setup data of pictures of `width` by `height`, shown `shown` wide. */
+/**
+ * Setup data of pictures of `width` by `height`, shown `shown` wide, each of
+ * these below 256 but the last; a unit's length is one byte.
+ */
 export const setupOf = (width = 16, height = 16, shown = width): number[] => [
   1,
   0x42,
   0xc0,
   0x1e,
+  0xfc,
   width,
   height,
-  shown,
+  shown & 255,
+  shown >> 8,
 ];
 
-/** A video tag of H.264: `kind` 0 for setup data, 1 for a frame shown `delay` ms after its time. */
+/**
+ * A video tag of H.264: `kind` 0 for setup data, 1 for a frame shown `delay`
+ * ms after its time, whose unit `length` is the length of, right or wrong.
+ */
 export const h264Tag = (
   time: number,
   data: readonly number[],
-  { key = true, delay = 0, kind = 1 } = {},
-) => ({
-  time,
-  tag: videoTag(time, Uint8Array.of(kind, 0, delay >> 8, delay & 255, ...data), { key, codec: 7 }),
-});
+  {
+    key = true,
+    delay = 0,
+    kind = 1,
+    length,
+  }: { key?: boolean; delay?: number; kind?: number; length?: readonly number[] } = {},
+) => {
+  const before = length ?? (kind === 1 ? [data.length] : []);
+  const bytes = Uint8Array.of(kind, 0, delay >> 8, delay & 255, ...before, ...data);
+  return { time, tag: videoTag(time, bytes, { key, codec: 7 }) };
+};
 
 /** A sound tag of AAC: `kind` 0 for setup data. */
 export const aacTag = (time: number, data: readonly number[], kind = 1) => ({
@@ -49,7 +63,13 @@ interface Options {
   held?: number;
   /** The number of the frame, or the packet, at which a decoder fails, once for each time it is named. */
   fails?: number[];
-  /** Whether each configuration is refused, "at once" by a throw; with "hardware", but for one that is asked to do without. */
+  /** The numbers of those at which every decoder fails. */
+  damaged?: number[];
+  /**
+   * Whether each configuration is refused, "at once" by a throw, or with a
+   * width that of pictures so wide; with "hardware", but for one that is
+   * asked to do without.
+   */
   refuses?: Refuses;
   /** The numbers of the frames that decoders take and give nothing for. */
   skips?: number[];
@@ -57,8 +77,10 @@ interface Options {
   unreadable?: boolean;
 }
 
-type Refuses = boolean | "hardware" | "at once";
+type Refuses = boolean | "hardware" | "at once" | { width: number };
 type Chunk = { type: string; timestamp: number; data: Uint8Array };
+
+const numberIn = ({ data }: Chunk): number => data[data.length - 1];
 
 export class LateCodecs {
   /** Every configuration, by its codec's name, with what else it asked for. */
@@ -76,6 +98,8 @@ export class LateCodecs {
   grain = 1024;
   rate = 44_100;
   channels = 1;
+  /** The decoders that are open, each with what ends it. */
+  private readonly enders = new Map<object, (error: Error) => void>();
   held: number;
   fails: number[];
   refuses: Refuses;
@@ -84,6 +108,7 @@ export class LateCodecs {
   constructor({
     held = 0,
     fails = [],
+    damaged = [],
     refuses = false,
     skips = [],
     unreadable = false,
@@ -108,30 +133,36 @@ export class LateCodecs {
       constructor(init: { output(output: Output): void; error(error: Error): void }) {
         this.init = init;
         kit.open++;
+        kit.enders.set(this, (error) => this.fail(error));
       }
 
       configure(config: {
         codec: string;
         description: Uint8Array<ArrayBuffer>;
         hardwareAcceleration?: string;
+        optimizeForLatency?: boolean;
       }) {
         if (this.state === "closed") {
           throw new Error("configured though closed");
         }
 
-        const { codec, description, hardwareAcceleration: how } = config;
-        kit.configured.push(how ? `${codec} ${how}` : codec);
-        if (kit.refuses === "at once") {
+        const { codec, description, hardwareAcceleration: how, optimizeForLatency } = config;
+        const { refuses } = kit;
+        kit.configured.push([codec, how, optimizeForLatency && "exact"].filter(Boolean).join(" "));
+        if (
+          refuses === "at once" ||
+          (typeof refuses === "object" && refuses.width === description[5])
+        ) {
           throw new Error("refused at once");
         }
 
         this.state = "configured";
         this.keyed = false;
-        const refused = kit.refuses === "hardware" ? !how : kit.refuses;
+        const refused = refuses === "hardware" ? !how : refuses === true;
         this.later(() => {
           this.description = description;
           if (refused) {
-            this.fail("refused");
+            this.fail(new Error("refused"));
           }
         });
       }
@@ -141,7 +172,7 @@ export class LateCodecs {
           throw new Error("not configured");
         }
 
-        if (!this.keyed && (chunk.type !== "key" || chunk.data[0] === 255)) {
+        if (!this.keyed && (chunk.type !== "key" || numberIn(chunk) === 255)) {
           throw new Error("no key frame");
         }
 
@@ -149,17 +180,25 @@ export class LateCodecs {
         this.decodeQueueSize++;
         this.later(() => {
           this.decodeQueueSize--;
-          const at = kit.fails.indexOf(chunk.data[0]);
-          if (at >= 0) {
-            kit.fails.splice(at, 1);
-            this.fail(`failed at ${chunk.data[0]}`);
+          this.dequeued();
+        });
+        this.later(() => {
+          const number = numberIn(chunk);
+          const at = kit.fails.indexOf(number);
+          if (at >= 0 || damaged.includes(number)) {
+            kit.fails.splice(at, at < 0 ? 0 : 1);
+            this.fail(new Error(`failed at ${number}`));
             return;
           }
 
-          kit.decoded.push(chunk.data[0]);
+          kit.decoded.push(number);
           this.take(chunk);
-          this.ondequeue?.();
         });
+      }
+
+      /** The event comes later, after the end of the decoder too, as in Chrome. */
+      private dequeued() {
+        setImmediate(() => this.ondequeue?.());
       }
 
       flush() {
@@ -183,6 +222,7 @@ export class LateCodecs {
           this.end("closed");
           this.state = "closed";
           kit.open--;
+          kit.enders.delete(this);
         }
       }
 
@@ -193,14 +233,18 @@ export class LateCodecs {
       protected abstract take(chunk: Chunk): void;
       protected abstract drain(): void;
 
-      private fail(why: string) {
+      private fail(error: Error) {
         this.close();
-        this.init.error(new Error(why));
+        this.init.error(error);
       }
 
       private end(why: string) {
         this.tasks = [];
-        this.decodeQueueSize = 0;
+        if (this.decodeQueueSize > 0) {
+          this.decodeQueueSize = 0;
+          this.dequeued();
+        }
+
         for (const no of this.flushes.splice(0)) {
           no(new Error(why));
         }
@@ -227,10 +271,11 @@ export class LateCodecs {
     class Video extends Decoder<Frame> {
       private readonly kept: Frame[] = [];
 
-      protected take({ timestamp, data }: Chunk) {
-        const [, , , , width, height, shown] = this.description;
-        if (!skips.includes(data[0])) {
-          this.kept.push(new Frame(timestamp, data[0], width, height, shown));
+      protected take(chunk: Chunk) {
+        const [, , , , , width, height, low, high] = this.description;
+        const number = numberIn(chunk);
+        if (!skips.includes(number)) {
+          this.kept.push(new Frame(chunk.timestamp, number, width, height, low + high * 256));
         }
 
         this.kept.sort((a, b) => a.timestamp - b.timestamp);
@@ -355,6 +400,13 @@ export class LateCodecs {
       AudioDecoder: Audio,
       EncodedAudioChunk: EncodedChunk,
     } as unknown as MediaCodecs;
+  }
+
+  /** The browser takes back the decoders it gave, as it does with those that do nothing for long. */
+  takeBack(): void {
+    for (const end of [...this.enders.values()]) {
+      end(new DOMException("taken back", "QuotaExceededError"));
+    }
   }
 }
 

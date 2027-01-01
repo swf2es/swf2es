@@ -67,6 +67,40 @@ async function shownBy(stage: Stage, ms: number, how: "step" | "live" = "step", 
   return shown.join(" ");
 }
 
+/** A canvas as frames are drawn into one: it has the number of what was drawn last. */
+class Canvas {
+  static made = 0;
+  number = -1;
+  width: number;
+  height: number;
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+    Canvas.made++;
+  }
+
+  getContext() {
+    return {
+      canvas: this,
+      drawImage: (from: { number: number; isClosed?: boolean }) => {
+        assert.ok(!from.isClosed, "a frame is drawn before it is closed");
+        this.number = from.number;
+      },
+      getImageData: (_x: number, _y: number, width: number, height: number) => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        fill(data, this.number);
+        return { data };
+      },
+    };
+  }
+}
+
+const page = globalThis as { OffscreenCanvas?: unknown };
+afterEach(() => {
+  page.OffscreenCanvas = undefined;
+});
+
 test("H.264 is told as any other codec, and its last pictures come though the decoder keeps them back", async () => {
   const kit = new LateCodecs({ held: 4 });
   const own = new Stage();
@@ -121,14 +155,14 @@ test("playing and a seek's end wait for the first picture, and nothing else does
   await stage.live(100);
   assert.deepEqual(seen.splice(0), ["full -1", "onMetaData -1", "Video.DimensionChange 0"]);
   await stage.live(300);
-  assert.equal(stage.picture, 3);
+  assert.equal(stage.picture, 4);
 
   kit.stuck = true;
   stage.stream.seek(1.5);
   await stage.live(500);
-  assert.deepEqual(seen.splice(0), ["SeekStart.Notify 3", "Seek.Notify 3"]);
+  assert.deepEqual(seen.splice(0), ["SeekStart.Notify 4", "Seek.Notify 4"]);
   kit.stuck = false;
-  await stage.live(100);
+  await stage.live(60);
   assert.deepEqual(seen.splice(0), ["Seek.Complete 20", "full 20"]);
   assert.ok(stage.stream.time >= 2);
 
@@ -141,12 +175,69 @@ test("playing and a seek's end wait for the first picture, and nothing else does
   assert.equal(stage.awake, false);
 });
 
-test("a decoder has few of its frames out, and gets all of them back", async () => {
+test("a decoder has few of its frames out, however seldom anyone looks", async () => {
+  page.OffscreenCanvas = Canvas;
+  const frame = 1000 / 60;
+  const tags = Array.from({ length: 300 }, (_, n) =>
+    h264Tag(Math.round(n * frame), [n % 100], { key: n === 0 }),
+  );
+  for (const held of [0, 1, 2]) {
+    for (const every of [16, 250, 1000, 2000]) {
+      const kit = new LateCodecs({ held });
+      const stage = new Stage({ codecs: kit.codecs, live: true });
+      await stage.play(file(setup(), ...tags));
+      await stage.live(4000, every, every === 16 ? 20 : 600);
+      if (every === 16) {
+        const { picture } = stage.stream.source;
+        assert.ok(picture && "image" in picture);
+        const { number } = picture.image as unknown as Canvas;
+        const due = Math.round((stage.stream.time * 1000) / frame) % 100;
+        assert.ok(Math.abs(number - due) <= 1, `${number} is shown for ${due}`);
+      }
+
+      await stage.live(12_000, every, every === 16 ? 20 : 600);
+      // The one shown, and three.
+      assert.ok(kit.most <= 4, `${kit.most} open, ${held} held, looks ${every} apart`);
+      assert.match(stage.take(), /stop complete full empty$/);
+      assert.deepEqual([kit.open, kit.frames], [0, 0]);
+    }
+  }
+});
+
+test("what ends a stream ends its decoder, which then has frames in its queue", async () => {
+  page.OffscreenCanvas = Canvas;
+  const ends: Record<string, (stage: Stage) => unknown> = {
+    close: ({ stream }) => stream.close(),
+    dispose: ({ stream }) => stream.dispose(),
+    "another file": (stage) => stage.play(file(meta, ...sound(500))),
+    "the SWF's end": ({ streams }) => streams.end(null),
+    "a seek past the end": ({ stream }) => stream.seek(99),
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    for (const how of ["live", "step"] as const) {
+      const kit = new LateCodecs();
+      const stage = new Stage({ codecs: kit.codecs, live: how === "live" });
+      await stage.play(file(setup(), ...pictures(50)));
+      await stage[how](300);
+      if (how === "live") {
+        kit.stuck = true;
+        await stage.live(300);
+      }
+
+      await end(stage);
+      kit.stuck = false;
+      await stage[how](100);
+      await settled(20);
+      assert.deepEqual([kit.open, kit.frames], [0, 0], `${name}, ${how}`);
+    }
+  }
+});
+
+test("a decoder gets all of its frames back", async () => {
   const kit = new LateCodecs({ held: 1 });
   const stage = new Stage({ codecs: kit.codecs, live: true });
   await stage.play(file(setup(), ...pictures(50)));
   await stage.live(2000, 10);
-  assert.ok(kit.most <= 4, `${kit.most} open`);
   stage.stream.seek(1);
   await stage.live(200);
   assert.equal(stage.picture, 11);
@@ -163,15 +254,21 @@ test("without setup data there are no pictures, and with it late they start with
   assert.equal(await shownBy(none, 3000), "");
   assert.equal(none.take(), "start full onMetaData flush stop complete full empty");
   assert.deepEqual([none.stream.decodedFrames, kit.open], [0, 0]);
+  const told = [
+    "swf2es: a NetStream's file is in H.264, and its pictures are not shown: its setup data is missing",
+  ];
+  assert.deepEqual(none.warnings, told);
 
   const empty = new Stage({ codecs: kit.codecs });
   await empty.play(file(h264Tag(0, [], { kind: 0 }), ...pictures(20)));
   assert.equal(await shownBy(empty, 3000), "");
+  assert.deepEqual(empty.warnings, told);
 
   // It is shown at once, ahead of its time, as nothing else is there to be shown.
   const late = new Stage({ codecs: kit.codecs });
   await late.play(file(setup(500), ...pictures(20)));
   assert.match(await shownBy(late, 1500), /^10@1?\d\d 11@1060 12@1160/);
+  assert.deepEqual(late.warnings, []);
 });
 
 test("the same setup data again changes nothing, another the pictures from the next key frame on", async () => {
@@ -192,6 +289,32 @@ test("the same setup data again changes nothing, another the pictures from the n
   assert.equal(stage.stream.source.width, 16);
 });
 
+test("setup data that a decoder refuses midway ends the pictures, not those before it", async () => {
+  const kit = new LateCodecs({ refuses: { width: 32 } });
+  const stage = new Stage({ codecs: kit.codecs });
+  await stage.play(file(setup(), setup(1000, 32, 24), ...pictures(30)));
+  assert.equal((await shownBy(stage, 3500)).replaceAll(/@\d+/g, ""), "0 1 2 3 4 5 6 7 8 9");
+  assert.equal(stage.stream.source.width, 16);
+  assert.match(stage.take(), /flush stop complete full empty$/);
+  assert.equal(kit.open, 0);
+});
+
+test("a frame is shown before sixteen others at most that were decoded before it", async () => {
+  const kit = new LateCodecs();
+  const stage = new Stage({ codecs: kit.codecs, live: true });
+  stage.stream.bufferTime = 5;
+  kit.stuck = true;
+  // Each to be shown before all others.
+  const tags = Array.from({ length: 40 }, (_, n) =>
+    h264Tag(n * 10, [n], { key: n === 0, delay: 1000 - n * 20 }),
+  );
+  await stage.play(file(setup(), ...tags));
+  await stage.live(100);
+  // The first is the seventeenth, at 0.16 s, and the last was read at 0.39 s.
+  assert.equal(stage.stream.info.video.length, 0.23);
+  stage.stream.close();
+});
+
 test("pixels that are not square are as wide as they are shown", async () => {
   const stage = new Stage({ codecs: new LateCodecs().codecs });
   await stage.play(file(setup(0, 16, 16, 32), ...pictures(5)));
@@ -202,21 +325,81 @@ test("pixels that are not square are as wide as they are shown", async () => {
   assert.ok(stage.picture > 0);
 });
 
-test("a frame that ends the decoder is one of the hardware's perhaps, else the pictures go on at the next key frame", async () => {
+test("a frame that ends the decoder is the hardware's fault perhaps, else it is left out, as Flash does", async () => {
   const kit = new LateCodecs({ fails: [4] });
   const stage = new Stage({ codecs: kit.codecs });
   await stage.play(file(setup(), ...pictures(30)));
   assert.match(await shownBy(stage, 1500), /^0@0 1@60 2@160 3@260 4@360 5@460 .* 15@1460$/);
-  assert.deepEqual(kit.configured, ["avc1.42c01e", "avc1.42c01e prefer-software"]);
+  // Until the next key frame the decoder is one that says which frame it is.
+  assert.deepEqual(kit.configured, [
+    "avc1.42c01e",
+    "avc1.42c01e prefer-software exact",
+    "avc1.42c01e prefer-software",
+  ]);
 
-  const broken = new LateCodecs({ fails: [4, 4, 14, 14] });
-  const again = new Stage({ codecs: broken.codecs });
-  await again.play(file(setup(), ...pictures(40)));
-  assert.equal(
-    (await shownBy(again, 2300)).replaceAll(/@\d+/g, ""),
-    "0 1 2 3 10 11 12 13 20 21 22 23",
-  );
-  assert.deepEqual(again.warnings, []);
+  // One frame, two, a key frame, and more than are tried: then all up to the next key frame.
+  for (const held of [0, 2]) {
+    const broken = new LateCodecs({ held, damaged: [4, 12, 14, 20, 31, 32, 33, 34, 35, 36] });
+    const again = new Stage({ codecs: broken.codecs });
+    await again.play(file(setup(), ...pictures(50)));
+    const all =
+      "0 1 2 3 5 6 7 8 9 10 11 13 15 16 17 18 19 21 22 23 24 25 26 27 28 29 30 40 41 42 43";
+    assert.equal((await shownBy(again, 4300)).replaceAll(/@\d+/g, ""), all, `${held} held`);
+    assert.deepEqual([again.warnings, broken.frames], [[], 0]);
+
+    // They are known from then on.
+    broken.configured.length = 0;
+    again.stream.seek(1);
+    await again.step(1000);
+    assert.equal(again.picture, 19);
+    assert.ok(broken.configured.length <= 2, broken.configured.join(", "));
+  }
+});
+
+test("a packet that is cut gets to no decoder, and only its picture is missing", async () => {
+  const kit = new LateCodecs();
+  const stage = new Stage({ codecs: kit.codecs });
+  const tags = pictures(30);
+  const broken = (n: number, data: number[], length: number[]) => {
+    tags[n] = h264Tag(n * FRAME, data, { key: n % 10 === 0, length });
+  };
+  broken(4, [], []);
+  broken(6, [6], [2]);
+  broken(8, [8], [0]);
+  broken(20, [20], [9]);
+  await stage.play(file(setup(), ...tags));
+  const all = "0 1 2 3 5 7 9 10 11 12 13 14 15 16 17 18 19 21 22 23 24 25 26 27 28 29";
+  assert.equal((await shownBy(stage, 3500)).replaceAll(/@\d+/g, ""), all);
+  assert.deepEqual([kit.configured.length, stage.warnings], [1, []]);
+
+  // Setup data that is wrong about the lengths leaves none.
+  const none = new Stage({ codecs: kit.codecs });
+  const wrong = setupOf();
+  wrong[4] = 0xff;
+  await none.play(file(h264Tag(0, wrong, { kind: 0 }), ...pictures(10)));
+  assert.equal(await shownBy(none, 1500), "");
+  assert.match(none.take(), /stop complete full empty$/);
+  assert.deepEqual(none.warnings, [
+    "swf2es: a NetStream's file is in H.264, and its pictures are not shown: none of its frames can be decoded",
+  ]);
+
+  // Without the key frame it goes to a seek has nothing to show until the next.
+  await stage.play(file(setup(), ...tags));
+  await stage.step(100);
+  stage.stream.seek(1.5);
+  assert.equal(await shownBy(stage, 1500), "");
+  assert.match(stage.take(), /Seek.Complete .*stop/);
+});
+
+test("a decoder that the browser takes back is made again as it was", async () => {
+  const kit = new LateCodecs();
+  const stage = new Stage({ codecs: kit.codecs, live: true });
+  await stage.play(file(setup(), ...pictures(50)));
+  await stage.live(520);
+  kit.takeBack();
+  await stage.live(300);
+  assert.deepEqual([stage.picture, kit.open], [8, 1]);
+  assert.deepEqual(kit.configured, ["avc1.42c01e", "avc1.42c01e"]);
 });
 
 test("a frame that a decoder gives nothing for is passed over", async () => {
@@ -253,6 +436,19 @@ test("a decoder that refuses the stream is asked once more, and then all goes on
     ]);
     assert.deepEqual([stage.stream.videoCodec, none.open], [7, 0]);
   }
+});
+
+test("once no decoder works nothing is kept for it", async () => {
+  const stage = new Stage({ codecs: new LateCodecs({ refuses: true }).codecs, live: true });
+  stage.stream.bufferTime = 5;
+  await stage.play(file(setup(), ...pictures(100)));
+  await stage.live(2000);
+  assert.ok(stage.stream.time > 1.5);
+  assert.deepEqual(stage.stream.info.video, { length: 0, bytes: 0 });
+  stage.stream.seek(1);
+  await stage.live(1000);
+  assert.deepEqual(stage.stream.info.video, { length: 0, bytes: 0 });
+  assert.match(stage.take(), /Seek.Complete/);
 });
 
 test("frames whose pixels cannot be read are as good as none", async () => {
@@ -373,40 +569,6 @@ test("a player stepped by hand shows the same each time, however late its decode
   assert.equal(runs[2], runs[0]);
 });
 
-/** A canvas as frames are drawn into one: it has the number of what was drawn last. */
-class Canvas {
-  static made = 0;
-  number = -1;
-  width: number;
-  height: number;
-
-  constructor(width: number, height: number) {
-    this.width = width;
-    this.height = height;
-    Canvas.made++;
-  }
-
-  getContext() {
-    return {
-      canvas: this,
-      drawImage: (from: { number: number; isClosed?: boolean }) => {
-        assert.ok(!from.isClosed, "a frame is drawn before it is closed");
-        this.number = from.number;
-      },
-      getImageData: (_x: number, _y: number, width: number, height: number) => {
-        const data = new Uint8ClampedArray(width * height * 4);
-        fill(data, this.number);
-        return { data };
-      },
-    };
-  }
-}
-
-const page = globalThis as { OffscreenCanvas?: unknown };
-afterEach(() => {
-  page.OffscreenCanvas = undefined;
-});
-
 test("in a page the picture shown is the decoder's own until the stream stands still, then a copy", async () => {
   page.OffscreenCanvas = Canvas;
   const kit = new LateCodecs();
@@ -438,6 +600,7 @@ test("in a page the picture shown is the decoder's own until the stream stands s
   assert.equal((kept.image as unknown as Canvas).number, 6);
 
   const { version } = source;
+  await settled(10);
   const waiting = kit.frames;
   stage.stream.pause();
   await stage.live(40);

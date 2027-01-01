@@ -7,19 +7,33 @@
 // which one is due goes by when each is shown, the stream's time and its
 // end by when each is decoded, as in Flash Player 32.
 import type { VideoPacket } from "@swf2es/format";
-import type { MediaCodecs } from "../codecs.js";
+import { type MediaCodecs, sameSetup } from "../codecs.js";
 import type { Feed } from "./feed.js";
 import { copied, type Decoded, drawsFrames, FramePictures } from "./frame-picture.js";
 
-/** How many pictures wait to be shown before the decoder gets no more: it may have few to give. */
-const WAITING = 3;
+/**
+ * While fewer pictures than this wait to be shown, the decoder gets the next
+ * frame. It may be at another and have one in its queue, so three wait at
+ * most besides the one shown, as a browser's decoder may have few to give.
+ */
+const WAITING = 2;
 
-/** How many frames wait for the decoder: enough that it never waits for a look. */
-const QUEUED = 4;
+/** How many frames the decoder has in its queue: it asks for the next as it takes one. */
+const QUEUED = 1;
 
-/** How many times in a row a decoder may fail before the stream shows no more: of one that never gave a picture, and of another. */
+/** How many frames decoded before it a frame may be shown before: as many as H.264 lets it. */
+const MOST_OVERTAKEN = 16;
+
+/** How many frames that end the decoder are left out after one key frame, before all until the next one is. */
+const MOST_DAMAGED = 4;
+
+/**
+ * How many times a decoder may fail without a new picture before the stream
+ * shows no more: one that took no frame at all, and another, for which that
+ * is all that is tried after three key frames.
+ */
 const MOST_REFUSALS = 3;
-const MOST_FAILURES = 6;
+const MOST_FAILURES = 3 * (MOST_DAMAGED + 2);
 
 /** A frame that has not been shown nor passed over. */
 interface Entry {
@@ -35,16 +49,45 @@ interface Entry {
 
 const shownAt = ({ time, delay }: VideoPacket): number => Math.round((time + delay) * 1000) / 1000;
 
-const same = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
-  a === b || (!!a && !!b && a.length === b.length && a.every((byte, i) => byte === b[i]));
+/** Whether `later`, decoded after `earlier`, is shown before it; not where a file's times go back. */
+const overtakes = (later: Entry, earlier: Entry): boolean =>
+  earlier.at > later.at && earlier.packet.time <= later.packet.time;
+
+const isFrame = (packet: Feed["packets"][number]): packet is VideoPacket =>
+  packet.type === "video" && packet.codec === "h264";
+
+/** Whether `data` is units to its very end, each after its length, as `setup` has it: a browser's decoder ends at a packet that is not. */
+function isWhole(data: Uint8Array, setup: Uint8Array): boolean {
+  const size = (setup[4] & 3) + 1;
+  let at = 0;
+  while (at + size <= data.length) {
+    let length = 0;
+    for (const start = at; at < start + size; at++) {
+      length = length * 256 + data[at];
+    }
+
+    at += length;
+  }
+
+  return data.length > 0 && at === data.length;
+}
+
+/** Whether `a` is shown before `b`. */
+const isBefore = (a: Entry, b: Entry): boolean =>
+  a.index < b.index ? !overtakes(b, a) : overtakes(a, b);
 
 /** Whether `codecs` has what decodes H.264. */
 export const decodesH264 = (codecs: MediaCodecs | null): codecs is Required<MediaCodecs> =>
   !!codecs?.VideoDecoder && !!codecs.EncodedVideoChunk;
 
 export class LatePictures {
-  /** The frames taken from the feed and not yet passed, in the order they are shown. */
+  /** The frames taken from the feed and not yet passed, in the order they are shown, and by their place in it. */
   private readonly order: Entry[] = [];
+  private readonly entries = new Map<number, Entry>();
+  /** Those of them the decoder has, in the order it got them; whose pixels are being copied; whose picture is there. */
+  private sent: Entry[] = [];
+  private copying: Entry[] = [];
+  private there: Entry[] = [];
   /** The packets before this are in `order`, or were; those before `read` the reader has read. */
   private taken = 0;
   private read = 0;
@@ -54,18 +97,27 @@ export class LatePictures {
   private readonly taking = { setup: null as Uint8Array | null, keyed: false };
   private readonly feeding = { setup: null as Uint8Array | null, keyed: false };
 
+  /** Whether nothing is decoded until the next start. */
+  private closed = true;
   private decoder: VideoDecoder | null = null;
-  /** The setup data the decoder has. */
+  /** The setup data the decoder has, and whether it was asked to fail at the very frame it cannot decode. */
   private configured: Uint8Array | null = null;
+  private exact = false;
+  /** The last packet it got, and the last one it took from its queue: where it fails. -1 for none. */
+  private last = -1;
+  private took = -1;
   /** The key frames it got, from the last one at or before the picture it gave last. */
   private readonly keys: { index: number; at: number }[] = [];
   private flush: "none" | "asked" | "done" = "none";
   /** Whether it was asked to decode without the browser's hardware, once a decoder failed. */
   private soft = false;
   private failures = 0;
-  /** The key frame the decoder that failed last had gone on from, and why it failed. */
-  private failedFrom = -1;
+  /** Why the one before failed. */
   private reason: unknown = null;
+  /** The packets that ended a decoder, which get to no other, and whether those after them do not either, up to a key frame. */
+  private readonly damaged = new Map<number, boolean>();
+  /** Up to which packet a decoder has to be exact: one failed by then that was not. */
+  private careful = -1;
   /** Whether a decoder gave any picture. */
   private gave = false;
   /** Whether it is given up. */
@@ -75,8 +127,7 @@ export class LatePictures {
   private at = Number.NaN;
   /** The frame due at the last look, until its picture or a later one is shown. */
   private due: Entry | null = null;
-  /** How many pictures wait, and up to when they are needed whatever that is. */
-  private waiting = 0;
+  /** Up to when pictures are needed, however many that is. */
   private until = Number.NEGATIVE_INFINITY;
   /** Whether the first picture is shown at its time (Pictures.restart). */
   private waits = false;
@@ -103,6 +154,11 @@ export class LatePictures {
   /** On from the packet at `index`; `waits`: the first picture is not shown before its time. */
   start(index: number, waits: boolean): void {
     this.clear();
+    if (this.failed) {
+      return;
+    }
+
+    this.closed = false;
     if (this.decoder?.state === "configured") {
       this.decoder.reset();
     }
@@ -120,18 +176,22 @@ export class LatePictures {
 
   /** Nothing is decoded any more until another start: what waits is let go of, and the decoder. */
   close(): void {
+    this.closed = true;
     this.clear();
     this.release();
   }
 
   private clear(): void {
     this.run++;
-    for (const entry of this.order) {
+    for (const entry of this.there) {
       entry.picture?.close();
     }
 
     this.order.length = 0;
-    this.waiting = 0;
+    this.entries.clear();
+    this.sent = [];
+    this.copying = [];
+    this.there = [];
     this.at = Number.NaN;
     this.due = null;
     this.until = Number.NEGATIVE_INFINITY;
@@ -142,6 +202,10 @@ export class LatePictures {
 
   /** The reader has read all before `index`. */
   append(index: number): void {
+    if (this.failed) {
+      return;
+    }
+
     this.read = index;
     while (this.taken < index && this.take()) {
       // Each frame has its place among those due.
@@ -159,7 +223,7 @@ export class LatePictures {
       return false;
     }
 
-    const there = this.waiting > 0 && (this.live || this.until > Number.NEGATIVE_INFINITY);
+    const there = this.there.length > 0 && (this.live || this.until > Number.NEGATIVE_INFINITY);
     return !there && this.order.some((entry) => this.comes(entry));
   }
 
@@ -237,11 +301,14 @@ export class LatePictures {
 
     const passed = order.splice(0, last + 1);
     const shown = passed[last];
-    this.waiting -= passed.filter((entry) => entry.picture).length;
-    for (const entry of passed.slice(0, last)) {
-      entry.picture?.close();
+    for (const entry of passed) {
+      this.entries.delete(entry.index);
+      if (entry !== shown) {
+        entry.picture?.close();
+      }
     }
 
+    this.there = this.there.filter(({ index }) => this.entries.has(index));
     if (shown === this.due) {
       this.due = null;
     }
@@ -258,8 +325,8 @@ export class LatePictures {
     }
 
     for (let i = order.indexOf(due); i >= 0; i--) {
-      const { packet, index } = order[i];
-      if (packet.key && index < this.read) {
+      const { packet, index, state } = order[i];
+      if (packet.key && index < this.read && state !== "lost") {
         if (index > this.next) {
           this.goTo(index);
         }
@@ -271,7 +338,10 @@ export class LatePictures {
 
   /** The decoder goes on from the key frame at `index`, before or after where it is: no picture comes of the frames passed over. */
   private goTo(index: number): void {
-    this.lose(this.next, index);
+    for (let i = this.next; i < index; i++) {
+      this.lose(i);
+    }
+
     this.next = index;
     this.feeding.setup = this.feed.setupBefore("h264", index);
     this.feeding.keyed = false;
@@ -284,18 +354,23 @@ export class LatePictures {
 
   /** Whether nothing that ready() waits for is still to come. */
   private get settled(): boolean {
-    if (this.failed) {
+    if (this.failed || this.closed) {
       return true;
     }
 
-    const { order, until } = this;
+    const { until } = this;
     const asked = this.next === this.feed.packets.length;
     // Of a file that still comes the rest is waited for by no one.
     return (
       ((asked && (this.feed.end === null || this.flush === "done")) ||
-        order.some((entry) => entry.picture !== null && entry.at >= until)) &&
-      !order.some(({ at, state }) => state === "coming" && at <= until)
+        this.there.some(({ at }) => at >= until)) &&
+      !this.copying.some(({ at }) => at <= until)
     );
+  }
+
+  /** Whether there are too few pictures to go on, however many wait: the one due is still to come, or none is there. */
+  private get lacks(): boolean {
+    return (this.due !== null && this.comes(this.due)) || !this.settled;
   }
 
   private tell(): void {
@@ -319,20 +394,29 @@ export class LatePictures {
         packet,
         at: shownAt(packet),
         picture: null,
-        state: "waits",
+        state: this.isOut(packet, this.taken, this.taking.setup) ? "lost" : "waits",
       };
-      // Before those that are decoded first and shown later; a file whose times go back goes on after them.
       const { order } = this;
+      const first = Math.max(0, order.length - MOST_OVERTAKEN);
       let i = order.length;
-      while (i > 0 && order[i - 1].at > entry.at && order[i - 1].packet.time <= packet.time) {
+      while (i > first && overtakes(entry, order[i - 1])) {
         i--;
       }
 
       order.splice(i, 0, entry);
+      this.entries.set(entry.index, entry);
     }
 
     this.taken++;
     return true;
+  }
+
+  /** Whether `packet`, at `index`, is a frame left out: a decoder ended at it, or would. */
+  private isOut(packet: Feed["packets"][number], index: number, setup: Uint8Array | null): boolean {
+    return (
+      this.damaged.has(index) ||
+      (isFrame(packet) && !!setup?.length && !isWhole(packet.data, setup))
+    );
   }
 
   /** Whether `packet` is a frame a decoder takes, after `state`, which it changes: with setup data, from a key frame on. */
@@ -344,7 +428,7 @@ export class LatePictures {
       state.setup = packet.description;
     }
 
-    if (packet.type !== "video" || packet.codec !== "h264" || !state.setup?.length) {
+    if (!isFrame(packet) || !state.setup?.length) {
       return false;
     }
 
@@ -355,10 +439,10 @@ export class LatePictures {
   /** The decoder gets as much as it is to have now. */
   private pump(): void {
     const { packets, end } = this.feed;
-    while (!this.failed && this.wants) {
+    while (!this.failed && !this.closed && this.wants) {
       if (this.next === packets.length) {
-        // What it holds back comes only if it is told that there is no more.
-        if (end !== null && this.flush === "none") {
+        // What it holds back comes only if it is told that there is no more, and then all of it.
+        if (end !== null && this.flush === "none" && this.lacks) {
           this.finish();
         }
 
@@ -371,7 +455,13 @@ export class LatePictures {
 
       const index = this.next++;
       const packet = packets[index];
-      if (this.decodable(packet, this.feeding)) {
+      const { feeding } = this;
+      if (this.isOut(packet, index, feeding.setup)) {
+        // What follows a key frame with setup data of its own cannot do without it.
+        const own = isFrame(packet) && packet.key && !sameSetup(feeding.setup, this.configured);
+        feeding.keyed = feeding.keyed && !own && !this.damaged.get(index);
+        this.lose(index);
+      } else if (this.decodable(packet, feeding)) {
         this.send(packet, index);
       } else {
         this.lose(index);
@@ -382,26 +472,43 @@ export class LatePictures {
   }
 
   private get wants(): boolean {
-    if ((this.decoder?.decodeQueueSize ?? 0) >= QUEUED) {
+    const { copying, there } = this;
+    if ((this.decoder?.decodeQueueSize ?? 0) >= QUEUED || copying.length >= WAITING) {
       return false;
     }
 
-    return this.waiting < WAITING || (this.due !== null && this.comes(this.due)) || !this.settled;
+    return copying.length + there.length < WAITING || this.lacks;
   }
 
   private send(packet: VideoPacket, index: number): void {
     const { setup } = this.feeding;
     const at = shownAt(packet);
+    const exact = index <= this.careful;
+    // The decoder's queue is empty.
+    this.took = this.last;
+    this.last = index;
     if (packet.key) {
       this.keys.push({ index, at });
     }
 
     try {
       // Setup data that changes before a frame that is no key is that of the next one.
-      if (!this.decoder || (packet.key && !same(setup, this.configured))) {
-        this.configure(setup as Uint8Array);
+      const other = exact !== this.exact || !sameSetup(setup, this.configured);
+      if (!this.decoder || (packet.key && other)) {
+        this.configure(setup as Uint8Array, exact);
       }
+    } catch (error) {
+      this.fail(error, index);
+      return;
+    }
 
+    const entry = this.entries.get(index);
+    const wanted = entry?.state === "waits" && !entry.picture;
+    if (wanted) {
+      this.sent.push(entry);
+    }
+
+    try {
       const { EncodedVideoChunk } = this.codecs;
       (this.decoder as VideoDecoder).decode(
         new EncodedVideoChunk({
@@ -411,18 +518,23 @@ export class LatePictures {
         }),
       );
     } catch (error) {
-      if (this.decoder?.state === "configured") {
-        // It says it is a key frame, and is none.
-        this.keys.pop();
-        this.feeding.keyed = false;
-        this.lose(index);
-      } else {
-        this.fail(error);
+      if (this.decoder?.state !== "configured") {
+        this.fail(error, index);
+        return;
       }
+
+      // It says it is a key frame, and is none.
+      if (packet.key) {
+        this.keys.pop();
+      }
+
+      this.feeding.keyed = false;
+      this.sent = this.sent.filter((other) => other !== entry);
+      this.lose(index);
     }
   }
 
-  private configure(setup: Uint8Array): void {
+  private configure(setup: Uint8Array, exact: boolean): void {
     const { decoder } = this;
     if (decoder?.state === "configured") {
       // What it holds back is of the setup before.
@@ -438,30 +550,43 @@ export class LatePictures {
         },
         error: (error) => {
           if (this.decoder === made) {
-            this.fail(error);
+            this.fail(error, this.took < 0 ? this.last : this.took);
           }
         },
       });
-      made.ondequeue = () => this.pump();
+      // It tells this once more after it is closed, where it had frames in its queue.
+      made.ondequeue = () => {
+        if (this.decoder === made) {
+          this.took = made.decodeQueueSize === 0 ? this.last : this.took;
+          this.pump();
+        }
+      };
       this.decoder = made;
     }
 
-    this.configured = setup;
     const profile = Array.from(setup.subarray(1, 4), (byte) => byte.toString(16).padStart(2, "0"));
     (this.decoder as VideoDecoder).configure({
       codec: `avc1.${profile.join("")}`,
       description: setup as Uint8Array<ArrayBuffer>,
       ...(this.soft ? { hardwareAcceleration: "prefer-software" } : {}),
+      // Without it, a browser may decode several at once, and fail some frames after the one at fault.
+      ...(exact ? { optimizeForLatency: true } : {}),
     });
+    this.configured = setup;
+    this.exact = exact;
   }
 
   /** The decoder has all there is. */
   private finish(): void {
-    const { decoder, run } = this;
+    const { decoder, feed, run } = this;
     if (!decoder) {
       this.flush = "done";
-      if (this.failures > 0 && !this.gave) {
-        this.giveUp();
+      if (!this.gave) {
+        const setup = feed.setupBefore("h264", feed.packets.length);
+        this.reason ??= setup?.length
+          ? "none of its frames can be decoded"
+          : "its setup data is missing";
+        this.complain();
       }
 
       return;
@@ -472,7 +597,10 @@ export class LatePictures {
       () => {
         if (this.decoder === decoder && this.run === run) {
           this.flush = "done";
-          this.lose(0, Number.POSITIVE_INFINITY);
+          for (const entry of this.sent.splice(0)) {
+            entry.state = "lost";
+          }
+
           this.tell();
         }
       },
@@ -480,39 +608,44 @@ export class LatePictures {
     );
   }
 
-  /** No picture comes of the frames from `from` until before `to`, but of those that have one. */
-  private lose(from: number, to = from + 1): void {
-    for (const entry of this.order) {
-      const { index, picture, state } = entry;
-      if (index >= from && index < to && picture === null && state === "waits") {
-        entry.state = "lost";
-      }
+  /** No picture comes of the frame at `index`, if it is one and has none. */
+  private lose(index: number): void {
+    const entry = this.entries.get(index);
+    if (entry?.state === "waits" && !entry.picture) {
+      entry.state = "lost";
     }
   }
 
   /** The decoder gave `frame`, the next to be shown of those it has. */
   private output(frame: VideoFrame): void {
     const at = frame.timestamp / 1000;
-    const { order, keys, frames } = this;
-    const place = order.findIndex((e) => e.at === at && e.picture === null && e.state === "waits");
-    this.failures = 0;
+    const { frames, keys } = this;
+    const entry = this.sent.find((other) => other.at === at);
     this.gave = true;
     while (keys.length > 1 && keys[1].at <= at) {
       keys.shift();
     }
 
-    if (place < 0) {
+    if (entry) {
+      this.failures = 0;
+      // No picture comes any more of those shown before it.
+      const rest: Entry[] = [];
+      for (const other of this.sent) {
+        if (isBefore(other, entry)) {
+          other.state = "lost";
+        } else if (other !== entry) {
+          rest.push(other);
+        }
+      }
+
+      this.sent = rest;
+    }
+
+    if (!entry || !this.entries.has(entry.index)) {
       // Shown already, by the decoder before this one, or passed over.
       frame.close();
       this.pump();
       return;
-    }
-
-    const entry = order[place];
-    for (const before of order.slice(0, place)) {
-      if (before.index < this.next && before.picture === null && before.state === "waits") {
-        before.state = "lost";
-      }
     }
 
     if (frames) {
@@ -521,12 +654,15 @@ export class LatePictures {
     }
 
     entry.state = "coming";
+    this.copying.push(entry);
     const { run } = this;
     this.copies = this.copies
       .then(() => copied(frame))
       .then(
         (picture) => {
           if (this.run === run) {
+            this.copying = this.copying.filter((other) => other !== entry);
+            entry.state = "waits";
             this.came(entry, picture);
           }
         },
@@ -540,51 +676,97 @@ export class LatePictures {
   }
 
   private came(entry: Entry, picture: Decoded): void {
-    if (!this.order.includes(entry)) {
-      picture.close();
-    } else {
+    if (this.entries.has(entry.index)) {
       entry.picture = picture;
-      entry.state = "waits";
-      this.waiting++;
+      if (this.due && !isBefore(this.due, entry)) {
+        this.outdate(entry);
+      }
+
+      this.there.push(entry);
+    } else {
+      picture.close();
     }
 
     this.pump();
   }
 
+  /** The picture of `entry` is due, so none before it is shown any more: the decoder has them back, however long nobody looks. */
+  private outdate(entry: Entry): void {
+    const { there } = this;
+    this.there = there.filter((other) => !isBefore(other, entry));
+    for (const other of there) {
+      if (isBefore(other, entry)) {
+        other.picture?.close();
+        other.picture = null;
+        other.state = "lost";
+      }
+    }
+  }
+
   /**
-   * The decoder is lost, or refuses the stream or a frame. The browser's
-   * hardware may be the reason, so another that does without goes on from
-   * the last key frame. Where that fails too, it is the frames: on from the
-   * next key frame.
+   * The decoder is lost, or refuses the stream, or the packet at `bad`.
+   * Another goes on from the last key frame, without the browser's hardware,
+   * which may be the reason. Where that one fails too it is the packet, and
+   * the next goes on without it, as Flash does. After a few of them all is
+   * left out up to the next key frame.
    */
-  private fail(error: unknown): void {
-    const base = this.keys[0]?.index ?? this.next - 1;
+  private fail(error: unknown, bad: number): void {
+    const base = this.keys[0]?.index ?? bad;
+    const { exact, last } = this;
+    const most = this.gave || this.took >= 0 ? MOST_FAILURES : MOST_REFUSALS;
+    for (const entry of this.sent) {
+      if (entry.index < base) {
+        entry.state = "lost";
+      }
+    }
+
     this.release();
     this.reason = error;
-    this.soft = true;
-    if (++this.failures >= (this.gave ? MOST_FAILURES : MOST_REFUSALS)) {
+    if (++this.failures >= most) {
       this.giveUp();
       return;
     }
 
-    if (base === this.failedFrom) {
-      this.goTo(base);
-      this.lose(base);
-      this.next++;
-    } else {
-      this.failedFrom = base;
-      this.goTo(base);
+    // The browser takes a decoder back that did nothing for long: that is no one's fault.
+    if (!(error instanceof Error && error.name === "QuotaExceededError")) {
+      this.soft = true;
+      this.careful = Math.max(this.careful, last);
+      if (exact) {
+        this.damaged.set(bad, this.damagedBefore(bad) >= MOST_DAMAGED);
+      }
     }
 
+    this.goTo(base);
     this.pump();
   }
 
+  /** How many frames before the one at `index` were left out since its key frame. */
+  private damagedBefore(index: number): number {
+    const { packets } = this.feed;
+    let count = 0;
+    for (let i = index; i > 0; i--) {
+      const packet = packets[i];
+      if (isFrame(packet) && packet.key) {
+        break;
+      }
+
+      count += this.damaged.has(i - 1) ? 1 : 0;
+    }
+
+    return count;
+  }
+
+  /** There are no pictures from here on: nothing is kept for them. */
   private giveUp(): void {
-    const { reason } = this;
     this.failed = true;
     this.release();
+    this.clear();
+    this.complain();
+  }
+
+  private complain(): void {
+    const { reason } = this;
     this.warn(reason instanceof Error ? reason.message : String(reason));
-    this.tell();
   }
 
   /** The decoder is closed, what it gave kept. */
@@ -600,6 +782,10 @@ export class LatePictures {
   /** The decoder has nothing yet. */
   private renew(): void {
     this.configured = null;
+    this.exact = false;
+    this.last = -1;
+    this.took = -1;
+    this.sent = [];
     this.keys.length = 0;
     this.flush = "none";
   }
