@@ -827,6 +827,35 @@ test("a sound codec that is not decoded is silent, and the pictures go by the cl
   assert.equal(stage.warnings.length, 1);
 });
 
+test("a damaged tag says nothing of the sound that its file is in", async () => {
+  const tags = streamTags({ video: 2000, sound: 2000 });
+  const stray = { time: 400, tag: soundTag(400, 11) };
+  const file = flv([...tags, stray].sort((a, b) => a.time - b.time).map(({ tag }) => tag));
+  const stage = await playing(file);
+  assert.match(stage.pass(3000).take(), /stop complete empty$/);
+  assert.deepEqual(stage.warnings, []);
+
+  const given = new Stage();
+  given.stream.play(null);
+  given.stream.append(file);
+  await settled();
+  given.pass(3000);
+  assert.match(given.take(), / full empty$/);
+  assert.deepEqual(given.warnings, []);
+
+  // Sound that is in that codec is told of.
+  const speex = flv(
+    streamTags({ video: 1000 })
+      .concat(Array.from({ length: 9 }, (_, n) => ({ time: n * 100, tag: soundTag(n * 100, 11) })))
+      .sort((a, b) => a.time - b.time)
+      .map(({ tag }) => tag),
+  );
+  given.stream.appendAction("resetBegin");
+  given.stream.append(speex);
+  assert.equal(given.warnings.length, 1);
+  assert.match(given.warnings[0], /Speex/);
+});
+
 test("who hears of a picture's size may close the stream, seek, or play something else", async () => {
   const file = streamFile({ video: 2000, meta: null });
   for (const appended of [false, true]) {

@@ -211,6 +211,8 @@ export class NetStream {
   private soundOut = 0;
   /** Whether a frame was read that nothing here decodes. */
   private unplayable = false;
+  /** The codec of the last sound read. */
+  private soundCodecRead: SoundCodec | null = null;
   /** The codecs met since play(), and those of them that it was told are not decoded. */
   private readonly met = new Set<VideoCodec | SoundCodec>();
   private readonly told = new Set<string>();
@@ -729,6 +731,7 @@ export class NetStream {
     this.seeks.length = 0;
     this.rest = null;
     this.unplayable = false;
+    this.soundCodecRead = null;
     this.met.clear();
     this.told.clear();
   }
@@ -1097,7 +1100,13 @@ export class NetStream {
         this.takeFrame(packet);
         break;
       case "sound":
-        this.meetSound(packet.codec);
+        this.audio ??= packet.codec;
+        if (packet.codec === "mp3" || packet.codec === this.soundCodecRead) {
+          // Of one in a codec of its own nothing is said: a damaged tag is as good as in any.
+          this.meetSound(packet.codec);
+        }
+
+        this.soundCodecRead = packet.codec;
         this.place(packet.time);
         this.soundRead = packet.time;
         if (playsSound(packet.codec)) {
