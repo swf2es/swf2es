@@ -356,7 +356,10 @@ function passEmpty(walk: SampleWalk): void {
 const SHORT = 0x4000;
 const BLOCK = 0x10000;
 
-/** The bytes of a file as they came. */
+/**
+ * The bytes of a file as they came. They take up twice its length at most: what a block is left
+ * without is less than the piece that did not fit in.
+ */
 class Bytes {
   /** How many came. */
   length = 0;

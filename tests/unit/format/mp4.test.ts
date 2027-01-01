@@ -192,6 +192,34 @@ test("a packet comes as soon as its bytes are there, and the index needs none of
   assert.equal(reader.over, true);
 });
 
+test("a file takes up twice its length at most, in pieces of whatever lengths it comes", () => {
+  const count = 8000;
+  const file = mp4([pictures(count, { samples: samples(count, { key: 50, size: 100 }) })]);
+  // Each piece has whole frames, so that what holds it is among their buffers.
+  for (const lengths of [[300], [300, 0x4000], [0x3fff, 0xc002], [300, 0x10000], [300, 0x20000]]) {
+    const reader = new Mp4Reader();
+    const buffers = new Map<ArrayBufferLike, number>();
+    let frames = 0;
+    for (let at = 0, i = 0; at < file.length; i++) {
+      const end = at + lengths[i % lengths.length];
+      reader.feed(file.slice(at, end));
+      at = end;
+      for (let packet = reader.next(); packet; packet = reader.next()) {
+        if (packet.type === "video") {
+          const { at: place, data } = packet;
+          assert.ok(Buffer.from(data).equals(file.subarray(place, place + data.length)));
+          buffers.set(data.buffer, data.buffer.byteLength);
+          frames++;
+        }
+      }
+    }
+
+    assert.equal(frames, count);
+    const held = [...buffers.values()].reduce((sum, length) => sum + length, 0);
+    assert.ok(held < 2 * file.length + 0x10000, `${lengths}: ${held} of ${file.length}`);
+  }
+});
+
 test("pictures alone end where the last of them does", () => {
   const long = [...samples(2), { data: Uint8Array.of(9), length: 1000 }];
   const { packets } = read(mp4([pictures(0, { samples: long })]));
