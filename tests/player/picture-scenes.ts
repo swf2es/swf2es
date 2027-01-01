@@ -671,6 +671,18 @@ const { value, exception } = await withPage(
   });
   scene("alpha", cut(false), { frames: 50, told: none });
   scene("in-alpha", cut(true), { frames: 50, told: none });
+  // Nor what lies, in a layer of a blend mode alone, over a blend whose pixels read otherwise than
+  // they look: adl reads them so under the box of what is filtered, or blended, over them.
+  for (const under of ["invert", "subtract", "erase"]) {
+    scene("over-" + under, stage((root) => {
+      const moving = script(draw([0xff20c020, 0, 0, 6, 6]));
+      const first = mode(shape(character([0xff2848a0, 0, 0, 40, 50])), under);
+      const blurred = (color) => filtered(box(shape(character([color, 0, 0, 30, 20]))), { ...filterDefaults("blur"), blurX: 4, blurY: 4 });
+      const layer = mode(box(first, at(blurred(0xffc08040), 15, 3), at(mode(blurred(0xff40a060), "screen"), 15, 27), moving), "layer");
+      put(root, at(shape(character([0xffffffff, 0, 0, 64, 50])), 0, 0), at(layer, 20, 30));
+      return (f) => at(moving, f / 7, 54);
+    }), { frames: 50, told: none });
+  }
   // Its own box too, at more pixels than one to the stage's.
   for (const resolution of [1, 3]) {
     scene("filled-" + resolution, stage((root) => {

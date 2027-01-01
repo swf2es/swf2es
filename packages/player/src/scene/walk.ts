@@ -398,7 +398,9 @@ function walkDrawn(
   if (pictures !== null && !view.drawRoot && (mode !== NORMAL || filtering) && !hidden) {
     if ((mode === ERASE || mode === ALPHA || mode >= KERNEL) && !view.scene.inLayer) {
       pictures.opaque = false;
-    } else if (!plane && !o.mask && !slice && !view.inAlphaMask && !inBox) {
+    } else if (
+      !(plane || o.mask || slice || view.inAlphaMask || inBox || view.scene.goesByRect(mode))
+    ) {
       const within = pictures.within;
       const picture = pictures.find(o, view.places, at + 6);
       if (picture) {

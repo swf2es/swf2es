@@ -669,7 +669,11 @@ that instead, on the WebGL view alone.
   lies below it in its layer wherever it is clear itself. On the stage that box is of whole
   stage pixels, and a picture is a few pixels larger than what is drawn in
   it. So neither a part with such a filter or blend nor anything in it has
-  a picture: the walk carries that down (`Pictures.inBox`).
+  a picture: the walk carries that down (`Pictures.inBox`). Nor has an
+  INVERT, SUBTRACT, ERASE or ALPHA in a layer drawn for its blend mode
+  alone, nor what is filtered or blended over one there: its pixels read
+  otherwise than they look under the rectangle of what lies over them
+  (`SceneList.goesByRect`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
   picture, drawn after the frame for the next; what is seen once is only
