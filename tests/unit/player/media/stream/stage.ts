@@ -82,6 +82,7 @@ export class Stage {
         return clock();
       },
       frames: 0,
+      opening: false,
       playRate: 24,
       soundClip: () => null,
       ownMix: () => undefined,
