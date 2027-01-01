@@ -108,7 +108,8 @@ own, neither that order nor its reverse.
 A load that comes to nothing is told to the host's log as well as to the
 SWF (`load-warning.ts`, through Scripting's and Avm1Options' `warn`): one
 that got no answer or a status that is an error, one whose bytes are no SWF
-or image or do not link, and a SWF whose end never came. A SWF often
+or image or do not link, one `Security.disableAVM1Loading` refuses, and a
+SWF whose end never came. A SWF often
 listens for no error, and a browser's console has no line for an answer
 that came whole and is a page of HTML, nor Firefox's for one that failed.
 
@@ -250,6 +251,26 @@ argument counts, whose #1063 names `flash.display::AVM1Movie/call()` as
 Flash's debugger player does. The movie's root is at the depth Flash puts
 it under its Loader, -0xf000 (`getDepth()` -77824), and a root of SWF 10
 or later refuses to move it to another container (#2180).
+
+While `Security.disableAVM1Loading` is true (it is false until a script
+sets it, and may be set back), a `Loader` takes no AVM1 SWF; AS3 SWFs,
+images, the AVM1 movies that play and what those load themselves go on.
+Flash tells such a SWF by its first tag, which here too refuses one whose
+FileAttributes come later, though without the setting it plays as AS3.
+`loadBytes` throws SecurityError #2111 from the call, after the `PROGRESS`
+of none, whose listeners may still change the setting. A `load` of a URL
+hears `OPEN` and that `PROGRESS`, then, in place of the one of the bytes
+that told it an AVM1 SWF, `HTTP_STATUS` and `SECURITY_ERROR`, #2111: the
+setting counts as it is then, the rest is not fetched, and the error comes
+even where a listener of the status loads anew. The `LoaderInfo` has the
+bytes, decompressed, and how many came, and no URL, type, domain or header
+(Flash Player 32's and 11's debug projectors and adl; the
+`disable-avm1-loading` case). Each player has its own setting, a Worker's
+too. Flash lets only a SWF of the main one's domain, or one it allowed,
+set it (#2110); here any may, as `allowDomain` allows every domain. Flash
+gives a part that came the whole file's length of bytes, zeros where none
+came; here the bytes are empty until all have come, as they are in any
+load.
 
 `LocalConnection` uses one native broker (`player/src/localconnection.ts`)
 shared by a player's AS3 and loaded AVM1 movies. A standalone AVM1 player

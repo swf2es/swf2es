@@ -5062,6 +5062,85 @@ function avm1Control(version: number): Uint8Array {
   });
 }
 
+// An AS3 SWF that has AVM1 loads refused (scripts/DisableAvm1Loading.as),
+// each SWF and the image DefineBinaryData bound to a ByteArray class: a movie
+// that plays on through it, a plain one, one compressed, one of SWF 6, which
+// has no FileAttributes, and an ActionScript 3 SWF whose FileAttributes are
+// not its first tag, which Flash takes for an AVM1 one.
+function disableAvm1Loading(compile: Compile): Uint8Array {
+  const movie = (version: number, source: string, attributes: Uint8Array[]) =>
+    w.swf({
+      version,
+      width: 60,
+      height: 40,
+      frameRate: 24,
+      frameCount: 2,
+      tags: [
+        ...attributes,
+        w.doAction([...script(source, version)(flashAssembler()).end().bytes()]),
+        w.showFrame(),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const child = (tags: Uint8Array[]) =>
+    w.swf({
+      width: 100,
+      height: 50,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        ...tags,
+        w.doAbc(
+          compile(
+            "AvmChild",
+            `package { import flash.display.Sprite; public class AvmChild extends Sprite { public function AvmChild() { trace("AvmChild made"); } } }`,
+          ),
+          "AvmChild",
+        ),
+        w.symbolClass([[0, "AvmChild"]]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const plain = movie(8, "this.a = 1;", [w.fileAttributes(false)]);
+  const compressed = new Uint8Array([...plain.subarray(0, 8), ...zlibCompress(plain.subarray(8))]);
+  compressed[0] = 0x43; // C
+  const files: [string, Uint8Array][] = [
+    ["PlayingMovie", movie(8, `trace("the movie plays");`, [w.fileAttributes(false)])],
+    ["Movie", plain],
+    ["CompressedMovie", compressed],
+    ["OldMovie", movie(6, "this.a = 1;", [])],
+    ["LateAttributes", child([w.backgroundColor(0xffffff), w.fileAttributes(true)])],
+    ["Child", child([w.fileAttributes(true)])],
+    ["Picture", readFileSync(new URL("../images/p.png", import.meta.url))],
+  ];
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      ...files.flatMap(([name, bytes], i) => [
+        w.binaryData(i + 1, bytes),
+        w.doAbc(
+          compile(
+            name,
+            `package { import flash.utils.ByteArray; public class ${name} extends ByteArray { public function ${name}() { super(); } } }`,
+          ),
+          name,
+        ),
+      ]),
+      w.doAbc(compile("DisableAvm1Loading"), "DisableAvm1Loading"),
+      w.symbolClass([...files.map(([name], i): [number, string] => [i + 1, name]), [0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // AVM1 SWFs an AS3 one loads (scripts/Avm1Movie.as.template): one of
 // version 8 whose FileAttributes leaves out ActionScript 3, three frames
 // that move a square and add another, and one of version 6 without
@@ -6686,6 +6765,14 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     build: avm1Movie,
     frames: 6,
     capture: [2, 3, 4, 5, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "disable-avm1-loading",
+    build: disableAvm1Loading,
+    frames: 10,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },
