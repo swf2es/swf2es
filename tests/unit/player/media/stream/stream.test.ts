@@ -611,11 +611,11 @@ test("a server that stops sending leaves the stream waiting", async () => {
   assert.equal(stage.awake, true, "more may come");
 });
 
-test("what is no FLV, or never comes, is not found", async () => {
+test("what is no FLV and no MP4, or never comes, is not found", async () => {
   const text = new TextEncoder().encode("<html>The page is not here</html>");
   const file = streamFile({ video: 100 });
   const header = flvHeader();
-  const none = "it is no FLV file";
+  const none = "it is no FLV or MP4 file";
   // What it tells, and why by the host's log, if it does not play.
   const cases: [name: string, result: Partial<FetchResult>, told: string, why?: string][] = [
     ["text", { bytes: text }, "Play.StreamNotFound", none],
@@ -679,11 +679,14 @@ test("what is no FLV, or never comes, is not found", async () => {
   assert.equal(nameless.pass(20).take(), "Play.StreamNotFound");
   assert.equal(nameless.answers.length, 0);
 
-  // Told as soon as three bytes are there, and the rest is not waited for.
+  // Told as soon as eight bytes are there, and the rest is not waited for.
   const early = new Stage();
   early.stream.play("http://example.test/a.flv");
   early.answers[0].open(1000);
-  early.answers[0].data(text.subarray(0, 3));
+  early.answers[0].data(text.subarray(0, 2));
+  early.answers[0].data(text.subarray(2, 7));
+  assert.equal(early.pass(20).take(), "");
+  early.answers[0].data(text.subarray(7, 8));
   assert.equal(early.pass(20).take(), "Play.StreamNotFound");
   assert.equal(early.answers[0].signal.aborted, true);
 });
@@ -718,6 +721,24 @@ test("a file cut inside a tag's body runs dry, and one cut elsewhere ends", asyn
   stage.pass(20);
   await stage.answers[0].fail();
   assert.equal(stage.pass(3000).take(), "start onMetaData full empty");
+});
+
+test("a file cut before its buffer is full tells its script data, and a seek then no more than that", async () => {
+  const file = streamFile({ video: 1000 });
+  for (const to of [99, 0]) {
+    const stage = new Stage();
+    stage.stream.bufferTime = 5;
+    await stage.play(file.subarray(0, file.length - 5));
+    assert.equal(stage.pass(1000).take(), "start onMetaData");
+    assert.deepEqual([stage.stream.time, stage.picture, stage.awake], [0, 0, false]);
+    stage.stream.seek(to);
+    assert.equal(
+      stage.pass(1000).take(),
+      to === 0
+        ? "SeekStart.Notify Seek.Notify onMetaData"
+        : "SeekStart.Notify Seek.InvalidTime stop flush",
+    );
+  }
 });
 
 test("an encrypted tag ends what is read, without a word", async () => {

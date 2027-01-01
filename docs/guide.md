@@ -1036,10 +1036,12 @@ their timeline or play it from FLV files, which stay without it otherwise, as
 the console says too: the player loads it with the first of them alone
 (292 KB, 103 KB compressed).
 
-FLV files in H.264 and AAC need the browser's WebCodecs instead, which it has on
-pages served over https and on localhost alone. Without it, as in Firefox for
-Android, and for AAC in Safari before version 26, such a file plays without its
-pictures or its sound, and the console says so.
+Files in H.264 and AAC, as most MP4s are, need the browser's WebCodecs instead,
+which it has on pages served over https and on localhost alone. Without it, as in
+Firefox for Android, and for AAC in Safari before version 26, such a file plays
+without its pictures or its sound, and the console says so. An MP4 whose index is
+at its end plays once all of it has loaded, as in Flash: one with the index first
+(ffmpeg's `-movflags +faststart`) starts at once.
 
 ## Workers
 

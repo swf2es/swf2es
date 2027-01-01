@@ -1,6 +1,6 @@
 // What a reader of a video file gives, whichever file it reads: FLV
-// (flv.ts) has H.264 and AAC in the same form as MP4, their setup too, so
-// what comes after the readers, a stream's buffer, clock, seeks and
+// (flv.ts) has H.264 and AAC in the same form as MP4 (mp4.ts), their setup
+// too, so what comes after the readers, a stream's buffer, clock, seeks and
 // decoders, is written once, for packets.
 import type { SoundFormat } from "./sound.js";
 
@@ -40,9 +40,9 @@ export interface Timed {
    */
   time: number;
   /**
-   * Where it starts, in bytes from the first one fed: in FLV its tag. A
-   * script that feeds a stream itself is told it for each key frame, to
-   * seek by.
+   * Where it starts, in bytes from the first one fed: in FLV its tag, in an
+   * MP4 its data. A script that feeds a stream itself is told it for each
+   * key frame, to seek by.
    */
   at: number;
 }
@@ -100,4 +100,49 @@ export interface ScriptPacket extends Timed {
   data: Uint8Array;
 }
 
-export type MediaPacket = VideoPacket | SoundPacket | SetupPacket | ScriptPacket;
+/** Names and their values: an object's, or an Array's that has them in place of indexes. */
+export interface Named {
+  kind: "object" | "array";
+  fields: Readonly<Record<string, ClientValue>>;
+}
+
+/** A matrix: a, b, c, d, tx and ty. */
+export interface NamedMatrix {
+  kind: "matrix";
+  numbers: readonly number[];
+}
+
+/** A value for the stream's client, of which each virtual machine makes its own: a list is an Array, bytes a ByteArray. */
+export type ClientValue =
+  | number
+  | string
+  | Uint8Array
+  | readonly ClientValue[]
+  | Named
+  | NamedMatrix;
+
+/**
+ * What a reader tells the stream's client of its own, as an MP4 has no
+ * script data: what an FLV's onMetaData would say is all over its index.
+ */
+export interface InfoPacket extends Timed {
+  type: "info";
+  handler: string;
+  /** Its argument, made once it is told: that of a long file has thousands of objects. */
+  value: () => ClientValue;
+  /** The pictures' size that it tells; null for none. */
+  size: { width: number; height: number } | null;
+}
+
+/** The end of a file without sound: the last picture is shown until then. */
+export interface EndPacket extends Timed {
+  type: "end";
+}
+
+export type MediaPacket =
+  | VideoPacket
+  | SoundPacket
+  | SetupPacket
+  | ScriptPacket
+  | InfoPacket
+  | EndPacket;

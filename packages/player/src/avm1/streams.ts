@@ -2,13 +2,14 @@
 // told to a script, what they sound and show on, and how long they live, as
 // Flash Player 32 has it for ActionScript 1 and 2 (docs/avm1.md,
 // "Streams"). The class is in globals/NetStream.ts.
+import type { ClientValue } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, MovieClip, type VideoObject } from "../display/display.js";
 import type { SoundMix } from "../media/audio.js";
 import { ownersMix, updateMixes } from "../media/sounds.js";
 import type { NetStream, StreamListener } from "../media/stream/stream.js";
 import { Streams } from "../media/stream/streams.js";
-import { Reader } from "./amf.js";
+import { put, Reader } from "./amf.js";
 import type { Avm1 } from "./avm1.js";
 import type { Builtins } from "./builtins.js";
 
@@ -289,6 +290,13 @@ export class Avm1Streams {
           this.script(self, set, version, handler, data);
         }
       },
+      info: (handler, value) => {
+        const self = object.deref();
+        if (self) {
+          this.told = true;
+          this.movie.callback(self, handler, [clientValue(value, set.realm, version)]);
+        }
+      },
       complete() {},
     };
   }
@@ -341,4 +349,50 @@ export class Avm1Streams {
 
     this.movie.callback(self, handler, args);
   }
+}
+
+/**
+ * What a file's index says, as AVM1's objects: pictures are 0 there, there
+ * are no matrices, and an Array of names within another counts them (Flash
+ * Player 32).
+ */
+function clientValue(
+  value: ClientValue,
+  realm: avm1.Realm,
+  version: number,
+  within = false,
+): Value {
+  if (typeof value !== "object") {
+    return value;
+  }
+
+  if (value instanceof Uint8Array) {
+    return 0;
+  }
+
+  if (!("kind" in value)) {
+    const values = value.map((item) => clientValue(item, realm, version, true));
+    const [first] = value;
+    const none = first instanceof Uint8Array || (values.length > 0 && values[0] === undefined);
+    return none ? values[0] : realm.newArray(values, version);
+  }
+
+  if (value.kind === "matrix") {
+    return undefined;
+  }
+
+  const object = value.kind === "array" ? realm.newArray([], version) : realm.newObject(version);
+  const fields = Object.entries(value.fields);
+  for (const [name, field] of fields) {
+    const made = clientValue(field, realm, version, true);
+    if (made !== undefined) {
+      put(object, name, made, version);
+    }
+  }
+
+  if (within && value.kind === "array") {
+    avm1.set(object, "length", fields.length, version);
+  }
+
+  return object;
 }

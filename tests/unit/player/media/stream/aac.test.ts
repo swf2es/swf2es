@@ -148,6 +148,38 @@ test("a decoder that is late holds the time, and goes on where it was after a pa
   assert.equal(packetsOf(device.last)[1], Math.ceil(1000 / PACKET) + 1);
 });
 
+test("a seek past the end ends the decoder, and one back has another", async () => {
+  const kit = new LateCodecs();
+  const { stage, device } = await playing(file(400), kit);
+  await stage.live(300, 10);
+  stage.stream.seek(99);
+  await stage.live(100, 10);
+  assert.match(stage.take(), /Seek.InvalidTime stop flush$/);
+  assert.deepEqual([kit.open, kit.frames, stage.awake], [0, 0, false]);
+
+  stage.stream.seek(1);
+  await stage.live(300, 10);
+  assert.equal(packetsOf(device.last)[1], Math.ceil(1000 / PACKET) + 1);
+});
+
+test("a paused file of sound alone ends with its SWF, and its decoder too", async () => {
+  const kit = new LateCodecs();
+  const { stage } = await playing(
+    flv(
+      [aacTag(0, MONO, 0), ...count(0, 40).map((n) => aacTag(Math.round(n * PACKET), [n]))].map(
+        ({ tag }) => tag,
+      ),
+    ),
+    kit,
+  );
+  await stage.live(300, 10);
+  stage.stream.pause();
+  await stage.live(2000, 10);
+  assert.deepEqual([kit.open, stage.awake], [1, false]);
+  stage.streams.end(null);
+  assert.equal(kit.open, 0);
+});
+
 test("a damaged packet is silence as long, and those after it are heard", async () => {
   const kit = new LateCodecs({ fails: [20, 21, 40] });
   const { stage, device } = await playing(file(60), kit);

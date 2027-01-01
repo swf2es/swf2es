@@ -32,7 +32,7 @@ package
 					shown.draw(video);
 					trace("frame", stream.time, shown.getPixel(8, 8) & 255);
 				});
-			stream.play("/streams/" + loaderInfo.parameters.file);
+			stream.play(loaderInfo.parameters.file);
 		}
 	}
 }
