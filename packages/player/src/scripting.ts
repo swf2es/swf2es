@@ -103,12 +103,7 @@ import {
   WeakTargets,
 } from "./scripting/events.js";
 import { gotoCycle, playFrame, throwUncaught } from "./scripting/frame.js";
-import {
-  frameScriptRegistered,
-  frameScriptTaken,
-  lateGoto,
-  runFrameScripts,
-} from "./scripting/frame-scripts.js";
+import { frameScriptRegistered, lateGoto, runFrameScripts } from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
 import { HostEvents } from "./scripting/host-events.js";
@@ -260,10 +255,24 @@ export class Scripting {
   readonly lateRuns = new Map<MovieClip, number>();
   /** @internal How many late scripts all clips ran in the passes under way (lateRun). */
   lateTotal = 0;
+  /**
+   * The clips off the display list too long for a walk to come to them
+   * (Lifecycle.stopped) that a pass of frame scripts under way took a late
+   * script of: its rounds visit them before the stage, as due before the
+   * goto whose cycle it is, in Flash (`stopped-orphans`).
+   * @internal
+   */
+  readonly woken: MovieClip[] = [];
+  /**
+   * Such clips given a script for their frame outside frame scripts since
+   * the last pass of those, whose rounds visit what holds them after the
+   * stage. Flash does where the stage had a script due first; it seems to
+   * take them before the stage where they were given theirs before that.
+   * @internal
+   */
+  readonly given: MovieClip[] = [];
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
-  /** @internal The frame of each clip a frame script took the frame's script from, cleared the same way. */
-  readonly takenScripts = new Map<MovieClip, number>();
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -285,6 +294,7 @@ export class Scripting {
    * may have it: the characters made for the states of a button being
    * made, then the button while the clips of the state it shows play again
    * (button-states.ts). Those of a button inside another's come after it.
+   * And a clip long off the list, while a goto of its own has its cycle.
    * @internal
    */
   readonly unstated: DisplayObject[] = [];
@@ -1251,13 +1261,8 @@ export class Scripting {
    * were registered, though the clip's frame ran one already (lateScripts);
    * else it runs in the next round, again (`late-scripts`).
    */
-  frameScriptRegistered(clip: MovieClip, frame: number, had: boolean): void {
-    frameScriptRegistered(this, clip, frame, had);
-  }
-
-  /** The script of the frame `clip` is on taken away, which the walk under way goes by still. */
-  frameScriptTaken(clip: MovieClip): void {
-    frameScriptTaken(this, clip);
+  frameScriptRegistered(clip: MovieClip, frame: number, due: boolean): void {
+    frameScriptRegistered(this, clip, frame, due);
   }
 
   /**

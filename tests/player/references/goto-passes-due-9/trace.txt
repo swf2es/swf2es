@@ -1,0 +1,128 @@
+a listener, before, run, none given, 4, 6: sent from 2 [ ] [ ] at 6
+a listener, before, run, none given, 4, 99: sent from 2 [ ] [ ] at 8
+a listener, before, run, none given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, before, run, none given, 8, 99: sent from 2 [ ] [ ] at 8
+a listener, before, run, none given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, before, run, none given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8
+a listener, before, run, none given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a listener, before, run, none given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a listener, before, run, one given, 4, 6: sent from 2 [ ] [ ] at 6
+a listener, before, run, one given, 4, 99: sent from 2 [ ] [ ] at 8
+a listener, before, run, one given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, before, run, one given, 8, 99: sent from 2 [ ] [ ] at 8 script 8 on 8
+a listener, before, run, one given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, before, run, one given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8 script 8 on 8
+a listener, before, run, one given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a listener, before, run, one given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a listener, before, due, none given, 4, 6: sent from 3 [ ] [ ] at 6
+a listener, before, due, none given, 4, 99: sent from 3 [ ] [ ] at 8
+a listener, before, due, none given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, before, due, none given, 8, 99: sent from 3 [ ] [ ] at 8
+a listener, before, due, none given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, before, due, none given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, before, due, none given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a listener, before, due, none given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1
+a listener, before, due, one given, 4, 6: sent from 3 [ ] [ ] at 6
+a listener, before, due, one given, 4, 99: sent from 3 [ ] [ ] at 8
+a listener, before, due, one given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, before, due, one given, 8, 99: sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, before, due, one given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, before, due, one given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, before, due, one given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a listener, before, due, one given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1
+a listener, after, run, none given, 4, 6: sent from 2 [ ] [ ] at 6
+a listener, after, run, none given, 4, 99: sent from 2 [ ] [ ] at 8
+a listener, after, run, none given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, after, run, none given, 8, 99: sent from 2 [ ] [ ] at 8
+a listener, after, run, none given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, after, run, none given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8
+a listener, after, run, none given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a listener, after, run, none given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a listener, after, run, one given, 4, 6: sent from 2 [ ] [ ] at 6
+a listener, after, run, one given, 4, 99: sent from 2 [ ] [ ] at 8
+a listener, after, run, one given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, after, run, one given, 8, 99: sent from 2 [ ] [ ] at 8 script 8 on 8
+a listener, after, run, one given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a listener, after, run, one given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8 script 8 on 8
+a listener, after, run, one given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a listener, after, run, one given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a listener, after, due, none given, 4, 6: sent from 3 [ ] [ ] at 6
+a listener, after, due, none given, 4, 99: sent from 3 [ ] [ ] at 8
+a listener, after, due, none given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, after, due, none given, 8, 99: sent from 3 [ ] [ ] at 8
+a listener, after, due, none given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, after, due, none given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, after, due, none given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a listener, after, due, none given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1
+a listener, after, due, one given, 4, 6: sent from 3 [ ] [ ] at 6
+a listener, after, due, one given, 4, 99: sent from 3 [ ] [ ] at 8
+a listener, after, due, one given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, after, due, one given, 8, 99: sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, after, due, one given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6
+a listener, after, due, one given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8
+a listener, after, due, one given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a listener, after, due, one given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1
+a script, before, run, none given, 4, 6: sent from 2 [ ] [ ] at 6
+a script, before, run, none given, 4, 99: sent from 2 [ ] [ ] at 8
+a script, before, run, none given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a script, before, run, none given, 8, 99: sent from 2 [ ] [ ] at 8
+a script, before, run, none given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a script, before, run, none given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8
+a script, before, run, none given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a script, before, run, none given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a script, before, run, one given, 4, 6: sent from 2 [ ] [ ] at 6
+a script, before, run, one given, 4, 99: sent from 2 [ ] [ ] at 8
+a script, before, run, one given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, before, run, one given, 8, 99: sent from 2 [ ] [ ] at 8 script 8 on 8
+a script, before, run, one given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, before, run, one given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8 script 8 on 8
+a script, before, run, one given, 1, 1: sent from 2 taken off at 1 script 1 on 1 script 1 on 1
+a script, before, run, one given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1 script 1 on 1
+a script, before, due, none given, 4, 6: sent from 3 [ ] [ ] at 6
+a script, before, due, none given, 4, 99: sent from 3 [ ] [ ] at 8
+a script, before, due, none given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a script, before, due, none given, 8, 99: sent from 3 [ ] [ ] at 8
+a script, before, due, none given, all, 6: script 2 on 2 script 3 on 3 sent from 3 [ ] [ ] at 6 script 6 on 6
+a script, before, due, none given, all, 99: script 2 on 2 script 3 on 3 sent from 3 [ ] [ ] at 8
+a script, before, due, none given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a script, before, due, none given, all, 1: script 2 on 2 script 3 on 3 sent from 3 taken off at 1 script 1 on 1
+a script, before, due, one given, 4, 6: sent from 3 [ ] [ ] at 6
+a script, before, due, one given, 4, 99: sent from 3 [ ] [ ] at 8
+a script, before, due, one given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, before, due, one given, 8, 99: sent from 3 [ ] [ ] at 8 script 8 on 8
+a script, before, due, one given, all, 6: script 2 on 2 script 3 on 3 sent from 3 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, before, due, one given, all, 99: script 2 on 2 script 3 on 3 sent from 3 [ ] [ ] at 8 script 8 on 8
+a script, before, due, one given, 1, 1: sent from 3 taken off at 1 script 1 on 1 script 1 on 1
+a script, before, due, one given, all, 1: script 2 on 2 script 3 on 3 sent from 3 taken off at 1 script 1 on 1 script 1 on 1
+a script, after, run, none given, 4, 6: sent from 2 [ ] [ ] at 6
+a script, after, run, none given, 4, 99: sent from 2 [ ] [ ] at 8
+a script, after, run, none given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6
+a script, after, run, none given, 8, 99: sent from 2 [ ] [ ] at 8
+a script, after, run, none given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6
+a script, after, run, none given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8
+a script, after, run, none given, 1, 1: sent from 2 taken off at 1 script 1 on 1
+a script, after, run, none given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1
+a script, after, run, one given, 4, 6: sent from 2 [ ] [ ] at 6
+a script, after, run, one given, 4, 99: sent from 2 [ ] [ ] at 8
+a script, after, run, one given, 6, 6: sent from 2 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, after, run, one given, 8, 99: sent from 2 [ ] [ ] at 8 script 8 on 8
+a script, after, run, one given, all, 6: script 2 on 2 sent from 2 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, after, run, one given, all, 99: script 2 on 2 sent from 2 [ ] [ ] at 8 script 8 on 8
+a script, after, run, one given, 1, 1: sent from 2 taken off at 1 script 1 on 1 script 1 on 1
+a script, after, run, one given, all, 1: script 2 on 2 sent from 2 taken off at 1 script 1 on 1 script 1 on 1
+a script, after, due, none given, 4, 6: sent from 3 [ ] [ ] at 6
+a script, after, due, none given, 4, 99: sent from 3 [ ] [ ] at 8
+a script, after, due, none given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6
+a script, after, due, none given, 8, 99: sent from 3 [ ] [ ] at 8
+a script, after, due, none given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, after, due, none given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8
+a script, after, due, none given, 1, 1: sent from 3 taken off at 1 script 1 on 1
+a script, after, due, none given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1 script 1 on 1
+a script, after, due, one given, 4, 6: sent from 3 [ ] [ ] at 6
+a script, after, due, one given, 4, 99: sent from 3 [ ] [ ] at 8
+a script, after, due, one given, 6, 6: sent from 3 [ ] [ ] at 6 script 6 on 6 script 6 on 6
+a script, after, due, one given, 8, 99: sent from 3 [ ] [ ] at 8 script 8 on 8
+a script, after, due, one given, all, 6: script 2 on 2 sent from 3 [ ] [ ] at 6 script 6 on 6 script 6 on 6 script 6 on 6
+a script, after, due, one given, all, 99: script 2 on 2 sent from 3 [ ] [ ] at 8 script 8 on 8 script 8 on 8
+a script, after, due, one given, 1, 1: sent from 3 taken off at 1 script 1 on 1 script 1 on 1
+a script, after, due, one given, all, 1: script 2 on 2 sent from 3 taken off at 1 script 1 on 1 script 1 on 1 script 1 on 1

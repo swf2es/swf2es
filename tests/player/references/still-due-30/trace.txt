@@ -1,0 +1,128 @@
+taken, past the last, by a listener, before: | | (2 script 8 on 8 8) | | |
+taken, past the last, by a listener, before, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken, past the last, by a listener, after: | | (2 script 8 on 8 8) | | |
+taken, past the last, by a listener, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken, past the last, by a script, before: | | script 2 on 2 (2 8) | | |
+taken, past the last, by a script, before, another sent: | | script 2 on 2 (2 [ ] 8) | | |
+taken, past the last, by a script, after: | | (2 script 8 on 8 8) | | |
+taken, past the last, by a script, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken, on to 6, by a listener, before: | | (2 script 6 on 6 6) | | |
+taken, on to 6, by a listener, before, another sent: | | (2 [ script 4 on 4 ] script 6 on 6 6) | | |
+taken, on to 6, by a listener, after: | | (2 script 6 on 6 6) | | |
+taken, on to 6, by a listener, after, another sent: | | (2 [ script 4 on 4 ] script 6 on 6 6) | | |
+taken, on to 6, by a script, before: | | script 2 on 2 (2 script 6 on 6 6) | | |
+taken, on to 6, by a script, before, another sent: | | script 2 on 2 (2 [ ] script 6 on 6 6) | | |
+taken, on to 6, by a script, after: | | (2 script 6 on 6 6) | | |
+taken, on to 6, by a script, after, another sent: | | (2 [ script 4 on 4 ] script 6 on 6 6) | | |
+taken, by way of 3 past the last, by a listener, before: | | (2 8) | | |
+taken, by way of 3 past the last, by a listener, before, another sent: | | (2 [ ] 8) | | |
+taken, by way of 3 past the last, by a listener, after: | | (2 8) | | |
+taken, by way of 3 past the last, by a listener, after, another sent: | | (2 [ ] 8) | | |
+taken, by way of 3 past the last, by a script, before: | | script 2 on 2 (2 8) | | |
+taken, by way of 3 past the last, by a script, before, another sent: | | script 2 on 2 (2 [ ] 8) | | |
+taken, by way of 3 past the last, by a script, after: | | (2 8) | | |
+taken, by way of 3 past the last, by a script, after, another sent: | | (2 [ ] 8) | | |
+by way of 3 past the last, by a listener, before: | | (2 8) | | |
+by way of 3 past the last, by a listener, before, another sent: | | (2 [ ] 8) | | |
+by way of 3 past the last, by a listener, after: | | (2 8) | | |
+by way of 3 past the last, by a listener, after, another sent: | | (2 [ ] 8) | | |
+by way of 3 past the last, by a script, before: | | script 2 on 2 (2 8) | | |
+by way of 3 past the last, by a script, before, another sent: | | script 2 on 2 (2 [ ] 8) | | |
+by way of 3 past the last, by a script, after: | | (2 8) | | |
+by way of 3 past the last, by a script, after, another sent: | | (2 [ ] 8) | | |
+by way of 3 on to 6, by a listener, before: | | (2 script 6 on 6 6) | | |
+by way of 3 on to 6, by a listener, before, another sent: | | (2 [ ] script 6 on 6 6) | | |
+by way of 3 on to 6, by a listener, after: | | (2 script 6 on 6 6) | | |
+by way of 3 on to 6, by a listener, after, another sent: | | (2 [ ] script 6 on 6 6) | | |
+by way of 3 on to 6, by a script, before: | | script 2 on 2 (2 script 6 on 6 6) | | |
+by way of 3 on to 6, by a script, before, another sent: | | script 2 on 2 (2 [ ] script 6 on 6 6) | | |
+by way of 3 on to 6, by a script, after: | | (2 script 6 on 6 6) | | |
+by way of 3 on to 6, by a script, after, another sent: | | (2 [ ] script 6 on 6 6) | | |
+back to 1, then past the last, by a listener, before: | | (2 8) | | |
+back to 1, then past the last, by a listener, before, another sent: | | (2 [ ] 8) | | |
+back to 1, then past the last, by a listener, after: | | (2 8) | | |
+back to 1, then past the last, by a listener, after, another sent: | | (2 [ ] 8) | | |
+back to 1, then past the last, by a script, before: | | script 2 on 2 (2 8) | | |
+back to 1, then past the last, by a script, before, another sent: | | script 2 on 2 (2 [ ] [ ] 8) | | |
+back to 1, then past the last, by a script, after: | | (2 8) | | |
+back to 1, then past the last, by a script, after, another sent: | | (2 [ ] [ ] 8) | | |
+taken, back to 1, then past the last, by a listener, before: | | (2 8) | | |
+taken, back to 1, then past the last, by a listener, before, another sent: | | (2 [ ] 8) | | |
+taken, back to 1, then past the last, by a listener, after: | | (2 8) | | |
+taken, back to 1, then past the last, by a listener, after, another sent: | | (2 [ ] 8) | | |
+taken, back to 1, then past the last, by a script, before: | | script 2 on 2 (2 8) | | |
+taken, back to 1, then past the last, by a script, before, another sent: | | script 2 on 2 (2 [ ] [ ] 8) | | |
+taken, back to 1, then past the last, by a script, after: | | (2 8) | | |
+taken, back to 1, then past the last, by a script, after, another sent: | | (2 [ ] [ ] 8) | | |
+taken, a frame later past the last, by a listener, before: | | (2 2) | (2 8) | |
+taken, a frame later past the last, by a listener, before, another sent: | | (2 2) | (2 [ ] 8) | |
+taken, a frame later past the last, by a listener, after: | | (2 2) | (2 8) | |
+taken, a frame later past the last, by a listener, after, another sent: | | (2 2) | (2 [ ] 8) | |
+taken, a frame later past the last, by a script, before: | | script 2 on 2 (2 2) | (2 8) | |
+taken, a frame later past the last, by a script, before, another sent: | | script 2 on 2 (2 2) | (2 [ ] 8) | |
+taken, a frame later past the last, by a script, after: | | (2 2) | (2 8) | |
+taken, a frame later past the last, by a script, after, another sent: | | (2 2) | (2 [ ] 8) | |
+taken, played on past the last, by a listener, before: | | (2 2) | (3 8) | |
+taken, played on past the last, by a listener, before, another sent: | | (2 2) | (3 [ ] 8) | |
+taken, played on past the last, by a listener, after: | | (2 2) | (3 8) | |
+taken, played on past the last, by a listener, after, another sent: | | (2 2) | (3 [ ] 8) | |
+taken, played on past the last, by a script, before: | | script 2 on 2 (2 2) | (3 8) | |
+taken, played on past the last, by a script, before, another sent: | | script 2 on 2 (2 2) | (3 [ ] 8) | |
+taken, played on past the last, by a script, after: | | (2 2) | (3 8) | |
+taken, played on past the last, by a script, after, another sent: | | (2 2) | (3 [ ] 8) | |
+taken, a frame later on to 6, by a listener, before: | | (2 2) | (2 script 6 on 6 6) | |
+taken, a frame later on to 6, by a listener, before, another sent: | | (2 2) | (2 [ ] script 6 on 6 6) | |
+taken, a frame later on to 6, by a listener, after: | | (2 2) | (2 script 6 on 6 6) | |
+taken, a frame later on to 6, by a listener, after, another sent: | | (2 2) | (2 [ ] script 6 on 6 6) | |
+taken, a frame later on to 6, by a script, before: | | script 2 on 2 (2 2) | (2 script 6 on 6 6) | |
+taken, a frame later on to 6, by a script, before, another sent: | | script 2 on 2 (2 2) | (2 [ ] script 6 on 6 6) | |
+taken, a frame later on to 6, by a script, after: | | (2 2) | (2 script 6 on 6 6) | |
+taken, a frame later on to 6, by a script, after, another sent: | | (2 2) | (2 [ ] script 6 on 6 6) | |
+taken, a frame later given one, by a listener, before: | | (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a listener, before, another sent: | | (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a listener, after: | | (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a listener, after, another sent: | | (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a script, before: | | script 2 on 2 (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a script, before, another sent: | | script 2 on 2 (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a script, after: | | (2 2) | (2 2) new 2 on 2 | |
+taken, a frame later given one, by a script, after, another sent: | | (2 2) | (2 2) new 2 on 2 | |
+taken and given one, by a listener, before: | | (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a listener, before, another sent: | | (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a listener, after: | | (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a listener, after, another sent: | | (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a script, before: | | script 2 on 2 (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a script, before, another sent: | | script 2 on 2 (2 2) new 2 on 2 | | script 4 on 4 |
+taken and given one, by a script, after: | | (2 2) new 2 on 2 new 2 on 2 | | script 4 on 4 |
+taken and given one, by a script, after, another sent: | | (2 2) new 2 on 2 new 2 on 2 | | script 4 on 4 |
+taken and given one, past the last, by a listener, before: | | (2 script 8 on 8 8) | | |
+taken and given one, past the last, by a listener, before, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken and given one, past the last, by a listener, after: | | (2 script 8 on 8 8) | | |
+taken and given one, past the last, by a listener, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken and given one, past the last, by a script, before: | | script 2 on 2 (2 script 8 on 8 8) | | |
+taken and given one, past the last, by a script, before, another sent: | | script 2 on 2 (2 [ script 4 on 4 ] 8) | | |
+taken and given one, past the last, by a script, after: | | (2 script 8 on 8 8) | | |
+taken and given one, past the last, by a script, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken twice, past the last, by a listener, before: | | (2 script 8 on 8 8) | | |
+taken twice, past the last, by a listener, before, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken twice, past the last, by a listener, after: | | (2 script 8 on 8 8) | | |
+taken twice, past the last, by a listener, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+taken twice, past the last, by a script, before: | | script 2 on 2 (2 script 8 on 8 8) | | |
+taken twice, past the last, by a script, before, another sent: | | script 2 on 2 (2 [ script 4 on 4 ] 8) | | |
+taken twice, past the last, by a script, after: | | (2 script 8 on 8 8) | | |
+taken twice, past the last, by a script, after, another sent: | | (2 [ script 4 on 4 ] 8) | | |
+given one as a frame ends, a frame later past the last, by a listener, before: | | script 2 on 2 (2 2) | (3 script 8 on 8 8) | |
+given one as a frame ends, a frame later past the last, by a listener, before, another sent: | | script 2 on 2 (2 2) | (3 [ script 4 on 4 ] 8) | |
+given one as a frame ends, a frame later past the last, by a listener, after: | | script 2 on 2 (2 2) | (3 script 8 on 8 8) | |
+given one as a frame ends, a frame later past the last, by a listener, after, another sent: | | script 2 on 2 (2 2) | (3 [ script 4 on 4 ] 8) | |
+given one as a frame ends, a frame later past the last, by a script, before: | | script 2 on 2 (2 2) | (3 8) | |
+given one as a frame ends, a frame later past the last, by a script, before, another sent: | | script 2 on 2 (2 2) | (3 [ ] 8) | |
+given one as a frame ends, a frame later past the last, by a script, after: | | script 2 on 2 (2 2) | (3 8) | |
+given one as a frame ends, a frame later past the last, by a script, after, another sent: | | script 2 on 2 (2 2) | (3 [ ] 8) | |
+given one as a frame ends, a frame later on to 6, by a listener, before: | | script 2 on 2 (2 2) | (3 script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a listener, before, another sent: | | script 2 on 2 (2 2) | (3 [ script 4 on 4 ] script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a listener, after: | | script 2 on 2 (2 2) | (3 script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a listener, after, another sent: | | script 2 on 2 (2 2) | (3 [ script 4 on 4 ] script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a script, before: | | script 2 on 2 (2 2) | (3 script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a script, before, another sent: | | script 2 on 2 (2 2) | (3 [ ] script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a script, after: | | script 2 on 2 (2 2) | (3 script 6 on 6 6) | |
+given one as a frame ends, a frame later on to 6, by a script, after, another sent: | | script 2 on 2 (2 2) | (3 [ ] script 6 on 6 6) | |

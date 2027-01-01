@@ -206,11 +206,19 @@ export class MovieClip extends Container {
    * currentFrame once its script ran, so that entering a frame runs its
    * script once; 0 until then, as when the clip moves, though it is back
    * on the frame before its scripts run (`script-again`), and to run it
-   * again (scriptAgain). A round's skipping (scriptWork) relies on it.
+   * again (scriptAgain). A round's skipping (scriptWork) relies on it. It
+   * may stay 0 on a frame without a script, which no round need visit
+   * (markDue).
    */
   scriptedFrame = 0;
-  /** Whether its frame is one a goto set as it takes children off, its script held back (passFrame). */
-  private passing = false;
+  /**
+   * Whether a script was due as it came to its frame, or was till that was
+   * taken away: one is due there too, though the frame have none, as Flash
+   * keeps it due till its turn comes (scriptDue, `still-due`).
+   */
+  private stillDue = false;
+  /** Whether a goto that goes back takes children off, which has no script of its run till it has landed (passFrame). */
+  private rewinding = false;
   /**
    * Whether its frame's script, registered while frame scripts ran and
    * not there as they began, waits for the scripts registered so, which
@@ -367,14 +375,13 @@ export class MovieClip extends Container {
 
   set currentFrame(frame: number) {
     if (frame !== this.frame) {
+      // One with a script due is marked.
+      this.stillDue = this.scriptsDue && this.scriptDue;
       this.frame = frame;
       this.scriptLost = 0;
       this.scriptedFrame = 0;
-      this.passing = false;
       scriptWork.changes++;
-      if (!this.scriptsDue) {
-        markScriptsDue(this);
-      }
+      this.markDue();
 
       // A playing clip of frames still to go to advances, as does an AVM1 clip's tail (`advances`).
       this.mayAdvance();
@@ -389,6 +396,10 @@ export class MovieClip extends Container {
   /** Register `script` for frame `frame`, or, null, take the frame's away. */
   setFrameScript(frame: number, script: avm2.Value | null): void {
     if (script === null || script === undefined) {
+      if (frame === this.frame && this.scriptDue) {
+        this.stillDue = true;
+      }
+
       this.scripts.delete(frame);
     } else {
       if (this.scripts === NO_SCRIPTS) {
@@ -396,16 +407,46 @@ export class MovieClip extends Container {
       }
 
       this.scripts.set(frame, script);
+      if (frame === this.frame && this.scriptedFrame !== frame) {
+        this.markDue();
+      }
     }
 
     scriptWork.changes++;
   }
 
+  /** Whether a frame script is due: no round has been by its frame, which has one, or it is stillDue. */
+  get scriptDue(): boolean {
+    return this.scriptedFrame !== this.frame && (this.stillDue || this.scripts.has(this.frame));
+  }
+
   /** Due again: the next round runs its frame's script, though it ran on this frame. */
   scriptAgain(): void {
+    if (this.rewinding) {
+      return;
+    }
+
     this.scriptedFrame = 0;
     scriptWork.changes++;
-    if (!this.scriptsDue) {
+    this.markDue();
+  }
+
+  /**
+   * Whether a round of frame scripts would do something for it, its frame
+   * not yet scripted: where a script is due (scriptDue), though the frame
+   * have none now, as none is after a round; or where its children are being
+   * made, as a round then keeps the frame for a script to come, or has the
+   * clip lose it (`button-frame-order`). On any other frame without a script
+   * a round would only note that it had been by, which nothing asks of such
+   * a frame, and a script given to it marks the clip then (setFrameScript).
+   */
+  get wantsRound(): boolean {
+    return this.stillDue || this.making || this.scripts.has(this.frame);
+  }
+
+  /** Marked for the rounds of frame scripts, its frame not yet scripted, if it wants one. */
+  private markDue(): void {
+    if (!this.scriptsDue && this.wantsRound) {
       markScriptsDue(this);
     }
   }
@@ -419,6 +460,10 @@ export class MovieClip extends Container {
     if (making !== this.making) {
       this.making = making;
       scriptWork.changes++;
+      // Nothing runs meanwhile where it has none to make.
+      if (making && this.held.length > 0 && this.scriptedFrame !== this.frame) {
+        this.markDue();
+      }
     }
   }
 
@@ -625,15 +670,21 @@ export class MovieClip extends Container {
   }
 
   /**
-   * On `frame` as a goto takes children off there, its script not due yet:
-   * a listener of one of them that sends another clip somewhere runs a
-   * cycle of frame scripts, which finds no script of a frame passed by, and
-   * not the landing frame's before its children are placed (`goto-listeners`).
+   * On `frame` as a goto takes children off there. A listener of one of
+   * them that sends another clip somewhere runs a cycle of frame scripts,
+   * which finds none of a frame passed by due (`goto-listeners`), but where
+   * the clip had one due as it left: that is then the script of the frame it
+   * passes, and none is due after it (`goto-passes-due`). Going back, the
+   * landing frame's waits for its children: Flash has them placed by then,
+   * and runs it in that cycle.
    */
-  private passFrame(frame: number): void {
+  private passFrame(frame: number, rewind: boolean): void {
+    const due = !rewind && this.scriptDue;
     this.currentFrame = frame;
-    this.scriptedFrame = frame;
-    this.passing = true;
+    this.rewinding = rewind;
+    if (!due) {
+      this.scriptedFrame = frame;
+    }
   }
 
   /**
@@ -669,7 +720,6 @@ export class MovieClip extends Container {
     const from = this.past ? count : this.currentFrame;
     const rewind = target < from;
     const avm1 = this.library.avm1;
-    const due = this.scriptedFrame !== this.currentFrame;
 
     // A goto past the last frame reads its definitions without queueing its frame actions (adl).
     if (target !== from) {
@@ -704,7 +754,7 @@ export class MovieClip extends Container {
           // the one it is in, as if played there (`playhead-events`).
           if (!rewind) {
             if (!avm1) {
-              this.passFrame(f - 1);
+              this.passFrame(f - 1, false);
             }
 
             this.removeAtDepth(store.args[c]);
@@ -785,7 +835,7 @@ export class MovieClip extends Container {
       // It is on the frame already as what goes is told REMOVED, where going forward it still is
       // on the one before.
       if (!avm1) {
-        this.passFrame(target);
+        this.passFrame(target, true);
       }
 
       for (const child of [...this.children]) {
@@ -832,13 +882,15 @@ export class MovieClip extends Container {
     }
 
     // On the frame before its children are made: one constructed now sees it there, as in Flash.
+    const due = this.scriptDue;
     this.currentFrame = Math.min(target, last);
-    if (this.passing) {
-      this.passing = false;
+    if (this.rewinding) {
+      this.rewinding = false;
       this.scriptAgain();
     }
 
-    // Past its last frame it has none to run a script of, but where one was due already the last's.
+    // Past its last frame it has none to run a script of, but where a script was due already, not
+    // only a frame without one entered, the last's (`past-unscripted`).
     this.past = !avm1 && frame > last;
     if (this.past && !due) {
       this.scriptedFrame = this.currentFrame;

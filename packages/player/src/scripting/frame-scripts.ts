@@ -21,6 +21,7 @@ import {
 import type { Scripting } from "../scripting.js";
 import { constructWaiting } from "./construct.js";
 import { landGoto } from "./frame.js";
+import { topOf } from "./lifecycle.js";
 
 /**
  * Run the frame scripts of the clips that entered a frame with one since
@@ -54,6 +55,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
   }
 
   let ended = -1;
+  const woken = s.woken.length;
   takeLateScripts(s);
   const depth = s.scriptDepth++;
   const queue = s.scriptQueues[depth] ?? [];
@@ -80,6 +82,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
     }
   } finally {
     s.scriptDepth--;
+    s.woken.length = woken;
     // A frame lost while its clip made a button is lost for the frame's scripts alone.
     if (s.scriptDepth === 0) {
       for (const o of s.lostScripts) {
@@ -87,7 +90,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
       }
 
       s.lostScripts.length = 0;
-      s.takenScripts.clear();
+      s.given.length = 0;
       s.lateRuns.clear();
       s.lateTotal = 0;
     }
@@ -147,7 +150,12 @@ function frameScriptRound(
       return;
     }
 
-    for (let jumps = 0; jumps < 64 && o.scriptedFrame !== o.currentFrame && !stopped(); jumps++) {
+    // Nor one its own script gives it for the frame it is on (`own-script-again`).
+    for (
+      let jumps = 0;
+      jumps < 64 && o.scriptedFrame !== o.currentFrame && !o.scriptHeld && !stopped();
+      jumps++
+    ) {
       o.scriptedFrame = o.currentFrame;
       s.framesMarked++;
       if (!o.frameScripts.has(o.currentFrame)) {
@@ -244,14 +252,14 @@ function runClipScript(s: Scripting, o: MovieClip): void {
  * A script registered for the frame a clip is on: while frame scripts
  * run, it runs after the walk of their round, in the order such scripts
  * were registered, though the clip's frame ran one already (lateScripts);
- * else it runs in the next round, again (`late-scripts`). `had`: the frame
- * had a script already.
+ * else it runs in the next round, again (`late-scripts`). `due`: the clip
+ * had one due already (MovieClip.scriptDue).
  */
 export function frameScriptRegistered(
   s: Scripting,
   clip: MovieClip,
   frame: number,
-  had: boolean,
+  due: boolean,
 ): void {
   // One of no ShowFrame is on no frame.
   if (frame !== clip.currentFrame || clip.lastPlayed === 0 || !clip.object) {
@@ -260,6 +268,10 @@ export function frameScriptRegistered(
 
   if (s.scriptDepth === 0) {
     clip.scriptAgain();
+    if (s.lifecycle.stopped(clip)) {
+      s.given.push(clip);
+    }
+
     return;
   }
 
@@ -267,21 +279,15 @@ export function frameScriptRegistered(
     return;
   }
 
-  // A clip due with no script as the walk began runs none in it; one a frame script
-  // took the script from since runs the new one.
-  if (!had && clip.scriptedFrame !== frame && s.takenScripts.get(clip) !== frame) {
+  // Due whether the walk has been by it or not, as a goto of its may find it (passFrame), but not
+  // in the walk: that runs a new one only where the clip had one due.
+  if (!due) {
     clip.scriptHeld = true;
+    clip.scriptAgain();
   }
 
   s.lateScripts.push(clip);
   scriptWork.changes++;
-}
-
-/** The script of the frame a clip is on taken away: while frame scripts run, the walk goes by it still. */
-export function frameScriptTaken(s: Scripting, clip: MovieClip): void {
-  if (s.scriptDepth > 0) {
-    s.takenScripts.set(clip, clip.currentFrame);
-  }
 }
 
 /**
@@ -305,7 +311,7 @@ export function lateGoto(s: Scripting, clip: MovieClip, frame: number): void {
     return;
   }
 
-  if (clip.scriptedFrame === clip.currentFrame || !clip.frameScripts.has(clip.currentFrame)) {
+  if (!clip.scriptDue) {
     clip.scriptHeld = true;
   }
 
@@ -356,6 +362,10 @@ function takeLateScripts(s: Scripting): void {
     if (lateRun(s, o) && !held) {
       o.scriptAgain();
     }
+
+    if (s.lifecycle.stopped(o)) {
+      s.woken.push(o);
+    }
   }
 
   s.lateScripts.length = 0;
@@ -399,9 +409,11 @@ function pruning(s: Scripting): boolean {
 
 /**
  * The clips a round visits, in its order, into `queue`, from the orphans,
- * newest first, `root`, what scripts made, and what buttons being made or
- * shown have for their states (Scripting.unstated): every one with an AS3
- * object. `peeked` makes it change nothing (scriptChildren). The count.
+ * newest first, those stopped with a late script (Scripting.woken), `root`,
+ * what scripts made, what holds those stopped that a listener gave a script
+ * (Scripting.given), and what buttons being made or shown have for their
+ * states (Scripting.unstated): every one with an AS3 object. `peeked` makes
+ * it change nothing (scriptChildren). The count.
  */
 function queueAll(
   s: Scripting,
@@ -441,12 +453,16 @@ function queueAll(
     }
   };
   s.lifecycle.eachOrphanRoot(visit);
+  for (let i = 0; i < s.woken.length; i++) {
+    visit(s.woken[i]);
+  }
 
   visit(root);
   for (const display of s.lifecycle.fresh) {
     visit(display);
   }
 
+  visitGiven(s, visit);
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
   }
@@ -454,12 +470,32 @@ function queueAll(
   return count;
 }
 
+/** Visit what holds the clips of Scripting.given, each once, however many of them it holds. */
+function visitGiven(s: Scripting, visit: (o: DisplayObject) => void): void {
+  if (s.given.length === 0) {
+    return;
+  }
+
+  const tops = new Set<DisplayObject>();
+  for (let i = 0; i < s.given.length; i++) {
+    tops.add(topOf(s.given[i]));
+  }
+
+  for (const top of tops) {
+    visit(top);
+  }
+}
+
 /**
- * The clips of queueAll's order that are due as it walks: what is marked
- * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
- * with all it holds. What it walks keeps its mark only with such a clip at
- * or under it, as their scripts are yet to run, and a round inside this
- * one's must find them. `peeked` as queueAll's.
+ * The clips of queueAll's order that have a script to run as it walks: what
+ * is marked alone walked (DisplayObject.scriptsDue), a clip not marked
+ * passed by with all it holds, though it be on a frame without a script
+ * that no round has been by (MovieClip.wantsRound). One still due on such a
+ * frame is due no longer from then on, not from its turn, as Flash has it
+ * (`still-due`). What it walks keeps its mark only with a script to run at
+ * or under it, as those are yet to run, and a round inside this one's must
+ * find them: a clip that plays on after a frame with a script is not walked
+ * again till the next. `peeked` as queueAll's.
  */
 function queueDue(
   s: Scripting,
@@ -468,14 +504,24 @@ function queueDue(
   peeked: Set<DisplayObject> | null,
 ): number {
   let count = 0;
-  // A clip's own, before what it holds, as queueAll has them: whether it is due.
+  // A clip's own, before what it holds, as queueAll has them: whether a round inside this one's is
+  // to find it too.
   const clip = (o: MovieClip) => {
-    const due = o.scriptedFrame !== o.currentFrame;
-    if (due && o.object) {
+    if (o.scriptedFrame === o.currentFrame) {
+      return false;
+    }
+
+    if (!o.frameScripts.has(o.currentFrame) && !o.makingChildren) {
+      o.scriptedFrame = o.currentFrame;
+      s.framesMarked++;
+      return false;
+    }
+
+    if (o.object) {
       queue[count++] = o;
     }
 
-    return due;
+    return true;
   };
   // Whether a clip at or under `o` is due, walked if marked.
   const visit = (o: DisplayObject): boolean => {
@@ -534,11 +580,16 @@ function queueDue(
     }
   }, true);
 
+  for (let i = 0; i < s.woken.length; i++) {
+    visit(s.woken[i]);
+  }
+
   visit(root);
   for (const display of s.lifecycle.fresh) {
     visit(display);
   }
 
+  visitGiven(s, visit);
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
   }
@@ -548,11 +599,12 @@ function queueDue(
 
 /**
  * The checked build's round: queueDue's queue, which must be queueAll's
- * but for the clips not due as they walk, and that queue run, each of
- * those left out shown to have no script to run in its turn, so that the
- * round is the one a walk of all would be. queueDue walks first, settling
- * the marks as the unchecked round does, before queueAll's walk, which
- * reads none.
+ * but for the clips with no script due (MovieClip.scriptDue) whose children
+ * are not being made, and that queue run, each of those left out shown to
+ * have no script to run in its turn: so the scripts the round runs are those
+ * a walk of all would, in its order. queueDue walks first, settling the
+ * marks as the unchecked round does, before queueAll's walk, which reads
+ * none.
  */
 function checkedRound(
   s: Scripting,
@@ -578,14 +630,17 @@ function checkedRound(
   let j = 0;
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    kept[i] = o.scriptedFrame !== o.currentFrame;
-    if (kept[i] && queue[j++] !== o) {
-      throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
+    const due = o.scriptedFrame !== o.currentFrame;
+    kept[i] = due && j < count && queue[j] === o;
+    if (kept[i]) {
+      j++;
+    } else if (o.scriptDue || (due && o.makingChildren)) {
+      throw new Error(`a round of frame scripts left out a clip due at ${j}`);
     }
   }
 
   if (j !== count) {
-    throw new Error(`a round of frame scripts walked ${count} clips due, not ${j}`);
+    throw new Error(`a round of frame scripts walked ${count} clips due out of order at ${j}`);
   }
 
   queue.fill(null, 0, count);
