@@ -539,9 +539,9 @@ function gradient(
 const matrix = new Int32Array(MATRIX_INTS);
 
 /**
- * A colour matrix over its box (filters.ts), the whole layer where its
- * record has none, its rows starting and ending as far past it as the
- * layer was cut.
+ * A colour matrix over its box (filters.ts) in the screen's pixels, the
+ * whole layer where its record has none, its rows starting and ending as
+ * far past it as the layer was cut.
  */
 function colorMatrix(
   plan: FilterPlan,
@@ -557,18 +557,14 @@ function colorMatrix(
   const boxed = end - at >= 24;
   const out = plan.slot(width, height);
   plan.pass(MATRIX_PASS, input, width, height, out, width, height);
-  const left = boxed ? v[at + 20] : 0;
-  const right = width / plan.resolution - (boxed ? v[at + 22] : 0);
-  plan.uniform(
-    "uBox",
-    4,
-    left,
-    boxed ? v[at + 21] : 0,
-    right,
-    height / plan.resolution - (boxed ? v[at + 23] : 0),
-  );
-  const column = pixelEdge(left - cutLeft);
-  matrixInts(v, at, column, pixelEdge(right + cutRight) - column, matrix);
+  const res = plan.resolution;
+  const left = boxed ? pixelEdge(v[at + 20] * res) : 0;
+  const top = boxed ? pixelEdge(v[at + 21] * res) : 0;
+  const right = boxed ? pixelEdge(width - v[at + 22] * res) : width;
+  const bottom = boxed ? pixelEdge(height - v[at + 23] * res) : height;
+  plan.uniform("uBox", 4, left, top, right, bottom);
+  const column = left - cutLeft;
+  matrixInts(v, at, column, right + cutRight - column, matrix);
   plan.uniformInts("uMatrix", matrix, 0, MATRIX_INTS);
   plan.uniformFrom("uFloats", VEC4S, v, at, 20);
   return out;
