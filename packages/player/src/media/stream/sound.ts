@@ -113,7 +113,7 @@ export class StreamSound implements Arriving {
     private readonly live: boolean,
     private readonly own: () => SoundMix,
     codecs: MediaCodecs | null,
-    warn: (reason: string) => void,
+    private readonly warn: (reason: string) => void,
   ) {
     const failed = (reason: string) => {
       this.silence();
@@ -316,7 +316,11 @@ export class StreamSound implements Arriving {
   /** One frame of AAC, whose setup data says how long it is; without that, or empty, it has no sound. */
   private takeAac({ time, data }: SoundPacket, setup: Uint8Array | null): void {
     if (setup && setup !== this.setup?.data) {
-      this.setup = { data: setup, format: aacFormat(setup) };
+      const format = aacFormat(setup);
+      this.setup = { data: setup, format };
+      if (!format && setup.length > 0 && this.h.audio) {
+        this.warn("the rate or the channels in its setup data are not supported");
+      }
     }
 
     const { format } = this.setup ?? {};

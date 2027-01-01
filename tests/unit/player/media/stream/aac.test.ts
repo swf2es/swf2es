@@ -276,6 +276,32 @@ test("where nothing decodes AAC it is silent as long, and told once", async () =
   assert.deepEqual([silent.stream.time.toFixed(2), silent.warnings], ["1.00", []]);
 });
 
+test("a rate or channels that AAC does not have leave it silent, which is told once", async () => {
+  // 1 Hz, and a layout of channels that means nothing.
+  for (const setup of [
+    [0x17, 0x80, 0x00, 0x00, 0x88],
+    [0x12, 0x40],
+  ]) {
+    const kit = new LateCodecs();
+    const { stage } = await playing(file(60, { setup }), kit);
+    await stage.live(3000, 10);
+    assert.equal(stage.picture, 12);
+    assert.match(stage.take(), /stop complete empty$/);
+    stage.stream.seek(0);
+    await stage.live(500, 10);
+    assert.deepEqual(stage.warnings, [
+      "swf2es: a NetStream's file is in AAC, and its sound is not heard: the rate or the channels in its setup data are not supported",
+    ]);
+    assert.deepEqual(kit.configured, []);
+
+    // Without a device nothing is to be heard, and no word of it.
+    const silent = new Stage({ codecs: kit.codecs });
+    await silent.play(file(60, { setup }));
+    await silent.step(500);
+    assert.deepEqual(silent.warnings, []);
+  }
+});
+
 test("a rate that no decoder takes does not lead the time", async () => {
   // It says 12 kHz, at which each packet would last almost four times as long.
   const wrong = [0x14, 0x88];
