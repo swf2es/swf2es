@@ -108,7 +108,8 @@ const moduleCache = precompiledModules("/movie.swf2es/manifest.json");
 ```
 
 `dist/thread/` holds copies of the modules a Web Worker loads, which
-resolve without the page's import map.
+resolve without the page's import map. webpack, Rspack and Vite bundle them
+from there by themselves.
 
 Microphone capture uses a separate `capture-worklet.js` module beside the host.
 Serve it with the other host files; the browser distribution includes it.

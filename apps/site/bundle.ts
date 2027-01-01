@@ -85,7 +85,10 @@ export async function bundlePlayground(
       output: { path: out, filename: "[name].js", publicPath: "" },
       plugins: [
         new rspack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
-        new rspack.IgnorePlugin({ resourceRegExp: /thread\/player-hosts\/web-[a-z-]+\.js$/ }),
+        // The workers' scripts, which it starts none of, and where codegen.wasm is, which it is given.
+        new rspack.IgnorePlugin({
+          resourceRegExp: /thread\/player-hosts\/web-[a-z-]+\.js$|^@swf2es\/codegen\/url$/,
+        }),
       ],
       devtool: false,
       performance: { hints: false },
