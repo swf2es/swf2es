@@ -12,6 +12,17 @@ export interface Decoded {
   close(): void;
 }
 
+/** The most pixels either way that a frame is stretched to, as many as an embedded video's may have. */
+const LARGEST = 4096;
+
+/** The size `frame` is shown at: its pixels' shape has a part in it, as in Flash, but not where that makes a giant of it. */
+function shownSize(frame: VideoFrame): { width: number; height: number } {
+  const { displayWidth: width, displayHeight: height, visibleRect } = frame;
+  const own = visibleRect ?? { width, height };
+  const most = Math.max(LARGEST, own.width, own.height);
+  return Math.max(width, height) > most ? own : { width, height };
+}
+
 /** Whether a frame can be drawn on the CPU at once, as a page's can: else its pixels are copied as it comes. */
 export const drawsFrames = (): boolean => typeof OffscreenCanvas !== "undefined";
 
@@ -20,10 +31,18 @@ export class FramePictures {
   /** Where frames are read, made as a script first draws one. */
   private reader: OffscreenCanvasRenderingContext2D | null = null;
 
-  /** `frame` with the size it is shown at, which its pixels' shape has a part in, as in Flash. */
+  /** `frame` with the size it is shown at; where that is not what the GPU would make of it, a copy. */
   of(frame: VideoFrame): Decoded {
-    const { displayWidth: width, displayHeight: height } = frame;
+    const { width, height } = shownSize(frame);
     const still = () => canvasPicture(drawn(null, frame, width, height));
+    if (width !== frame.displayWidth || height !== frame.displayHeight) {
+      try {
+        return { picture: still(), still: () => null, close: () => {} };
+      } finally {
+        frame.close();
+      }
+    }
+
     return {
       picture: {
         width,
@@ -93,8 +112,8 @@ export async function copied(frame: VideoFrame): Promise<Decoded> {
     };
     const pixels = new Uint8Array(width * height * 4);
     await frame.copyTo(pixels, { format: "RGBA" });
-    const { displayWidth, displayHeight } = frame;
-    const picture = stretched({ width, height, pixels }, displayWidth, displayHeight);
+    const shown = shownSize(frame);
+    const picture = stretched({ width, height, pixels }, shown.width, shown.height);
     return { picture, still: () => null, close: () => {} };
   } finally {
     frame.close();

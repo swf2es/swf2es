@@ -218,12 +218,14 @@ export class Pictures {
     const { lent } = this;
     if (lent) {
       this.lent = null;
-      const still = lent.still();
-      if (still) {
-        this.source.replace(still);
+      try {
+        const still = lent.still();
+        if (still) {
+          this.source.replace(still);
+        }
+      } finally {
+        lent.close();
       }
-
-      lent.close();
     }
   }
 

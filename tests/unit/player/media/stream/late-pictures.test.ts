@@ -325,6 +325,29 @@ test("pixels that are not square are as wide as they are shown", async () => {
   assert.ok(stage.picture > 0);
 });
 
+test("a shape of the pixels that makes giants of them does not count", async () => {
+  for (const canvas of [undefined, Canvas]) {
+    for (const [shown, width] of [
+      [4096, 4096],
+      [5000, 16],
+    ]) {
+      page.OffscreenCanvas = canvas;
+      const kit = new LateCodecs();
+      const stage = new Stage({ codecs: kit.codecs, live: true });
+      await stage.play(file(setup(0, 16, 16, shown), ...pictures(20)));
+      await stage.live(300);
+      const { picture } = stage.stream.source;
+      assert.deepEqual([picture?.width, picture?.height], [width, 16]);
+      // The GPU would take the frame itself as wide as it says.
+      const copy = !!picture && "image" in picture && (picture.image as object) instanceof Canvas;
+      assert.equal(copy, canvas !== undefined && width !== shown);
+      stage.stream.close();
+      await stage.live(40);
+      assert.equal(kit.frames, 0);
+    }
+  }
+});
+
 test("a frame that ends the decoder is the hardware's fault perhaps, else it is left out, as Flash does", async () => {
   const kit = new LateCodecs({ fails: [4] });
   const stage = new Stage({ codecs: kit.codecs });
@@ -634,4 +657,21 @@ test("in a page the picture shown is the decoder's own until the stream stands s
   await stage.live(300);
   stage.stream.dispose();
   assert.deepEqual([source.picture, kit.frames], [null, 0]);
+});
+
+test("a picture that cannot be copied is given back all the same", async () => {
+  const kit = new LateCodecs();
+  page.OffscreenCanvas = class {
+    getContext() {
+      return null;
+    }
+  };
+  const stage = new Stage({ codecs: kit.codecs, live: true });
+  await stage.play(file(setup(), ...pictures(20)));
+  await stage.live(300);
+  await settled(10);
+  const { frames } = kit;
+  stage.stream.pause();
+  assert.throws(() => stage.pass(20), /2D canvas/);
+  assert.equal(kit.frames, frames - 1);
 });
