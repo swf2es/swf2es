@@ -681,8 +681,10 @@ that instead, on the WebGL view alone.
   transform's stretch alone (the root of its square), up to a fifth
   larger, and turned as it is shown, smoothed, its hairlines as wide as
   the screen's: a filter that looks the same turned (a blur or a glow as
-  wide as high, a colour matrix) then looks so on a slanted part too
-  (`scene/picture-draw.ts`).
+  wide as high, a colour matrix that leaves clear pixels clear) then looks
+  so on a slanted part too (`scene/picture-draw.ts`). Either is filtered
+  as on the stage, where a glow grows a part by a pixel more than in a
+  draw into a bitmap.
 - **How it is shown.** As a quad of the fill program, in the runs of the
   fills beside it, in the object's colour. On an opaque stage ADD goes in
   the same run, and MULTIPLY and SCREEN take a run of their own

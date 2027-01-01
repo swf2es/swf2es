@@ -327,6 +327,7 @@ function walkDrawn(
           d * toPixels,
           view.target.scale / (view.target.filterPixel ?? 1),
           bitmap !== null,
+          view.picturing !== 0,
         );
   if (filtering && !view.webgl && !view.drawRoot) {
     filtering = view.filterLayers.forCpuStage(o, filtering, view.target, view.backend.textureLimit);

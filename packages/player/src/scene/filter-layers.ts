@@ -365,7 +365,9 @@ export class FilterLayers {
    * where it has none drawn. a, b, c and d are its transform to the target
    * in stage pixels, and `resolution` the pixels its layers are cut to a
    * stage pixel, which where its edges land goes by (bitmapEdges). `boxed`
-   * where its layer covers its bitmap as it is (SceneList.boxes).
+   * where its layer covers its bitmap as it is (SceneList.boxes). `drawing`
+   * where it is drawn apart from the stage, which grows it as a draw for
+   * BitmapData does, or, `picturing`, as the stage would (Pictures).
    */
   filterPlan(
     o: DisplayObject,
@@ -378,6 +380,7 @@ export class FilterLayers {
     d = 1,
     resolution = 1,
     boxed = false,
+    picturing = false,
   ): FilterPlan | null {
     const records = o.filters;
     const units = unitsOf(filterUnits, scale);
@@ -398,11 +401,11 @@ export class FilterLayers {
         kept.units === units &&
         kept.texels === texels &&
         sameEdges(kept.edges, edges) &&
-        !kept.plan?.differsInDraws &&
+        (picturing || !kept.plan?.differsInDraws) &&
         (kept.records === records || sameFilterRecords(records, kept.records))
         ? kept.plan
         : planFilters(records, units, Number.POSITIVE_INFINITY, kept?.plan ?? null, {
-            drawing: true,
+            drawing: !picturing,
             edges,
             boxed,
             texels,
@@ -537,7 +540,7 @@ export class FilterLayers {
     ];
     const kept = drawing ? undefined : this.filterPlans.get(o);
     const planned = planFilters(o.filters, units, Number.POSITIVE_INFINITY, kept?.capped ?? plan, {
-      drawing,
+      drawing: plan.drawing,
       edges: plan.edges,
       boxed: plan.boxed,
       texels: plan.texels,
@@ -626,7 +629,7 @@ export class FilterLayers {
     // A draw for BitmapData's own plan, at its own units, which the stage's kept plan is not at.
     if (drawing) {
       const { edges, boxed, texels } = plan;
-      const planFor = { drawing: true, edges, boxed, texels };
+      const planFor = { drawing: plan.drawing, edges, boxed, texels };
       return planFilters(o.filters, unitsOf(filterUnits, scale), cap, plan, planFor) ?? plan;
     }
 

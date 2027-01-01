@@ -264,7 +264,8 @@ function value(v: unknown): void {
 function turns(f: Filter): boolean {
   switch (f.kind) {
     case "colorMatrix":
-      return true;
+      // An alpha offset fills the object's bitmap, which is upright however it is turned.
+      return !(f.matrix[19] > 0);
     case "blur":
     case "glow":
       return f.blurX === f.blurY;

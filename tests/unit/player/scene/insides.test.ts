@@ -178,17 +178,24 @@ test("what no number tells of, or no picture shows turned, is said to be in it",
   p.trim.mask = null;
   p.clip.filters = [{ ...filterDefaults("dropShadow"), distance: 4 }];
   assert.equal(insideOf(p.root, 2, false).holds, UNTURNED);
+  // An alpha offset fills the upright bitmap of what it filters; a colour's does not.
+  const offset = (at: number) => {
+    const matrix = filterDefaults("colorMatrix").matrix.map((n, i) => (i === at ? 64 : n));
+    p.clip.filters = [{ ...filterDefaults("colorMatrix"), matrix }];
+    return insideOf(p.root, 2 + at, false).holds;
+  };
+  assert.deepEqual([offset(4), offset(19)], [0, UNTURNED]);
   p.clip.filters = [];
   // Text of embedded outlines; any other is made for the screen's pixels.
   const text = new TextObject(null);
   text.embedFonts = true;
   p.clip.addChildAt(text, 0);
-  assert.equal(insideOf(p.root, 3, false).holds, TEXT);
+  assert.equal(insideOf(p.root, 30, false).holds, TEXT);
   text.antiAliasType = "advanced";
-  assert.equal(insideOf(p.root, 4, false).holds, UNTOLD);
+  assert.equal(insideOf(p.root, 31, false).holds, UNTOLD);
   text.antiAliasType = "normal";
   text.embedFonts = false;
-  assert.equal(insideOf(p.root, 5, false).holds, UNTOLD);
+  assert.equal(insideOf(p.root, 32, false).holds, UNTOLD);
 });
 
 test("drawings that go by the stage's axes or its corner say so, a script's and a SWF's", () => {

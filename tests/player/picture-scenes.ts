@@ -533,6 +533,26 @@ const { value, exception } = await withPage(
     return (f) => turned(p, 60, 20, 0.3 + f / 40, 1.01);
   }), { frames: 40, over: 255, light: 0.04, told: some });
 
+  // An alpha offset fills the bitmap of what it filters, which a glow or a shadow before it grows by
+  // a pixel more on the stage than in a draw into a bitmap, and which is upright whatever is in it.
+  const offset = () => {
+    const f = filterDefaults("colorMatrix");
+    return { ...f, matrix: f.matrix.map((n, i) => (i === 19 ? 128 : n)) };
+  };
+  const square = () => box(shape(character([0xffd04020, 0, 0, 24, 24])));
+  scene("filled", stage((root) => {
+    const shadow = { ...filterDefaults("dropShadow"), blurX: 4, blurY: 4 };
+    put(root, at(filtered(square(), glow({ blurX: 4, blurY: 4 }), offset()), 20, 40),
+      at(filtered(square(), shadow, offset()), 80, 40));
+  }), { frames: 50, told: some });
+  scene("filled-turned", stage((root) => {
+    const p = filtered(square(), offset());
+    put(root, p);
+    return (f) => turned(p, 60, 40, ((f >> 1) % 6) / 5);
+    // A pixel a corner only touches is a sixteenth covered or not at all, by where its samples lie,
+    // which the offset makes half opaque.
+  }), { frames: 60, over: 24, allow: 64, told: some });
+
   // Another view of the same list clears the flags this one's numbers follow.
   scene("two-views", (view) => {
     const other = make(false, {});
