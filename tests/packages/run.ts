@@ -9,7 +9,8 @@
 // ships. The browser build, swf2es, has the
 // files a CDN serves, and installs alone with nothing else. The desktop
 // app's tarball is checked too, but not installed: it needs Electron, which
-// is not theirs to give. Run after `pnpm build`; it builds nothing.
+// is not theirs to give. Last, a page that imports @swf2es/web plays in the
+// bundlers (bundlers.ts). Run after `pnpm build`; it builds nothing of ours.
 //
 //   node tests/packages/run.ts
 import assert from "node:assert/strict";
@@ -32,6 +33,7 @@ import { promisify } from "node:util";
 import { PUBLIC_PACKAGES, spdx } from "../../tools/notices.ts";
 import * as w from "../swf-writer.ts";
 import { abc, tables, u30 } from "../unit/codegen/abc-builder.ts";
+import { bundlerTests } from "./bundlers.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -480,3 +482,5 @@ test("swf2es has the files a CDN serves, and installs alone with nothing else", 
   const modules = readdirSync(join(alone, "node_modules")).filter((n) => !n.startsWith("."));
   assert.deepEqual(modules, ["swf2es"]);
 });
+
+bundlerTests(project, helloSwf);

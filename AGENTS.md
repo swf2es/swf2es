@@ -184,7 +184,9 @@ node packages/cli/dist/main.js help [command]   # the commands, or one's options
 node tests/packages/run.ts    # the packages as npm gets them: packed by pnpm, their tarballs' licences,
                               # notices, READMEs and files checked, installed offline into an empty
                               # project, every export imported, the command run, the browser build
-                              # installed alone with no dependencies (part of pnpm test)
+                              # installed alone with no dependencies, and @swf2es/web bundled by
+                              # Rspack and Vite as they come and played in Chrome (part of pnpm test);
+                              # SWF2ES_WEBPACK names a webpack package's folder to bundle with it too
 node tools/notices.ts [--update]   # each package's LICENSE, LICENSE.third-party and `license`, which
                               # a unit test holds to what its files' headers say came from elsewhere
 node tools/avmplus-libraries.ts [--update]   # avmplus' builtin.abc and shell_toplevel.abc embedded
