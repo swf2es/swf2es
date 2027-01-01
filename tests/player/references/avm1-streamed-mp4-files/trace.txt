@@ -1,0 +1,37 @@
+all
+Play.Start status
+onMetaData Array1{0=Array0{aacaot=number 2, audiochannels=number 1, audiocodecid=string mp4a, audiosamplerate=number 22050, avclevel=number 30, avcprofile=number 77, duration=number 3.06503401360544, height=number 48, moovposition=number 64, seekpoints=Array3{0=Object{offset=number 2283, time=number 0}, 1=Object{offset=number 48777, time=number 0.334}, 2=Object{offset=number 95208, time=number 0.667}}, tags=Array8{auth-fsn=string Tekijä, covr=number 0, cpil=number 1, titl-fsn=string Nimi, tmpo=number 120, trkn=Array2{0=number 3, 1=number 9}, ©ART=string An artist, ©nam=string A title}, trackinfo=Array4{0=Object{language=string und, length=number 24024, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 30000}, 1=Object{language=string fin, length=number 67584, sampledescription=Array1{0=Object{sampletype=string mp4a}}, timescale=number 22050}, 2=Object{language=string und, length=number 900, sampledescription=Array1{0=Object{backgroundcolor=number 0, defaultstyle=Object{endchar=number 0, facestyleflags=number 0, fontid=number 1, fontsize=number 12, startchar=number 0, textcolor=number 4294967295}, defaulttextbox=Object{bottom=number 40, left=number 0, right=number 160, top=number 0}, displayflags=number 0, horizontaljustification=number 1, sampletype=string tx3g, verticaljustification=number 255}}, timescale=number 1000}, 3=Object{language=string und, length=number 800, sampledescription=Array1{0=Object{sampletype=string amf0}}, timescale=number 1000}}, videocodecid=string avc1, videoframerate=number 29.97002997003, width=number 64}}
+onXMPData Array1{0=Array0{data=string <x:xmpmeta/>}}
+onTextData Array1{0=Array0{text=string One, trackid=number 2}}
+onTextData Array1{0=Array0{text=string , trackid=number 2}}
+onFoo Array2{0=number 1, 1=string two}
+onTextData Array1{0=Array0{text=string Kolme ä€, trackid=number 2}}
+turned
+Play.Start status
+onMetaData Array1{0=Array0{avclevel=number 30, avcprofile=number 77, duration=number 1.2, height=number 4294967250, moovposition=number 28, seekpoints=Array2{0=Object{offset=number 621, time=number 0}, 1=Object{offset=number 47032, time=number 1}}, trackinfo=Array1{0=Object{language=string und, length=number 1200, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 1000}}, videocodecid=string avc1, videoframerate=number 10, width=number 4294967249}}
+sound
+Play.Start status
+onMetaData Array1{0=Array0{aacaot=number 2, audiochannels=number 1, audiocodecid=string mp4a, audiosamplerate=number 22050, duration=number 3.06503401360544, moovposition=number 2884, trackinfo=Array1{0=Object{language=string und, length=number 67584, sampledescription=Array1{0=Object{sampletype=string mp4a}}, timescale=number 22050}}}}
+second
+Play.Start status
+onMetaData Array1{0=Array0{avclevel=number 30, avcprofile=number 77, duration=number 1.2, height=number 48, moovposition=number 28, seekpoints=Array2{0=Object{offset=number 15352, time=number 0}, 1=Object{offset=number 84969, time=number 1}}, trackinfo=Array3{0=Object{language=string und, length=number 300, sampledescription=Array1{0=Object{sampletype=string hvc1}}, timescale=number 1000}, 1=Object{language=string und, length=number 1200, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 1000}, 2=Object{language=string und, length=number 300, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 600}}, videocodecid=string avc1, videoframerate=number 10, width=number 64}}
+broken
+Play.FileStructureInvalid status
+text
+Play.Start status
+onMetaData Array1{0=Array0{duration=number 0.6, moovposition=number 28, trackinfo=Array1{0=Object{language=string und, length=number 600, sampledescription=Array1{0=Object{backgroundcolor=number 0, defaultstyle=Object{endchar=number 0, facestyleflags=number 0, fontid=number 1, fontsize=number 12, startchar=number 0, textcolor=number 4294967295}, defaulttextbox=Object{bottom=number 40, left=number 0, right=number 160, top=number 0}, displayflags=number 0, horizontaljustification=number 1, sampletype=string tx3g, verticaljustification=number 255}}, timescale=number 1000}}}}
+onTextData Array1{0=Array0{text=string Alone, trackid=number 0}}
+onTextData Array1{0=Array0{text=string in a file, trackid=number 0}}
+foreign
+Play.NoSupportedTrackFound status
+seek
+Play.Start status
+onMetaData Array1{0=Array0{avclevel=number 30, avcprofile=number 77, duration=number 3, height=number 48, moovposition=number 28, seekpoints=Array3{0=Object{offset=number 697, time=number 0}, 1=Object{offset=number 47108, time=number 1}, 2=Object{offset=number 93519, time=number 2}}, trackinfo=Array1{0=Object{language=string und, length=number 3000, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 1000}}, videocodecid=string avc1, videoframerate=number 10, width=number 64}}
+at undefined
+at undefined
+onMetaData Array1{0=Array0{avclevel=number 30, avcprofile=number 77, duration=number 3, height=number 48, moovposition=number 28, seekpoints=Array3{0=Object{offset=number 697, time=number 0}, 1=Object{offset=number 47108, time=number 1}, 2=Object{offset=number 93519, time=number 2}}, trackinfo=Array1{0=Object{language=string und, length=number 3000, sampledescription=Array1{0=Object{sampletype=string avc1}}, timescale=number 1000}}, videocodecid=string avc1, videoframerate=number 10, width=number 64}}
+at undefined
+at undefined
+Seek.InvalidTime error 0
+at undefined
+at undefined

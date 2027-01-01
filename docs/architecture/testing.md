@@ -272,8 +272,9 @@ at llvmpipe's 16384 took more memory than a test may.
 Flash drew them, each with why and with what it reports, word for word. A
 listed case that passes, or fails otherwise, fails the run, so that a
 mended one leaves the list. The six are llvmpipe's rounding: Chrome
-draws the same pixels on Mesa's lavapipe. `streamed-h264` is left out there but
-when it is named: Firefox decodes H.264 with what the system has, or not at all.
+draws the same pixels on Mesa's lavapipe. `streamed-h264` and `streamed-mp4` are
+left out there but when they are named: Firefox decodes H.264 with what the
+system has, or not at all.
 
 CI plays them in thirds, in a job that does not fail the run while it is
 new: a failing one shows as failed among a PR's checks, and in its log.

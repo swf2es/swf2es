@@ -1,10 +1,11 @@
-// A FLV file with sound that a NetStream plays in the web element, in
+// A file with sound that a NetStream plays in the web element, in
 // headless Chrome, with a real AudioContext: played to its end, its time
 // and pictures in step with what is heard; and where the browser holds the
 // sound back until a click, played on without it, the sound then heard at
 // its place. So in AS3, and played to its end in ActionScript 2; in Flash's
-// own codecs, and in H.264 and AAC, which the browser decodes, with a page
-// that has no WebCodecs, and the colours it makes of H.264.
+// own codecs, and in H.264 and AAC, which the browser decodes, in an FLV and
+// in MP4s with their index first and last; with a page that has no
+// WebCodecs, and the colours it makes of H.264.
 //
 //   node tests/web/net-stream.ts
 import assert from "node:assert/strict";
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { flv, flvTag } from "../flv-writer.ts";
 import { aacTags, h264Tags, type Yuv } from "../h264-writer.ts";
+import { mp4, soundTrack, videoTrack } from "../mp4-writer.ts";
 import { bare } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
 import { compiler } from "../player/scripts.ts";
@@ -52,15 +54,21 @@ const pictures = Array.from({ length: LENGTH / PICTURE }, (_, n) => {
 const streams = fileURLToPath(new URL("out/net-stream/streams/", import.meta.url));
 mkdirSync(streams, { recursive: true });
 const aac = new Uint8Array(readFileSync(new URL("../player/sounds/beeps.aac", import.meta.url)));
+// Two of every three pictures are shown before the one decoded ahead of them.
+const h264 = h264Tags({ count: LENGTH / PICTURE, frame: PICTURE, between: 2 });
 for (const [name, tags] of [
   ["step", [...pictures, ...beeps()]],
-  // Two of every three pictures are shown before the one decoded ahead of them.
-  ["h264", [...h264Tags({ count: LENGTH / PICTURE, frame: PICTURE, between: 2 }), ...aacTags(aac)]],
+  ["h264", [...h264, ...aacTags(aac)]],
 ] as const) {
   writeFileSync(
     `${streams}${name}.flv`,
     flv([...tags].sort((a, b) => a.time - b.time).map(({ tag }) => tag)),
   );
+}
+
+for (const index of ["first", "last"] as const) {
+  const tracks = [videoTrack(h264), soundTrack(aacTags(aac), { rate: 22050 })];
+  writeFileSync(`${streams}${index}.mp4`, mp4(tracks, { index }));
 }
 
 const compile = compiler(fileURLToPath(new URL("out/net-stream/", import.meta.url)));
@@ -259,29 +267,33 @@ const codes = [
   "Buffer.Empty",
 ];
 for (const [name, swf, file] of [
-  ["AS3", as3, "step"],
-  ["ActionScript 2", as2, "step"],
-  ["AS3", as3, "h264"],
-  ["ActionScript 2", as2, "h264"],
+  ["AS3", as3, "step.flv"],
+  ["ActionScript 2", as2, "step.flv"],
+  ["AS3", as3, "h264.flv"],
+  ["ActionScript 2", as2, "h264.flv"],
+  ["AS3", as3, "first.mp4"],
+  ["ActionScript 2", as2, "last.mp4"],
 ] as const) {
   const run = await playing("no-user-gesture-required", async (evaluate) => {
-    await answer(evaluate, start(swf, `${file}.flv`));
+    await answer(evaluate, start(swf, file));
     return until(evaluate, "the stream's end", ended);
   });
   const stopped = run.statuses.findIndex(([code]) => code === "Play.Stop");
-  // ActionScript 2 is told of the end's flush too.
+  // ActionScript 2 is told of the end's flush too; an MP4's index told the pictures' size before.
   assert.deepEqual(
     run.statuses.map(([code]) => code),
-    swf === as3 ? codes : [...codes.slice(0, 3), "Buffer.Flush", ...codes.slice(3)],
+    codes.flatMap((code) => {
+      const flush = swf === as2 && code === "Buffer.Flush";
+      const known = file.endsWith(".mp4") && code === "Video.DimensionChange";
+      return known ? [] : flush ? [code, code] : [code];
+    }),
   );
   assert.deepEqual([run.events, run.said], [[], []]);
   inStep(run);
   heard(run, 0);
   const [, time] = run.frames[run.statuses[stopped][1] - 1];
   assert.ok(time > 2.9 && time < 3.1, `ended at ${time}`);
-  console.log(
-    `ok NetStream: ${name} plays ${file}.flv to its end, time and pictures as it is heard`,
-  );
+  console.log(`ok NetStream: ${name} plays ${file} to its end, time and pictures as it is heard`);
 }
 
 const held = await playing("document-user-activation-required", async (evaluate, send) => {
