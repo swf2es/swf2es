@@ -289,14 +289,50 @@ test("the same setup data again changes nothing, another the pictures from the n
   assert.equal(stage.stream.source.width, 16);
 });
 
-test("setup data that a decoder refuses midway ends the pictures, not those before it", async () => {
-  const kit = new LateCodecs({ refuses: { width: 32 } });
-  const stage = new Stage({ codecs: kit.codecs });
-  await stage.play(file(setup(), setup(1000, 32, 24), ...pictures(30)));
-  assert.equal((await shownBy(stage, 3500)).replaceAll(/@\d+/g, ""), "0 1 2 3 4 5 6 7 8 9");
-  assert.equal(stage.stream.source.width, 16);
-  assert.match(stage.take(), /flush stop complete full empty$/);
-  assert.equal(kit.open, 0);
+test("setup data that a decoder refuses midway costs the pictures up to the next, not those before it", async () => {
+  const shownOf = async (kit: LateCodecs, ...tags: Tag[]) => {
+    const stage = new Stage({ codecs: kit.codecs });
+    await stage.play(file(setup(), setup(1000, 32, 24), ...tags));
+    const shown = (await shownBy(stage, 5500)).replaceAll(/@\d+/g, "");
+    assert.match(stage.take(), /flush stop complete full empty$/);
+    assert.deepEqual([kit.open, kit.frames], [0, 0]);
+    return { shown, stage };
+  };
+
+  for (const held of [0, 2]) {
+    const kit = new LateCodecs({ held, refuses: { width: 32 } });
+    const first = await shownOf(kit, ...pictures(50));
+    assert.equal(first.shown, "0 1 2 3 4 5 6 7 8 9");
+    assert.equal(first.stage.stream.source.width, 16);
+    // Each way to decode it is tried once, and that is all.
+    assert.equal(kit.configured.length, 4);
+    assert.deepEqual(first.stage.warnings, [
+      "swf2es: a NetStream's file is in H.264, and its pictures are not shown: refused",
+    ]);
+
+    kit.configured.length = 0;
+    const second = await shownOf(kit, setup(2000), ...pictures(30));
+    assert.equal(second.shown, "0 1 2 3 4 5 6 7 8 9 20 21 22 23 24 25 26 27 28 29");
+    assert.equal(kit.configured.length, 5);
+
+    // The last frame before it is at fault too, and told from it.
+    const both = new LateCodecs({ held, damaged: [9], refuses: { width: 32 } });
+    const third = await shownOf(both, setup(2000), ...pictures(30));
+    assert.equal(third.shown, "0 1 2 3 4 5 6 7 8 20 21 22 23 24 25 26 27 28 29");
+  }
+});
+
+test("a damaged frame right before other setup data costs no more than itself", async () => {
+  for (const held of [0, 2]) {
+    for (const how of ["step", "live"] as const) {
+      const kit = new LateCodecs({ held, damaged: [9] });
+      const stage = new Stage({ codecs: kit.codecs, live: how === "live" });
+      await stage.play(file(setup(), setup(1000, 32, 24), ...pictures(20)));
+      const shown = (await shownBy(stage, 2500, how)).replaceAll(/@\d+/g, "");
+      assert.equal(shown, "0 1 2 3 4 5 6 7 8 10 11 12 13 14 15 16 17 18 19", `${held}, ${how}`);
+      assert.deepEqual([stage.stream.source.width, stage.warnings], [32, []]);
+    }
+  }
 });
 
 test("a frame is shown before sixteen others at most that were decoded before it", async () => {
@@ -437,6 +473,16 @@ test("what no picture comes of is not kept, however long the next key frame take
   assert.equal(stage.stream.info.droppedFrames, 98);
 });
 
+test("where no decoder does without the hardware, one with it finds the frame at fault", async () => {
+  const kit = new LateCodecs({ damaged: [4, 12], refuses: "software" });
+  const stage = new Stage({ codecs: kit.codecs });
+  await stage.play(file(setup(), ...pictures(20)));
+  const all = "0 1 2 3 5 6 7 8 9 10 11 13 14 15 16 17 18 19";
+  assert.equal((await shownBy(stage, 2500)).replaceAll(/@\d+/g, ""), all);
+  assert.deepEqual(stage.warnings, []);
+  assert.equal(kit.configured.filter((how) => how.includes("software")).length, 1);
+});
+
 test("a decoder that the browser takes back is made again as it was", async () => {
   const kit = new LateCodecs();
   const stage = new Stage({ codecs: kit.codecs, live: true });
@@ -459,7 +505,7 @@ test("a frame that a decoder gives nothing for is passed over", async () => {
   }
 });
 
-test("a decoder that refuses the stream is asked once more, and then all goes on without pictures", async () => {
+test("a decoder that refuses the stream is asked twice more, and then all goes on without pictures", async () => {
   const hardware = new LateCodecs({ refuses: "hardware" });
   const first = new Stage({ codecs: hardware.codecs });
   await first.play(file(setup(), ...pictures(10)));

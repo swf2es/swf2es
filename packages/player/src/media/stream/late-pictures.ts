@@ -29,10 +29,8 @@ const MOST_DAMAGED = 4;
 
 /**
  * How many times a decoder may fail without a new picture before the stream
- * shows no more: one that took no frame at all, and another, for which that
- * is all that is tried after three key frames.
+ * shows no more: all that is tried after three key frames.
  */
-const MOST_REFUSALS = 3;
 const MOST_FAILURES = 3 * (MOST_DAMAGED + 2);
 
 /** A frame that has not been shown nor passed over. */
@@ -103,14 +101,18 @@ export class LatePictures {
   /** The setup data the decoder has, and whether it was asked to fail at the very frame it cannot decode. */
   private configured: Uint8Array | null = null;
   private exact = false;
+  /** Whether it took no frame since it got that: where it fails now, it refuses that. */
+  private setting = false;
   /** The last packet it got, and the last one it took from its queue: where it fails. -1 for none. */
   private last = -1;
   private took = -1;
   /** The key frames it got, from the last one at or before the picture it gave last. */
   private readonly keys: { index: number; at: number }[] = [];
   private flush: "none" | "asked" | "done" = "none";
-  /** Whether it was asked to decode without the browser's hardware, once a decoder failed. */
-  private soft = false;
+  /** Whether one is asked to decode without the browser's hardware, once another failed, and not where that is refused. */
+  private software: "unasked" | "asked" | "refused" = "unasked";
+  /** The setup data that was refused by every decoder there is. */
+  private refused: Uint8Array | null = null;
   private failures = 0;
   /** Why the one before failed. */
   private reason: unknown = null;
@@ -458,12 +460,17 @@ export class LatePictures {
     return true;
   }
 
-  /** Whether `packet`, at `index`, is a frame left out: a decoder ended at it, or would. */
+  /** Whether `packet`, at `index` and after `setup`, is a frame left out: a decoder ended at it, or would. */
   private isOut(packet: Feed["packets"][number], index: number, setup: Uint8Array | null): boolean {
-    return (
-      this.damaged.has(index) ||
-      (isFrame(packet) && !!setup?.length && !isWhole(packet.data, setup))
-    );
+    if (this.damaged.has(index)) {
+      return true;
+    }
+
+    if (!isFrame(packet) || !setup?.length) {
+      return false;
+    }
+
+    return !isWhole(packet.data, setup) || (packet.key && sameSetup(setup, this.refused));
   }
 
   /** Whether `packet` is a frame a decoder takes, after `state`, which it changes: with setup data, from a key frame on. */
@@ -509,6 +516,12 @@ export class LatePictures {
         feeding.keyed = feeding.keyed && !own && !this.damaged.get(index);
         this.lose(index);
       } else if (this.decodable(packet, feeding)) {
+        if (packet.key && this.changes(index)) {
+          this.next = index;
+          this.change();
+          break;
+        }
+
         this.send(packet, index);
       } else {
         this.lose(index);
@@ -520,6 +533,10 @@ export class LatePictures {
 
   private get wants(): boolean {
     const { copying, there } = this;
+    if (this.flush === "asked") {
+      return false;
+    }
+
     if ((this.decoder?.decodeQueueSize ?? 0) >= QUEUED || copying.length >= WAITING) {
       return false;
     }
@@ -527,22 +544,50 @@ export class LatePictures {
     return copying.length + there.length < WAITING || this.lacks;
   }
 
+  /** Whether a decoder has to be exact at the packet at `index`. */
+  private isExact(index: number): boolean {
+    return index <= this.careful;
+  }
+
+  /** Whether the key frame at `index` needs a decoder that is set up in another way; setup data before another frame is the next key's. */
+  private changes(index: number): boolean {
+    const { configured, feeding } = this;
+    return (
+      configured !== null &&
+      (this.isExact(index) !== this.exact || !sameSetup(feeding.setup, configured))
+    );
+  }
+
+  /**
+   * The decoder gives all it has, and is then set up anew. Not before: an
+   * error could be of a frame it is still at, or that it refuses the setup.
+   */
+  private change(): void {
+    this.drain(() => {
+      this.flush = "none";
+      if (!sameSetup(this.feeding.setup, this.configured)) {
+        // None of the frames before is needed any more.
+        this.keys.length = 0;
+      }
+
+      this.configured = null;
+      this.pump();
+    });
+  }
+
   private send(packet: VideoPacket, index: number): void {
-    const { setup } = this.feeding;
     const at = shownAt(packet);
-    const exact = index <= this.careful;
     // The decoder's queue is empty.
     this.took = this.last;
+    this.setting = false;
     this.last = index;
     if (packet.key) {
       this.keys.push({ index, at });
     }
 
     try {
-      // Setup data that changes before a frame that is no key is that of the next one.
-      const other = exact !== this.exact || !sameSetup(setup, this.configured);
-      if (!this.decoder || (packet.key && other)) {
-        this.configure(setup as Uint8Array, exact);
+      if (!this.configured) {
+        this.configure(this.feeding.setup as Uint8Array, this.isExact(index));
       }
     } catch (error) {
       this.fail(error, index);
@@ -582,11 +627,10 @@ export class LatePictures {
   }
 
   private configure(setup: Uint8Array, exact: boolean): void {
-    const { decoder } = this;
-    if (decoder?.state === "configured") {
-      // What it holds back is of the setup before.
-      void decoder.flush().catch(() => {});
-    } else if (!decoder) {
+    this.configured = setup;
+    this.exact = exact;
+    this.setting = true;
+    if (!this.decoder) {
       const made: VideoDecoder = new this.codecs.VideoDecoder({
         output: (frame) => {
           if (this.decoder === made) {
@@ -604,7 +648,11 @@ export class LatePictures {
       // It tells this once more after it is closed, where it had frames in its queue.
       made.ondequeue = () => {
         if (this.decoder === made) {
-          this.took = made.decodeQueueSize === 0 ? this.last : this.took;
+          if (made.decodeQueueSize === 0) {
+            this.took = this.last;
+            this.setting = false;
+          }
+
           this.pump();
         }
       };
@@ -612,43 +660,50 @@ export class LatePictures {
     }
 
     const profile = Array.from(setup.subarray(1, 4), (byte) => byte.toString(16).padStart(2, "0"));
-    (this.decoder as VideoDecoder).configure({
+    this.decoder.configure({
       codec: `avc1.${profile.join("")}`,
       description: setup as Uint8Array<ArrayBuffer>,
-      ...(this.soft ? { hardwareAcceleration: "prefer-software" } : {}),
+      ...(this.software === "asked" ? { hardwareAcceleration: "prefer-software" } : {}),
       // Without it, a browser may decode several at once, and fail some frames after the one at fault.
       ...(exact ? { optimizeForLatency: true } : {}),
     });
-    this.configured = setup;
-    this.exact = exact;
   }
 
   /** The decoder has all there is. */
   private finish(): void {
-    const { decoder, feed, run } = this;
-    if (!decoder) {
-      this.flush = "done";
-      if (!this.gave) {
-        const setup = feed.setupBefore("h264", feed.packets.length);
-        this.reason ??= setup?.length
-          ? "none of its frames can be decoded"
-          : "its setup data is missing";
-        this.complain();
-      }
-
+    if (this.decoder) {
+      this.drain(() => {
+        this.flush = "done";
+        this.tell();
+      });
       return;
     }
 
+    this.flush = "done";
+    if (!this.gave || this.failures > 0) {
+      const setup = this.feed.setupBefore("h264", this.feed.packets.length);
+      this.reason ??= setup?.length
+        ? "none of its frames can be decoded"
+        : "its setup data is missing";
+      this.complain();
+    }
+  }
+
+  /** The decoder, whose queue is empty, gives all it has, then `done`. */
+  private drain(done: () => void): void {
+    const { run } = this;
+    const decoder = this.decoder as VideoDecoder;
     this.flush = "asked";
+    this.took = this.last;
+    this.setting = false;
     void decoder.flush().then(
       () => {
         if (this.decoder === decoder && this.run === run) {
-          this.flush = "done";
           for (const entry of this.sent.splice(0)) {
             entry.state = "lost";
           }
 
-          this.tell();
+          done();
         }
       },
       () => {},
@@ -678,6 +733,7 @@ export class LatePictures {
     const { frames, keys } = this;
     const entry = this.sent.find((other) => other.at === at);
     this.gave = true;
+    this.setting = false;
     while (keys.length > 1 && keys[1].at <= at) {
       keys.shift();
     }
@@ -760,7 +816,7 @@ export class LatePictures {
   }
 
   /**
-   * The decoder is lost, or refuses the stream, or the packet at `bad`.
+   * The decoder is lost, or refuses its setup data, or the packet at `bad`.
    * Another goes on from the last key frame, without the browser's hardware,
    * which may be the reason. Where that one fails too it is the packet, and
    * the next goes on without it, as Flash does. After a few of them all is
@@ -768,8 +824,7 @@ export class LatePictures {
    */
   private fail(error: unknown, bad: number): void {
     const base = this.keys[0]?.index ?? bad;
-    const { exact, last } = this;
-    const most = this.gave || this.took >= 0 ? MOST_FAILURES : MOST_REFUSALS;
+    const { configured, exact, last, setting } = this;
     for (const entry of this.sent) {
       if (entry.index < base) {
         entry.state = "lost";
@@ -778,22 +833,48 @@ export class LatePictures {
 
     this.release();
     this.reason = error;
-    if (++this.failures >= most) {
+    if (++this.failures >= MOST_FAILURES) {
       this.giveUp();
       return;
     }
 
     // The browser takes a decoder back that did nothing for long: that is no one's fault.
     if (!(error instanceof Error && error.name === "QuotaExceededError")) {
-      this.soft = true;
       this.careful = Math.max(this.careful, last);
-      if (exact) {
-        this.damaged.set(bad, this.damagedBefore(bad) >= MOST_DAMAGED);
+      if (setting) {
+        this.refuse(configured);
+      } else {
+        this.software = this.software === "unasked" ? "asked" : this.software;
+        if (exact) {
+          this.damaged.set(bad, this.damagedBefore(bad) >= MOST_DAMAGED);
+        }
       }
     }
 
     this.goTo(base);
     this.pump();
+  }
+
+  /**
+   * A decoder refused `setup`, its setup data. One in software is asked for
+   * next, and where that refuses too any other, as a browser may have none in
+   * software for what its hardware takes. After that what comes with it is
+   * left out.
+   */
+  private refuse(setup: Uint8Array | null): void {
+    switch (this.software) {
+      case "unasked":
+        this.software = "asked";
+        break;
+      case "asked":
+        this.software = "refused";
+        break;
+      case "refused":
+        this.software = "asked";
+        this.refused = setup;
+        this.complain();
+        break;
+    }
   }
 
   /** How many frames before the one at `index` were left out since its key frame. */
@@ -839,6 +920,7 @@ export class LatePictures {
   private renew(): void {
     this.configured = null;
     this.exact = false;
+    this.setting = false;
     this.last = -1;
     this.took = -1;
     this.sent = [];

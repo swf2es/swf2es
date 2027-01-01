@@ -68,7 +68,7 @@ interface Options {
   /**
    * Whether each configuration is refused, "at once" by a throw, or with a
    * width that of pictures so wide; with "hardware", but for one that is
-   * asked to do without.
+   * asked to do without, and with "software" that one alone.
    */
   refuses?: Refuses;
   /** The numbers of the frames that decoders take and give nothing for. */
@@ -77,7 +77,7 @@ interface Options {
   unreadable?: boolean;
 }
 
-type Refuses = boolean | "hardware" | "at once" | { width: number };
+type Refuses = boolean | "hardware" | "software" | "at once" | { width: number };
 type Chunk = { type: string; timestamp: number; data: Uint8Array };
 
 const numberIn = ({ data }: Chunk): number => data[data.length - 1];
@@ -149,16 +149,16 @@ export class LateCodecs {
         const { codec, description, hardwareAcceleration: how, optimizeForLatency } = config;
         const { refuses } = kit;
         kit.configured.push([codec, how, optimizeForLatency && "exact"].filter(Boolean).join(" "));
-        if (
-          refuses === "at once" ||
-          (typeof refuses === "object" && refuses.width === description[5])
-        ) {
+        if (refuses === "at once") {
           throw new Error("refused at once");
         }
 
         this.state = "configured";
         this.keyed = false;
-        const refused = refuses === "hardware" ? !how : refuses === true;
+        const refused =
+          typeof refuses === "object"
+            ? refuses.width === description[5]
+            : refuses === true || refuses === (how ? "software" : "hardware");
         this.later(() => {
           this.description = description;
           if (refused) {
