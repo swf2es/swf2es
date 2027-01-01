@@ -170,6 +170,21 @@ test("a bitmap's pixels and a script's drawing change the number, a drawing its 
   assert.notDeepEqual(anew(drawn()), anew(drawn()));
 });
 
+test("a drawing redrawn and put back, or a text, has not the number it had before", () => {
+  const art = new ShapeObject(null);
+  art.drawing = new Drawing();
+  const root = new Container();
+  for (const o of [art, new TextObject(null)]) {
+    root.addChildAt(o, 0);
+    const before = anew(root);
+    root.removeChild(o);
+    o.invalidate(CONTENT);
+    root.addChildAt(o, 0);
+    assert.notDeepEqual(anew(root), before);
+    root.removeChild(o);
+  }
+});
+
 test("what no number tells of, or no picture shows turned, is said to be in it", () => {
   const p = part();
   assert.equal(insideOf(p.root, 0, false).holds, 0);

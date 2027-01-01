@@ -533,6 +533,23 @@ const { value, exception } = await withPage(
       : shown < 6000 ? "only " + shown + " shown" : null),
   });
 
+  // A script's drawing drawn anew and put on top again at once, as if it was never looked at.
+  scene("redrawn", stage((root) => {
+    const d = draw([0xffcc3300, 0, 0, 20, 20]);
+    const p = at(filtered(script(d), glow()), 50, 50);
+    put(root, p);
+    return (f) => {
+      if (f % 50 === 49) {
+        d.beginFill({ type: "solid", color: 0xff000000 | (f * 0x50301) });
+        d.drawRect(0, 0, 20, 20);
+        d.endFill();
+        p.invalidate(CONTENT);
+        root.removeChild(p);
+        put(root, p);
+      }
+    };
+  }), { frames: 150, options: { checked: false }, told: some });
+
   // Blended by GL where what is below is opaque, and only there; the pixels' alpha is compared too.
   const blends = (root) => {
     ["add", "multiply", "screen"].forEach((m, i) =>

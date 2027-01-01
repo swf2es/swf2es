@@ -48,7 +48,7 @@ export class Inside {
   holds = 0;
   /** The frame it was last known right in; -1 where its flags may have been cleared unseen. */
   at = -1;
-  /** Counts the changes of what it draws itself, where that is known by its object alone. */
+  /** The last change seen of what it draws itself, where that is known by its object alone (changes). */
   version = 0;
   /** How many shapes, bitmaps and texts are drawn in it. */
   leaves = 0;
@@ -87,6 +87,12 @@ interface Filtered {
   b: number;
   holds: number;
 }
+
+/**
+ * The changes seen of all objects, each its own: one put into a container has an Inside anew, and
+ * counting from nought it would come by the number it had before it was drawn anew.
+ */
+let changes = 0;
 
 const filtered = new WeakMap<readonly Filter[], Filtered>();
 
@@ -411,7 +417,7 @@ export function insideOf(o: DisplayObject, frame: number, known: boolean): Insid
   }
 
   if (!known || (o.dirty & (CONTENT | PIXELS)) !== 0) {
-    n.version++;
+    n.version = ++changes;
   }
 
   // Its children's first, as the halves are being made of one object at a time. A button's take
