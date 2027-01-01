@@ -44,9 +44,10 @@ const INVERSE = new PbjAssembler()
 
 interface Result {
   name: string;
-  /** The frame most channels differ in by over the scene's bound, how many, and the most any does. */
+  /** The frame most channels differ in by over the scene's bound, and how many. */
   frame: number;
   over: number;
+  /** The most any channel does, in any frame. */
   most: number;
   /** More than it allows, or something it counts that is not so. */
   failed: string | null;
@@ -171,7 +172,9 @@ const { value, exception } = await withPage(
    * Scene \`name\`: \`build(view)\` gives a root, moved on by step(frame, view) before each frame. A
    * frame fails with over \`allow\` channels off by over \`over\`, and the scene where told(view, times
    * pictures were shown) says what is wrong. \`from\`: the first frame compared. \`light\`: how much
-   * of all that is brighter than the background may be gained or lost.
+   * of all that is brighter than the background any frame of pictures may have more or less than the
+   * others have on average: a hairline's 4 samples a pixel make up to 5% more of it or less turned
+   * one way than another, where a picture's 16 make the same of it however it is turned.
    */
   const scene = (name, build, { frames = 30, over = 8, allow = 0, options = {}, from = 0, light = 0, told } = {}) => {
     scenes[name] = () => {
@@ -182,6 +185,8 @@ const { value, exception } = await withPage(
       ids = seed;
       const b = build(off);
       const result = { name, frame: -1, over: -1, most: 0, failed: null, shown: 0, made: 0 };
+      const lit = [];
+      let drawn = 0;
       try {
         for (let f = 0; f < frames; f++) {
           a.step?.(f, on);
@@ -197,23 +202,30 @@ const { value, exception } = await withPage(
           const y = pixels(off);
           let count = 0;
           let most = 0;
-          let gained = 0;
-          let all = 0;
+          let bright = 0;
+          let brightOff = 0;
           for (let i = 0; i < x.length; i++) {
             const d = Math.abs(x[i] - y[i]);
             most = Math.max(most, d);
             count += d > over ? 1 : 0;
-            gained += x[i] - y[i];
-            all += y[i] - BACK[i % 4];
+            bright += x[i] - BACK[i % 4];
+            brightOff += y[i] - BACK[i % 4];
           }
-          if (light > 0 && Math.abs(gained) > light * all) {
-            result.failed ??= "frame " + f + " has " + (gained / all).toFixed(3) + " of its light more";
+          drawn += brightOff / (frames - from);
+          if (on.pictureCounts.shown > 0) {
+            lit.push([f, bright]);
           }
+          result.most = Math.max(result.most, most);
           if (count > result.over) {
-            Object.assign(result, { frame: f, over: count, most });
+            Object.assign(result, { frame: f, over: count });
           }
           if (count > allow && !result.failed) {
             result.failed = "frame " + f + " differs in " + count + " channels, by up to " + most;
+          }
+        }
+        for (const [f, bright] of light > 0 ? lit : []) {
+          if (Math.abs(bright - drawn) > light * drawn) {
+            result.failed ??= "frame " + f + " has " + (bright / drawn).toFixed(3) + " times the light";
           }
         }
         result.made = on.pictureCounts.made;
@@ -351,7 +363,7 @@ const { value, exception } = await withPage(
     const p = filtered(box(script(d)), glow());
     put(root, p);
     return (f) => turned(p, 60, 60, Math.floor(f / 8) * (Math.PI / 2) + 0.001 * f);
-  }), { frames: 60, over: 80, allow: 60 });
+  }), { frames: 60, over: 80, allow: 60, told: none });
   scene("stage-bitmap", stage((root) => {
     const tiles = new BitmapStore(4, 4, true, 0xff00ff00);
     tiles.fillRect({ x: 0, y: 0, width: 2, height: 4 }, 0xffff00ff);
@@ -586,7 +598,7 @@ const { value, exception } = await withPage(
     const p = mode(box(script(d)), "screen");
     put(root, p);
     return (f) => turned(p, 60, 20, 0.3 + f / 40, 1.01);
-  }), { frames: 40, over: 255, light: 0.04, told: some });
+  }), { frames: 40, over: 255, light: 0.02, told: some });
 
   // What goes by the box of what it filters, which is another with a picture in it: neither what has
   // such a filter nor what is in it is drawn from one, and what is beside it is.
