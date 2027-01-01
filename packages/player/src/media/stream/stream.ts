@@ -173,8 +173,12 @@ export class NetStream {
   /** What a script gives, which is read on over every play(null), and whether that is what plays. */
   private appended: AppendedFeed | null = null;
   private appending = false;
-  /** Whether some of it came since the last look, as from a handler called in that. */
-  private given = false;
+  /**
+   * Whether another look is due, whatever this one found: some of it came
+   * since, as from a handler, or a player stepped by hand waits for the
+   * first picture before that.
+   */
+  private again = false;
   /** The decoders that are still loading. */
   private preparing = 0;
   private readonly pictures = new Pictures((resized) => this.pictured(resized));
@@ -301,7 +305,7 @@ export class NetStream {
       appended.clear(false);
     } else if (appended.packet(this.next)) {
       this.wake();
-      this.given = true;
+      this.again = true;
       if (this.state === "ended") {
         this.goOn(appended);
       } else if (this.flushed) {
@@ -557,7 +561,7 @@ export class NetStream {
       return false;
     }
 
-    if (this.pictures.behind || this.seeking || this.seeks.length > 0 || this.given) {
+    if (this.pictures.behind || this.seeking || this.seeks.length > 0 || this.again) {
       return false;
     }
 
@@ -596,7 +600,7 @@ export class NetStream {
   look(now: number): void {
     const passed = Math.max(0, now - this.looked);
     this.looked = now;
-    this.given = false;
+    this.again = false;
     // Nothing goes on while a decoder loads: the first picture and sound would be lost.
     if (this.preparing > 0) {
       return;
@@ -639,6 +643,7 @@ export class NetStream {
     }
 
     if (!this.host.live) {
+      this.again ||= this.pictures.opening;
       // A frame as long as the last one again may pass, or somewhat more.
       const ready = this.pictures.ready(this.played + Math.max(LEAST_BUFFER, 2 * passed));
       if (ready) {

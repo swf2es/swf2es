@@ -1249,6 +1249,9 @@ files below know of.
 - *A stepped player* (`realTime: null`) waits for the pictures due in the next
   frame before it plays that (`Scripting.settled`), so that a run repeats. At a
   start and after a seek it always waits once, also for a decoder that was quicker.
+  While more may come, of a download or of bytes whose end no script told, it does
+  not wait for the last pictures read: a decoder may keep those back until it is told
+  the end, so which of them show by then is up to the decoder.
 - *Sound* (`aac.ts`) is decoded half a second further ahead than the device is
   given, and only while there is one.
 - *A damaged frame* ends a decoder, and a new one takes only a key frame first. One

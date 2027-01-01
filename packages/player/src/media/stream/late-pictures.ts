@@ -311,6 +311,11 @@ export class LatePictures {
 
   /** The picture due at `time`, or the last one before it that is there; what comes too late shows at the next look. */
   look(time: number): void {
+    if (!this.live && !this.asked) {
+      // What is there by now goes by how quick the decoder is.
+      return;
+    }
+
     const { order } = this;
     this.letGo(time);
     let due = -1;

@@ -802,6 +802,37 @@ test("how long a decoder takes changes nothing for a player stepped by hand", as
   }
 });
 
+test("a decoder that answers before the first look leaves a player stepped by hand asleep no more than a late one", async () => {
+  const film = file(setup(), ...pictures(12));
+  for (const [name, start, told] of [
+    [
+      "bytes",
+      async (stage: Stage) => {
+        stage.stream.play(null);
+        stage.stream.append(film);
+      },
+      "full Video.DimensionChange empty",
+    ],
+    [
+      "a file cut short",
+      (stage: Stage) => stage.play(film.subarray(0, -8)),
+      "start full Video.DimensionChange empty",
+    ],
+  ] as const) {
+    for (const turns of [0, 400]) {
+      const stage = new Stage({ codecs: new LateCodecs().codecs });
+      await start(stage);
+      await settled(turns);
+      // As a player does, which asks no more of a stream at rest.
+      await stage.step(3000, 40);
+      assert.equal(stage.take(), told, `${name}, the decoder ${turns ? "first" : "later"}`);
+      await settled(30);
+      await stage.step(40);
+      assert.ok(!stage.awake, name);
+    }
+  }
+});
+
 test("a player stepped by hand shows the same each time, however late its decoder is", async () => {
   const runs = [];
   for (const held of [1, 2, 7]) {
