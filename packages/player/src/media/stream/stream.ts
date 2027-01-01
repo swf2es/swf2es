@@ -212,6 +212,8 @@ export class NetStream {
   /** Whether nothing was read since a script's last reset, and whether what was has sound and no pictures. */
   private parted = false;
   private alone = false;
+  /** Whether there was sound since play(), or since a script's bytes went on after their end: a seek changes nothing of it. */
+  private sounded = false;
   /** Whether a frame was read that nothing here decodes. */
   private unplayable = false;
   /** The codec of the last sound read. */
@@ -470,6 +472,10 @@ export class NetStream {
     this.fullFirst = false;
     this.restart({ index: appended.next, time: 0 });
     this.awaits();
+    if (this.sounded) {
+      // A part without sound plays out after a seek, too.
+      this.sound = this.newSound();
+    }
   }
 
   /** The bytes of `appended` go on after the end was told. */
@@ -477,6 +483,7 @@ export class NetStream {
     appended.reopen();
     this.queue.push(...(this.rest?.events ?? []));
     this.rest = null;
+    this.sounded = false;
     this.restart({ index: this.next, time: this.played }, true);
     this.awaits();
   }
@@ -727,6 +734,7 @@ export class NetStream {
   /** What plays is let go of, but for the picture. */
   private leave(): void {
     this.dropSound();
+    this.sounded = false;
     this.download?.drop();
     this.download = null;
     this.appending = false;
@@ -1172,6 +1180,8 @@ export class NetStream {
     if (this.adrift) {
       this.adrift = false;
       this.played = time;
+      // Nothing is silent before it.
+      this.sound?.part(time);
     }
   }
 
@@ -1184,12 +1194,17 @@ export class NetStream {
     });
   }
 
-  private takeSound(packet: SoundPacket): void {
+  private newSound(): StreamSound {
     const { sounds, live, codecs } = this.host;
+    return new StreamSound(sounds, live, this.mix, codecs, (reason) =>
+      this.undecoded("AAC", reason, "its sound is not heard"),
+    );
+  }
+
+  private takeSound(packet: SoundPacket): void {
+    this.sounded = true;
     if (!this.sound) {
-      this.sound = new StreamSound(sounds, live, this.mix, codecs, (reason) =>
-        this.undecoded("AAC", reason, "its sound is not heard"),
-      );
+      this.sound = this.newSound();
       if (this.state === "playing" && !this.paused) {
         this.sound.play();
       }

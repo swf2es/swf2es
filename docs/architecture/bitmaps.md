@@ -1297,10 +1297,11 @@ whole in them is read in the call, so `bufferLength` tells of it at once.
   and `play(null)` tags alone. The first tag after any of them is put at the time
   of the last before it, or at 0 where nothing is left, and the others by their
   distance from it. What was read before plays on, but for `play(null)`.
-- *A part without sound* plays out once there was any, and so does a part up to its
-  own first sound: that much silence is put in (`StreamSound.cover`), as the sound is
-  the stream's clock. Within a part a hole in the sound is jumped over, as in a file,
-  and so are pictures that come before any sound.
+- *A part without sound* plays out once there was any, after a seek too, and so does a
+  part up to its own first sound: that much silence is put in (`StreamSound.cover`), as
+  the sound is the stream's clock. Within a part a hole in the sound is jumped over, as
+  in a file, and so are pictures that come before any sound since `play(null)`, or
+  since bytes went on after the end.
 - *A seek* is the script's own: `seek` empties the buffer, tells `Seek.Notify`
   with a `seekPoint`, and lets no bytes in until a reset. Then the script gives
   those of its place, and the first key frame among them shows at once.

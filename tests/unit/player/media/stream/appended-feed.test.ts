@@ -273,6 +273,86 @@ test("once sound has played, a part plays out up to its own first sound, or to i
   near(timesOf(short, 2500).times, [0.5, 1, 2.4, 2.9, 3.4], "the first's sound over early");
 });
 
+test("a part without sound plays out after a seek, but not after play(null), close() or an end", async () => {
+  const both = streamFile(SECOND);
+  const silent = streamFile({ video: 2000 });
+  const out = [0.5, 1, 1.5, 2, 2.5, 2.9];
+  const jumped = [2.4, 2.9, 2.9, 2.9, 2.9, 2.9];
+  const ended = (stage: Stage) => {
+    give(stage, "endSequence");
+    stage.pass(2000);
+  };
+  for (const [what, first, then, times] of [
+    ["a seek", both, ({ stream }) => stream.seek(0), out],
+    [
+      "two seeks",
+      both,
+      (stage) => {
+        stage.stream.seek(0);
+        stage.pass(300).stream.seek(0);
+      },
+      out,
+    ],
+    [
+      "a seek after the end",
+      both,
+      (stage) => {
+        ended(stage);
+        stage.stream.seek(0);
+      },
+      out,
+    ],
+    ["a seek with no sound so far", silent, ({ stream }) => stream.seek(0), jumped],
+    ["play(null)", both, ({ stream }) => stream.play(null), jumped],
+    [
+      "close()",
+      both,
+      ({ stream }) => {
+        stream.close();
+        stream.play(null);
+      },
+      jumped,
+    ],
+    [
+      "play(null) and a seek",
+      both,
+      ({ stream }) => {
+        stream.play(null);
+        stream.seek(0);
+      },
+      jumped,
+    ],
+    ["the end", both, ended, jumped.map((time) => time + 1)],
+    [
+      "a seek once it went on after the end",
+      both,
+      (stage) => {
+        ended(stage);
+        give(stage, "resetBegin", silent);
+        stage.pass(300).stream.seek(0);
+      },
+      jumped,
+    ],
+  ] satisfies [string, Uint8Array, (stage: Stage) => void, number[]][]) {
+    const stage = await fed(first);
+    then(stage.pass(600));
+    give(stage, "resetBegin", silent, "resetBegin", both, "endSequence");
+    await settled();
+    near(timesOf(stage, 3000).times, times, what);
+    stage.pass(1500);
+    assert.equal(stage.told.at(-1), "empty", what);
+  }
+
+  // Nothing but the silent part: it ends with its last picture.
+  const alone = await fed(both);
+  alone.pass(600).stream.seek(0);
+  give(alone, "resetBegin", silent, "endSequence");
+  await settled();
+  alone.take();
+  near(timesOf(alone, 2500).times, [0.5, 1, 1.5, 1.9, 1.9], "alone");
+  assert.equal(alone.take(), "Seek.Notify onMetaData full flush empty");
+});
+
 test("a silent part is silence to the device, however late it comes", async () => {
   const { stage, device } = heard();
   const silent = flv(Array.from({ length: 21 }, (_, i) => videoTag(i * 100, numbered(10 + i))));
