@@ -1224,7 +1224,9 @@ files below know of.
   feed's packets, so that what is told of a stream is as with other
   codecs. The first, and a seek's, is waited for before anything plays, however
   long the decoder takes; after that the time goes on, and a late picture is
-  passed over.
+  passed over. A decoder that ran out of packets goes on as soon as more of the
+  file comes, or its end: a look that waits for the first picture asks for
+  nothing.
 - *A decoder's `VideoFrame`* goes to WebGL as it is. There are few for a decoder,
   which stands still until they are closed: while two wait to be shown it gets no
   more to decode, also in a page that hardly looks. So three wait at most with
@@ -1289,7 +1291,8 @@ What Flash does that is easy to miss:
 - A file whole by the first look tells `Play.Start`, `Buffer.Full` and then
   calls `onMetaData`; for one still coming `onMetaData` is before `Buffer.Full`.
 - `bufferTime` is 0.1 s at least, and a file shorter than it plays at its end.
-- An FLV cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
+- An FLV cut inside a tag's body ends with `Buffer.Empty` and nothing more, and
+  before its buffer is full it tells only `Play.Start` and `onMetaData`; one
   cut elsewhere ends as a whole one, and so does an MP4 cut in its frames. One cut
   in its index tells `Play.FileStructureInvalid`, and one without a track that
   plays `Play.NoSupportedTrackFound`, neither of level "error".
