@@ -1240,7 +1240,8 @@ files below know of.
 - *What a script draws* with `BitmapData.draw` is the picture the stream shows at
   its time, never one still being decoded: right after a seek the old one.
 - *A stepped player* (`realTime: null`) waits for the pictures due in the next
-  frame before it plays that (`Scripting.settled`), so that a run repeats.
+  frame before it plays that (`Scripting.settled`), so that a run repeats. At a
+  start and after a seek it always waits once, also for a decoder that was quicker.
 - *Sound* (`aac.ts`) is decoded half a second further ahead than the device is
   given, and only while there is one.
 - *A damaged frame* ends a decoder, and a new one takes only a key frame first. One

@@ -77,6 +77,25 @@ async function shownBy(stage: Stage, ms: number, how: "step" | "live" = "step", 
   return shown.join(" ");
 }
 
+/** All that a player stepped by hand has of a file, look for look; `early`: how long the decoder has before the first. */
+async function stepped(bytes: Uint8Array, kit: LateCodecs, early: number): Promise<string> {
+  const stage = new Stage({ codecs: kit.codecs });
+  await stage.play(bytes);
+  await settled(early);
+  const looks = [];
+  for (let look = 0; look < 40; look++) {
+    if (look === 12 || look === 24) {
+      stage.stream.seek(look === 12 ? 0.5 : 0);
+      await settled(early);
+    }
+
+    await stage.step(40, 40);
+    looks.push(`${stage.take()} ${stage.picture}@${stage.stream.time}`);
+  }
+
+  return looks.join(" | ");
+}
+
 /** A canvas as frames are drawn into one: it has the number of what was drawn last. */
 class Canvas {
   static made = 0;
@@ -748,6 +767,39 @@ test("a file cut before its buffer is full never says it is, not to a seek befor
   stage.stream.seek(99);
   await stage.live(200);
   assert.equal(stage.take(), "SeekStart.Notify onMetaData Seek.InvalidTime stop flush");
+});
+
+test("how long a decoder takes changes nothing for a player stepped by hand", async () => {
+  for (const [name, options] of [
+    ["gives pictures", {}],
+    ["fails once", { fails: [1] }],
+    ["fails at every frame", { damaged: Array.from({ length: 12 }, (_, n) => n) }],
+    ["is refused", { refuses: true }],
+  ] as const) {
+    for (const count of [1, 2, 12]) {
+      const bytes = file(setup(), meta, ...pictures(count, { key: 5 }));
+      const runs = new Set<string>();
+      for (const turns of [1, 3, 30]) {
+        for (const held of [0, 2, 20]) {
+          for (const early of [0, 400]) {
+            const kit = new LateCodecs({
+              ...options,
+              fails: [...("fails" in options ? options.fails : [])],
+              turns,
+              held,
+            });
+            runs.add(await stepped(bytes, kit, early));
+          }
+        }
+      }
+
+      assert.equal(
+        runs.size,
+        1,
+        `${count} pictures, a decoder that ${name}:\n${[...runs].join("\n")}`,
+      );
+    }
+  }
 });
 
 test("a player stepped by hand shows the same each time, however late its decoder is", async () => {

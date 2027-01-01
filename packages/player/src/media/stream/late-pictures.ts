@@ -136,6 +136,8 @@ export class LatePictures {
   private due: Entry | null = null;
   /** Up to when pictures are needed, however many that is. */
   private until = Number.NEGATIVE_INFINITY;
+  /** Whether a player stepped by hand has waited for pictures since the start. */
+  private asked = false;
   /** When those are shown that were found to have no picture ahead of the reader, and how many of them the time has passed. */
   private missing: number[] = [];
   private missed = 0;
@@ -169,6 +171,9 @@ export class LatePictures {
   /** On from the packet at `index`; `waits`: the first picture is not shown before its time. */
   start(index: number, waits: boolean): void {
     this.clear();
+    this.from = index;
+    this.read = index;
+    this.asked = false;
     if (this.failed) {
       return;
     }
@@ -179,9 +184,7 @@ export class LatePictures {
     }
 
     this.renew();
-    this.from = index;
     this.taken = index;
-    this.read = index;
     this.next = index;
     const setup = this.feed.setupBefore("h264", index);
     Object.assign(this.taking, { setup, keyed: false });
@@ -227,11 +230,11 @@ export class LatePictures {
 
   /** The reader has read all before `index`. */
   append(index: number): void {
+    this.read = index;
     if (this.failed) {
       return;
     }
 
-    this.read = index;
     while (this.taken < index && this.take()) {
       // Each frame has its place among those due.
     }
@@ -244,12 +247,16 @@ export class LatePictures {
 
   /** Whether there is a first picture to wait for since the start: nothing plays until it is there. */
   get opening(): boolean {
+    if (!this.live && !this.asked) {
+      // Whatever has become of them by now: a run is the same however quick the decoder is.
+      return this.feed.hasFrames(this.from, this.read);
+    }
+
     if (!Number.isNaN(this.at) || this.failed) {
       return false;
     }
 
-    const there = this.there.length > 0 && (this.live || this.until > Number.NEGATIVE_INFINITY);
-    return !there && this.order.some((entry) => this.comes(entry));
+    return this.there.length === 0 && this.order.some((entry) => this.comes(entry));
   }
 
   /** Whether the picture due at the last look is still to come. */
@@ -338,6 +345,7 @@ export class LatePictures {
    */
   ready(until: number): Promise<void> {
     this.until = until;
+    this.asked = true;
     this.pump();
     return this.settled ? Promise.resolve() : new Promise((done) => this.waiters.push(done));
   }
