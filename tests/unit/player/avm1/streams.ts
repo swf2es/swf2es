@@ -7,7 +7,7 @@ import { loadDecoders } from "../../../../packages/player/dist/media/embedded-vi
 import { flv, flvTag } from "../../../flv-writer.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../stream-media.ts";
 import * as w from "../../../swf-writer.ts";
-import { CODED } from "../media/stream/late-codecs.ts";
+import { CODED, CODED_MP4 } from "../media/stream/late-codecs.ts";
 import { actions, files, type Played, playSwf, take } from "./network.ts";
 
 // Loaded once for all: a stream then waits for it no longer than for its file.
@@ -35,6 +35,7 @@ export const FILES: Record<string, Uint8Array> = {
   }),
   "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
   "coded.flv": CODED,
+  "coded.mp4": CODED_MP4,
   "broken.flv": flv([
     // A number, then an object whose second value is cut.
     flvTag(18, [

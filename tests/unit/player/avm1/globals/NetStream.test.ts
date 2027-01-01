@@ -212,6 +212,36 @@ onEnterFrame = function() { frame++; if (frame == 12) { trace((ns.decodedFrames 
   played.player.destroy();
 });
 
+test("an MP4 calls the methods of its handlers, without pictures and matrices", async () => {
+  const played = await run(
+    `var ns = open(""); var names = ["onMetaData", "onXMPData", "onTextData", "onFoo"];
+for (var i = 0; i < 4; i++) { ns[names[i]] = function(name) { return function(o, p) { trace(name + " " + told(o) + " " + p); if (name == "onMetaData") { trace([o instanceof Array, o.length, o.tags instanceof Array, o.tags.length, o.trackinfo.length, o.seekpoints instanceof Array]); } }; }(names[i]); }
+ns.play("coded.mp4");`,
+    { codecs: new LateCodecs().codecs },
+  );
+  await played.tick(30);
+  const lines = take(played);
+  const meta = lines.find((line) => line.startsWith("onMetaData")) as string;
+  for (const part of [
+    ...["duration:0.8", "moovposition:56", "width:32", "height:16", "videocodecid:avc1"],
+    ...["avcprofile:66", "audiocodecid:mp4a", "audiosamplerate:44100", "aacaot:2"],
+    ...["1:{offset:\\d+,time:0.4}", "\xa9nam:A title", "covr:0", "sampletype:tx3g"],
+  ]) {
+    assert.match(meta, new RegExp(`[{,]${part}[,}]`));
+  }
+
+  assert.doesNotMatch(meta, /matrix|:undefined/i);
+  assert.deepEqual(
+    lines.filter((line) => line !== meta),
+    [
+      ...["Play.Start", "Buffer.Full", "true,0,true,2,4,true"],
+      ...["onXMPData {data:<x/>} undefined", "onTextData {trackid:2,text:A text} undefined"],
+      ...["Buffer.Flush", "onFoo 1 two", "Buffer.Flush", "Play.Stop", "Buffer.Empty"],
+    ],
+  );
+  played.player.destroy();
+});
+
 test("pause toggles, but for true and false, and tells nothing", async () => {
   const lines = await trace(
     `var ns = open(""); ns.play("long.flv");

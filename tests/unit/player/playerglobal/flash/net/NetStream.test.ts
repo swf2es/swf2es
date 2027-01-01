@@ -21,11 +21,12 @@ import { loadDecoders } from "../../../../../../packages/player/dist/media/embed
 import { Player } from "../../../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 import { flv, flvTag } from "../../../../../flv-writer.ts";
+import { box, mp4 } from "../../../../../mp4-writer.ts";
 import { libraryAbcs } from "../../../../../player/libraries.ts";
 import { compileScripts } from "../../../../../player/scripts.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../../../stream-media.ts";
 import * as w from "../../../../../swf-writer.ts";
-import { CODED, LateCodecs } from "../../../media/stream/late-codecs.ts";
+import { CODED, CODED_MP4, LateCodecs } from "../../../media/stream/late-codecs.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -67,6 +68,9 @@ const FILES: Record<string, Uint8Array> = {
   }),
   "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
   "coded.flv": CODED,
+  "coded.mp4": CODED_MP4,
+  "cut.mp4": CODED_MP4.slice(0, 500),
+  "foreign.mp4": mp4([{ scale: 1000, entries: [box("hvc1")], samples: [] }]),
   "broken.flv": flv([
     // An object whose second value is cut.
     flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
@@ -85,6 +89,18 @@ const FILES: Record<string, Uint8Array> = {
   }),
   "page.html": new TextEncoder().encode("<html>Not here</html>"),
 };
+
+/** An Array's or an Object's values by name, those in it too, each Array and class named. */
+const TOLD = `
+var told:Function = function(value:*):String {
+  if (value is ByteArray) { return "bytes " + value.length + " at " + value.position; }
+  if (typeof value != "object" || value is Matrix) { return String(value); }
+  var all:Array = [];
+  for (var name:String in value) { all.push(name + "=" + told(value[name])); }
+  all.sort();
+  return (value is Array ? "Array" + value.length : "") + "{" + all.join(" ") + "}";
+};
+`;
 
 /** What every script starts with: a connected stream that tells everything. */
 const HEAD = `
@@ -139,6 +155,14 @@ for each (var name:String in names) {
   ns.play(name + ".flv");
 }
 after(59, function():void { for each (var name:String in names) { trace("order", name, order[name]); } });`,
+  CodedMp4: `${TOLD}var ns:NetStream = open();
+var c:Object = {};
+for each (var name:String in ["onMetaData", "onXMPData", "onTextData", "onFoo"]) { c[name] = function(name:String):Function { return function(...args):void { trace(name + " " + told(args)); if (name == "onMetaData") { trace("the same " + (ns.info.metaData === args[0])); } }; }(name); }
+c.onPlayStatus = function(info:Object):void {};
+ns.client = c;
+ns.addEventListener("mediaTypeData", function(e:NetDataEvent):void { trace("data " + e.timestamp + " " + e.info.handler); });
+ns.play("coded.mp4");`,
+  NoMp4: `open().play("cut.mp4"); open().play("foreign.mp4");`,
   Loop: `var ns:NetStream = open(); var rounds:int = 0;
 ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Stop" && ++rounds < 4) { ns.seek(0); } });
 ns.play("video.flv");`,
@@ -232,7 +256,7 @@ ns.play("long.flv");`,
 };
 
 const source = (name: string): string => `package {
-  import flash.display.*; import flash.events.*; import flash.media.*; import flash.net.*; import flash.utils.*;
+  import flash.display.*; import flash.events.*; import flash.geom.Matrix; import flash.media.*; import flash.net.*; import flash.utils.*;
   public dynamic class ${name} extends Sprite {
     public function ${name}() {
       ${CHILDREN[name] ?? HEAD + SCRIPTS[name]}
@@ -705,7 +729,7 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
       "swf2es: a NetStream's file screen",
       `swf2es: a NetStream's file without a name ${lost} no answer came, or not all of it`,
       `swf2es: http://example.test/none.flv ${lost} the server answered 404`,
-      `swf2es: http://example.test/page.html ${lost} it is no FLV file`,
+      `swf2es: http://example.test/page.html ${lost} it is no FLV or MP4 file`,
     ],
   );
   assert.deepEqual(
@@ -742,6 +766,46 @@ test("H.264 and AAC are played with the decoders the player is given, and withou
     unseen.warnings[0],
     /is in H\.264, and its pictures are not shown: there is no WebCo/,
   );
+});
+
+test("an MP4's client gets what its index says as objects, text and script data at their times", {
+  skip,
+}, async () => {
+  const { lines, warnings } = await run("CodedMp4", 30, null, null, 32, new LateCodecs().codecs);
+  const straight = "(a=1, b=0, c=0, d=1, tx=0, ty=0)";
+  const track = (length: number, timescale: number, description: string) =>
+    `{language=und length=${length} sampledescription=Array1{0={${description}}} timescale=${timescale}}`;
+  const meta = [
+    ...["aacaot=2", "audiochannels=1", "audiocodecid=mp4a", "audiosamplerate=44100"],
+    ...["avclevel=30", "avcprofile=66", "duration=0.8", "height=16", "moovposition=56"],
+    ...[`movieHeaderBoxMatrix=${straight}`],
+    `seekpoints=Array2{0={offset=N time=0} 1={offset=N time=0.4}}`,
+    `tags=Array0{covr=Array1{0=bytes 3 at 0} \xa9nam=A title}`,
+    `trackHeaderBoxMatrix=Array1{0=${straight}}`,
+    `trackinfo=Array4{0=${track(800, 1000, "sampletype=avc1")} 1=${track(34816, 44100, "sampletype=mp4a")} 2=TEXT 3=${track(800, 1000, "sampletype=amf0")}}`,
+    ...["videocodecid=avc1", "videoframerate=10", "width=32"],
+  ].join(" ");
+  const short = bare(lines).map((line) =>
+    line
+      .replace(/offset=\d+/g, "offset=N")
+      .replace(/2=\{language=und length=800 .*? timescale=1000\}(?= 3=)/, "2=TEXT"),
+  );
+  assert.deepEqual(short, [
+    ...["Play.Start", "Buffer.Full"],
+    ...[`onMetaData Array1{0=Array0{${meta}}}`, "the same true", "data 0 onMetaData"],
+    ...["onXMPData Array1{0=Array0{data=<x/>}}", "data 0 onXMPData"],
+    ...["onTextData Array1{0=Array0{text=A text trackid=2}}", "data 0 onTextData"],
+    ...["Buffer.Flush", "onFoo Array2{0=1 1=two}", "data 0.4 onFoo", "Play.Stop", "Buffer.Empty"],
+  ]);
+  assert.deepEqual(warnings, []);
+});
+
+test("an MP4 whose index is not whole, or has nothing that plays, is told as such", {
+  skip,
+}, async () => {
+  const { lines, warnings, uncaught } = await run("NoMp4", 5);
+  assert.deepEqual(bare(lines), ["Play.FileStructureInvalid", "Play.NoSupportedTrackFound"]);
+  assert.deepEqual([warnings.length, uncaught], [2, []]);
 });
 
 test("a stream's volume and the mixer's are its sound's, and stopAll silences it", {

@@ -1,6 +1,7 @@
 // A stream's sound in AAC, which the browser decodes, or what a host gives
 // in its place (media/codecs.ts). It answers later, so its packets are
 // decoded ahead of the time their samples are to be played.
+import { readAacSetup } from "@swf2es/format";
 import { type MediaCodecs, sameSetup } from "../codecs.js";
 
 /** How many packets wait for the decoder: enough that it never waits to be asked again. */
@@ -10,15 +11,11 @@ const QUEUED = 16;
 const MOST_REFUSALS = 3;
 const MOST_FAILURES = 50;
 
-/** AudioSpecificConfig's rates by their index: AAC has none above the first nor below the last. */
-const RATES = [
-  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
-];
+/** AAC has no rate above the first nor below the last. */
+const HIGHEST_RATE = 96000;
+const LOWEST_RATE = 7350;
 
-/** Its channels by their layout's number, 0 for one it does not have. Layout 0 is told further on: two, mostly. */
-const CHANNELS = [2, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 24, 8, 0];
-
-/** Its object types that say the sound is coded at half its rate (SBR), and one channel as two (PS). */
+/** The object types that say the sound is coded at half its rate (SBR), and one channel as two (PS). */
 const SBR = 5;
 const PS = 29;
 
@@ -51,46 +48,23 @@ export const decodesAac = (codecs: MediaCodecs | null): codecs is Required<Media
 
 /** What `description`, an AudioSpecificConfig, says; null where it says nothing of use, or what no AAC is. */
 export function aacFormat(description: Uint8Array): AacFormat | null {
-  let at = 0;
-  const bits = (count: number): number => {
-    let value = 0;
-    for (const end = at + count; at < end; at++) {
-      value = value * 2 + ((description[at >> 3] >> (7 - (at & 7))) & 1);
-    }
-
-    return value;
-  };
-  const objectType = () => {
-    const type = bits(5);
-    return type === 31 ? 32 + bits(6) : type;
-  };
-  const sampleRate = () => {
-    const index = bits(4);
-    return index === 15 ? bits(24) : (RATES[index] ?? 0);
-  };
-
-  const said = objectType();
-  let rate = sampleRate();
-  const channels = CHANNELS[bits(4)];
-  let type = said;
-  if (said === SBR || said === PS) {
-    rate = sampleRate();
-    type = objectType();
+  const setup = readAacSetup(description);
+  if (!setup || setup.core === 0 || setup.channels === 0) {
+    return null;
   }
 
-  const short = bits(1) === 1;
-  const real = rate <= RATES[0] && rate >= RATES[RATES.length - 1] && channels > 0;
-  if (at > description.length * 8 || type === 0 || !real) {
+  const { type, core, rate, channels, short } = setup;
+  if (rate > HIGHEST_RATE || rate < LOWEST_RATE) {
     return null;
   }
 
   return {
     description,
     // AAC Main and LTP are asked for as LC: the decoders take them, but know no name for them.
-    codec: `mp4a.40.${said === SBR || said === PS ? said : 2}`,
+    codec: `mp4a.40.${type === SBR || type === PS ? type : 2}`,
     rate,
-    channels: said === PS ? 2 : channels,
-    samples: (short ? 960 : 1024) * (said === type ? 1 : 2),
+    channels: type === PS ? 2 : channels,
+    samples: (short ? 960 : 1024) * (type === core ? 1 : 2),
   };
 }
 
@@ -144,6 +118,11 @@ export class AacDecoder {
     if (past > this.sent) {
       pieces.splice(this.sent, past - this.sent);
     }
+  }
+
+  /** Whether it has a decoder open. */
+  get open(): boolean {
+    return this.decoder !== null;
   }
 
   close(): void {

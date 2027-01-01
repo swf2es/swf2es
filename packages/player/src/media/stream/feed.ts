@@ -1,143 +1,84 @@
-// What a stream's file has given so far: its packets, all kept, as a seek
-// goes back to them, and where its key frames are. The one part of a stream
-// that knows what kind of file it is; an MP4's would give the same.
-import {
-  FlvReader,
-  type MediaPacket,
-  type SetupPacket,
-  type SoundPacket,
-  type VideoPacket,
-} from "@swf2es/format";
+// What a stream has of its file: packets, asked for by their place, in the
+// order they play in. This is all that knows what kind of file it is: an
+// FLV's are in the file so (flv-feed.ts), an MP4's are found by its index
+// (mp4-feed.ts). What comes after it is written once for both.
+import type { MediaPacket, SetupPacket, SoundCodec, VideoCodec } from "@swf2es/format";
 
 /**
- * How a file ended: whole; "cut" inside a tag's body, after which Flash
- * waits for the rest for good; or "closed" by an encrypted tag, past which
- * it reads nothing.
+ * What is made of a file: "waits" till it is known, "plays", or why it does
+ * not: "foreign" for one that is of another kind, "broken" for an MP4 whose
+ * index is not whole, "unplayable" for one without a track that can be.
+ */
+export type FeedState = "waits" | "plays" | "foreign" | "broken" | "unplayable";
+
+/**
+ * How a file ended: whole; "cut" short, after which Flash waits for the
+ * rest for good; or "closed" by an encrypted tag, past which it reads
+ * nothing.
  */
 export type FeedEnd = "whole" | "cut" | "closed";
 
-/** The bit of a tag's type that says its body is encrypted. */
-const ENCRYPTED = 0x20;
-
-/** A place to play from: the packet to go on with, and the time it is then. */
+/** A place to play from after a seek. */
 export interface Place {
+  /** The packet to go on with, which may not have come yet, and the time it is then, in ms. */
   index: number;
   time: number;
+  /** Whether Seek.Complete is told of it. */
+  complete: boolean;
 }
 
-export class Feed {
-  /** In the file's order, which is the order they play in. */
-  readonly packets: MediaPacket[] = [];
-  /** Null while more may come. */
-  end: FeedEnd | null = null;
-  /** The first frame and the first sound that came: whether it has any, and of what codec. */
-  video: VideoPacket | null = null;
-  sound: SoundPacket | null = null;
-  /** The places of the key frames in `packets`, and of what decoders have to know before the packets after it. */
-  private readonly keys: number[] = [];
-  private readonly setups: number[] = [];
-  private readonly reader = new FlvReader();
-
-  /** Whether its header has come. */
-  get started(): boolean {
-    return this.reader.header !== null;
-  }
-
-  /** Whether it is no file that can be played. */
-  get refused(): boolean {
-    return this.reader.refused;
-  }
+export interface Feed {
+  readonly state: FeedState;
+  /** What its pictures and its sound are in, once that is known. */
+  readonly video: VideoCodec | null;
+  readonly sound: SoundCodec | null;
+  /** Null while more may come than it gives now. */
+  readonly end: FeedEnd | null;
+  /**
+   * Whether it knows where all is before that came: a seek goes anywhere
+   * then, and one past the end changes nothing of what plays.
+   */
+  readonly indexed: boolean;
+  /** What Seek.InvalidTime tells for a time past the end, in ms. */
+  readonly lastKey: number;
 
   /** `piece` after what came: its bytes are the feed's from then on. */
-  add(piece: Uint8Array): void {
-    if (this.end !== null) {
-      return;
-    }
-
-    for (const item of this.reader.feed(piece)) {
-      switch (item.type) {
-        case "video":
-          this.video ??= item;
-          if (item.key) {
-            this.keys.push(this.packets.length);
-          }
-
-          this.packets.push(item);
-          break;
-        case "sound":
-          this.sound ??= item;
-          this.packets.push(item);
-          break;
-        case "setup":
-          this.setups.push(this.packets.length);
-          this.packets.push(item);
-          break;
-        case "script":
-          this.packets.push(item);
-          break;
-        case "unknown":
-          if (item.tag & ENCRYPTED) {
-            this.end = "closed";
-            return;
-          }
-
-          break;
-      }
-    }
-  }
-
+  add(piece: Uint8Array): void;
   /** Nothing more comes; `broken` where that is not the file's own end. */
-  finish(broken: boolean): void {
-    this.end ??= broken || this.reader.inBody ? "cut" : "whole";
-  }
-
+  finish(broken: boolean): void;
   /**
-   * Where playing goes on from for a seek to `time`, in ms: at the first
-   * key frame at or after it, or, in a file of sound alone, at the last
-   * sound at or before it; null where none has come. The first of either
-   * is the file's start, script data and all.
+   * The packet at `index`, counted on from the first; null where it has not
+   * come, and where there is none. After a seek, none before its place is
+   * asked for.
    */
-  seek(time: number): Place | null {
-    const { packets, keys } = this;
-    if (this.video) {
-      const key = keys.findIndex((index) => packets[index].time >= time);
-      return key < 0 ? null : { index: key === 0 ? 0 : keys[key], time: packets[keys[key]].time };
-    }
+  packet(index: number): MediaPacket | null;
+  /** Where playing goes on from for a seek to `time`, in whole ms; null where there is nothing. */
+  seek(time: number): Place | null;
+  /** What the decoder of `codec` has to know for the packets from `index` on: null where none has come before them. */
+  setupBefore(codec: SetupPacket["codec"], index: number): Uint8Array | null;
+  /** Whether a picture's packet was given among those from `from` on, up to `to`. */
+  hasFrames(from: number, to: number): boolean;
+  /** How many bytes a second those before `index` have. */
+  rate(index: number): number;
+}
 
-    let found: Place | null = null;
-    for (let i = 0; i < packets.length; i++) {
-      const packet = packets[i];
-      if (packet.type !== "sound") {
-        continue;
-      }
+/** The setup data among a feed's packets, each at its place. */
+export class Setups {
+  private readonly places: { index: number; packet: SetupPacket }[] = [];
 
-      if (found && packet.time > time) {
-        return found;
-      }
-
-      found = { index: found ? i : 0, time: packet.time };
-    }
-
-    // The last that came is the one at or before it only where no more comes.
-    return this.end === null ? null : found;
+  add(index: number, packet: SetupPacket): void {
+    this.places.push({ index, packet });
   }
 
-  /** What the decoder of `codec` has to know for the packets from `index` on: null where none has come before them. */
-  setupBefore(codec: SetupPacket["codec"], index: number): Uint8Array | null {
-    const { packets, setups } = this;
-    for (let i = setups.length - 1; i >= 0; i--) {
-      const setup = packets[setups[i]] as SetupPacket;
-      if (setups[i] < index && setup.codec === codec) {
-        return setup.description;
+  before(codec: SetupPacket["codec"], index: number): Uint8Array | null {
+    const { places } = this;
+    for (let i = places.length - 1; i >= 0; i--) {
+      const { packet } = places[i];
+      if (places[i].index < index && packet.codec === codec) {
+        return packet.description;
       }
     }
 
     return null;
-  }
-
-  /** The time of the last key frame that came, 0 for none. */
-  get lastKey(): number {
-    const { keys, packets } = this;
-    return keys.length === 0 ? 0 : packets[keys[keys.length - 1]].time;
   }
 }

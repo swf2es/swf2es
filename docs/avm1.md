@@ -3031,20 +3031,22 @@ without its functions, and no `TextField.prototype`.
 
 ### Streams
 
-A `NetStream` on `connect(null)`'s connection plays FLV files, by the core
-that AS3's plays them with ([bitmaps.md](architecture/bitmaps.md#netstream):
-the clock, codecs, H.264 and AAC among them, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is
-what ActionScript 1 and 2 have of their own, as Flash Player 32's projector
-does it.
+A `NetStream` on `connect(null)`'s connection plays FLV and MP4 files, by the
+core that AS3's plays them with
+([bitmaps.md](architecture/bitmaps.md#netstream): the clock, codecs, H.264 and
+AAC among them, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is what
+ActionScript 1 and 2 have of their own, as Flash Player 32's projector does it.
 
 **Events** call the stream's own methods: `onStatus`, and one by the name of
 each script tag in the file (`onMetaData`, `onCuePoint` or any other), with
 its values read by the version and the builtins of the SWF that made the
-stream. The names AS3 never calls are not called here either. An error
-(`level` "error") with no function for it on the stream goes to its
-connection's `onStatus`, then to `System.onStatus`; any other status unheard
-is dropped. There is no `onPlayStatus`, `SeekStart`, `Pause` or `Unpause`, and
-`Buffer.Flush` comes a second time before `Play.Stop`.
+stream. An MP4 has `onMetaData` of its index, as in AS3 but without the
+matrices, and a cover among its `tags` is 0. The names AS3 never calls are not
+called here either. An error (`level` "error") with no function for it on the
+stream goes to its connection's `onStatus`, then to `System.onStatus`; any
+other status unheard is dropped. There is no `onPlayStatus`, `SeekStart`,
+`Pause` or `Unpause`, and `Buffer.Flush` comes a second time before
+`Play.Stop`.
 
 They come between frames and before a frame's clips play, never inside a
 script but for `Seek.Failed`. What is due at one look is told first, then the
@@ -3242,7 +3244,7 @@ AVM1, so nothing is expected from it.
 - **Classes and natives.** `System` has no `showSettings`,
   `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. A
-  `NetStream` plays FLV files alone ([Streams](#streams)); media servers
+  `NetStream` plays files alone ([Streams](#streams)); media servers
   are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
   `ASconstructor` is left out. A class a script puts in place of
