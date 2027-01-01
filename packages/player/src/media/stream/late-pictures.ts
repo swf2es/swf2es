@@ -698,11 +698,14 @@ export class LatePictures {
       return;
     }
 
-    if (!this.feed.framesBefore(this.next)) {
-      this.reason ??= "its file has none of its frames";
-    } else if (!this.feed.setupBefore("h264", this.next)?.length) {
+    const { feed, from, next } = this;
+    const before = feed.hasFrames(0, from);
+    if (!feed.hasFrames(from, next)) {
+      // With some before it, a seek went to where there are none.
+      this.reason ??= before ? null : "its file has none of its frames";
+    } else if (!feed.setupBefore("h264", next)?.length) {
       this.reason ??= "its setup data is missing";
-    } else if (!this.feed.framesBefore(this.from)) {
+    } else if (!before) {
       this.reason ??= "none of its frames can be decoded";
     }
 

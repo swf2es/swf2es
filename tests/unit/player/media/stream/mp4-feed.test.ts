@@ -328,6 +328,29 @@ test("a seek goes to a part that has not come, and waits for it", async () => {
   );
   assert.equal(cut.stream.time, 3);
   assert.equal(cut.awake, false);
+  assert.deepEqual(cut.warnings, []);
+
+  // A decoder that had no time for the frames before is no reason to complain.
+  const early = stageOf(new LateCodecs(), true);
+  await early.play(file.slice(0, half));
+  early.pass(20);
+  early.stream.seek(3.02);
+  early.pass(20);
+  await early.live(500);
+  assert.deepEqual([early.picture, early.warnings], [-1, []]);
+
+  // That no frame ever came is.
+  const none = asking();
+  none.answer.open(file.length);
+  none.answer.data(file.slice(0, Buffer.from(file).lastIndexOf("mdat") + 4));
+  await none.stage.live(40);
+  none.stage.stream.seek(3.02);
+  await none.stage.live(40);
+  await none.answer.end();
+  await none.stage.live(500);
+  assert.deepEqual(none.stage.warnings, [
+    "swf2es: a NetStream's file is in H.264, and its pictures are not shown: its file has none of its frames",
+  ]);
 });
 
 test("a seek past the end of a file that still comes changes nothing of what plays", async () => {

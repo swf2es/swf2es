@@ -12,6 +12,8 @@ export class Mp4Feed implements Feed {
   /** Those given since the last seek, the first at the place `base`, so that no place is ever that of two. */
   private packets: MediaPacket[] = [];
   private base = 0;
+  /** Whether a picture was among those before. */
+  private framed = false;
   private setups = new Setups();
   /** How much data the packets up to each have. */
   private sums: number[] = [];
@@ -71,7 +73,9 @@ export class Mp4Feed implements Feed {
       return null;
     }
 
-    this.base += this.packets.length;
+    const next = this.base + this.packets.length;
+    this.framed = this.hasFrames(0, next);
+    this.base = next;
     this.packets = [];
     this.sums = [];
     this.setups = new Setups();
@@ -83,9 +87,10 @@ export class Mp4Feed implements Feed {
     return this.setups.before(codec, index);
   }
 
-  framesBefore(index: number): boolean {
-    const given = this.packets.slice(0, index - this.base);
-    return this.base > 0 || given.some(({ type }) => type === "video");
+  hasFrames(from: number, to: number): boolean {
+    const { packets, base, framed } = this;
+    const given = packets.slice(Math.max(0, from - base), Math.max(0, to - base));
+    return (framed && from < base) || given.some(({ type }) => type === "video");
   }
 
   rate(index: number): number {

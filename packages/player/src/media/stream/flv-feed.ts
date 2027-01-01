@@ -110,8 +110,8 @@ export class FlvFeed implements Feed {
     return this.setups.before(codec, index);
   }
 
-  framesBefore(index: number): boolean {
-    return this.packets.slice(0, index).some(({ type }) => type === "video");
+  hasFrames(from: number, to: number): boolean {
+    return this.packets.slice(from, to).some(({ type }) => type === "video");
   }
 
   /** The time of the last key frame that came, 0 for none. */

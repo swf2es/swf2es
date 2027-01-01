@@ -56,8 +56,8 @@ export interface Feed {
   seek(time: number): Place | null;
   /** What the decoder of `codec` has to know for the packets from `index` on: null where none has come before them. */
   setupBefore(codec: SetupPacket["codec"], index: number): Uint8Array | null;
-  /** Whether there may have been frames before the packet at `index`. */
-  framesBefore(index: number): boolean;
+  /** Whether a picture's packet was given among those from `from` on, up to `to`. */
+  hasFrames(from: number, to: number): boolean;
   /** How many bytes a second those before `index` have. */
   rate(index: number): number;
 }
