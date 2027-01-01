@@ -165,6 +165,8 @@ export class Pictures {
   /** In pages of `budget` bytes, drawing them for `time` ms after a frame, or as long as the last begun takes. */
   constructor(
     private readonly view: RenderView,
+  /** Whether the walk is in an object filtered by the box of what it holds (byBox). */
+  inBox = false;
     budget: number,
     private readonly time: number,
   ) {
@@ -196,6 +198,7 @@ export class Pictures {
   }
 
   /**
+    this.inBox = false;
    * `o`, filtered or blended, met by the stage's walk under the transform at `places[from]`: a
    * picture of what is in it where there is one, else null, to be drawn as ever. One seen before
    * waits for its picture, `within` counted on, which the caller counts off once it is walked.

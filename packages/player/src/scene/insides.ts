@@ -30,6 +30,7 @@ import type { Paint, ShapeLayer } from "../display/shapes.js";
 import { scalesEvenly } from "../display/stretch.js";
 import { TextLineObject } from "../display/textline.js";
 import type { MorphCharacter, ShapeCharacter } from "../display/timeline.js";
+import { goesByBox } from "./filters.js";
 
 /** What an object holds, itself or in it (Inside.holds): something no number tells of, or no picture shows. */
 export const UNTOLD = 1;
@@ -260,12 +261,20 @@ function value(v: unknown): void {
   }
 }
 
+/**
+ * goesByBox of `filters`, kept with the list. A picture's box is not the stage's, which is of whole
+ * stage pixels, and what holds a picture has another than without it, as a picture is larger than
+ * what is drawn in it: neither what has such a filter nor what is in that is drawn from one.
+ */
+export function byBox(filters: readonly Filter[]): boolean {
+  return (filtersOf(filters).holds & UNTOLD) !== 0;
+}
+
 /** Whether `f` makes the same of an object however it is turned. */
 function turns(f: Filter): boolean {
   switch (f.kind) {
     case "colorMatrix":
-      // An alpha offset fills the object's bitmap, which is upright however it is turned.
-      return !(f.matrix[19] > 0);
+      return true;
     case "blur":
     case "glow":
       return f.blurX === f.blurY;
@@ -281,14 +290,13 @@ function turns(f: Filter): boolean {
 function filtersOf(filters: readonly Filter[]): Filtered {
   let made = filtered.get(filters);
   if (!made) {
-    let holds = 0;
+    // A displacement's map, and a shader's images, change besides with no flag to tell.
+    const untold = goesByBox(filters);
+    let holds = untold ? UNTOLD : 0;
     begin();
     for (let i = 0; i < filters.length; i++) {
       const f = filters[i];
-      // One that reads another image or its place on the stage, whose changes no flag tells.
-      if (f.kind === "displacementMap" || f.kind === "shader") {
-        holds |= UNTOLD;
-      } else {
+      if (!untold) {
         value(f);
       }
 

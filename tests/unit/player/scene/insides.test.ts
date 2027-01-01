@@ -178,13 +178,24 @@ test("what no number tells of, or no picture shows turned, is said to be in it",
   p.trim.mask = null;
   p.clip.filters = [{ ...filterDefaults("dropShadow"), distance: 4 }];
   assert.equal(insideOf(p.root, 2, false).holds, UNTURNED);
-  // An alpha offset fills the upright bitmap of what it filters; a colour's does not.
+  // An alpha offset fills the box of what it filters; a colour's does not.
   const offset = (at: number) => {
     const matrix = filterDefaults("colorMatrix").matrix.map((n, i) => (i === at ? 64 : n));
     p.clip.filters = [{ ...filterDefaults("colorMatrix"), matrix }];
     return insideOf(p.root, 2 + at, false).holds;
   };
-  assert.deepEqual([offset(4), offset(19)], [0, UNTURNED]);
+  assert.deepEqual([offset(4), offset(19)], [0, UNTOLD]);
+  // A gradient with colour where nothing is fills it too; an inner one keeps to what it filters.
+  let frame = 21;
+  const ramp = (alphas: number[], type: string) => {
+    const colors = [0xff0000, 0x00ff00];
+    p.clip.filters = [
+      { ...filterDefaults("gradientGlow"), distance: 0, colors, alphas, ratios: [0, 255], type },
+    ];
+    return insideOf(p.root, ++frame, false).holds;
+  };
+  assert.deepEqual([ramp([0, 1], "outer"), ramp([1, 1], "outer")], [0, UNTOLD]);
+  assert.equal(ramp([1, 1], "inner"), 0);
   p.clip.filters = [];
   // Text of embedded outlines; any other is made for the screen's pixels.
   const text = new TextObject(null);

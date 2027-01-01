@@ -5,10 +5,42 @@
 //
 //   node tests/player/picture-scenes.ts [scene...] [--gpu]
 import assert from "node:assert/strict";
+import { PbjAssembler } from "../pbj-assembler.ts";
 import { withPage } from "./chrome.ts";
 
 const gpu = process.argv.includes("--gpu");
 const asked = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+
+/** Kernels: what it filters in stripes by where on the stage it is, and a blend that inverts. */
+const STRIPES = new PbjAssembler()
+  .version(1)
+  .name("stripes")
+  .param("in", "float2", "f0.rg", "_OutCoord")
+  .input(0, 4, "src")
+  .param("out", "float4", "f1.rgba", "dst")
+  .sample(false, "f1.rgba", "f0.rg", 0)
+  .ld("f2.r", 0.125)
+  .op("mov", "f3.r", "f0.r")
+  .op("mul", "f3.r", "f2.r")
+  .op("fract", "f3.r", "f3.r")
+  .op("mul", "f1.r", "f3.r")
+  .op("mul", "f1.g", "f3.r")
+  .op("mul", "f1.b", "f3.r")
+  .bytes();
+const INVERSE = new PbjAssembler()
+  .version(1)
+  .name("inverse")
+  .param("in", "float2", "f0.rg", "_OutCoord")
+  .input(0, 4, "back")
+  .input(1, 4, "fore")
+  .param("out", "float4", "f1.rgba", "dst")
+  .sample(false, "f1.rgba", "f0.rg", 1)
+  .sample(false, "f2.rgba", "f0.rg", 0)
+  .ld("f3.r", 0.5)
+  .op("mul", "f2.r", "f3.r")
+  .op("add", "f1.r", "f2.r")
+  .ld("f1.a", 1)
+  .bytes();
 
 interface Result {
   name: string;
@@ -34,6 +66,7 @@ const { value, exception } = await withPage(
   const { ShapeMask } = await import("/player/display/mask-shapes.js");
   const { BitmapStore } = await import("/player/bitmap/bitmap.js");
   const { Tessellator } = await import("@swf2es/native/render");
+  const { readPbj } = await import("@swf2es/format");
   const tessellator = new Tessellator();
   const asked = ${JSON.stringify(asked)};
   const SIZE = 128;
@@ -533,25 +566,62 @@ const { value, exception } = await withPage(
     return (f) => turned(p, 60, 20, 0.3 + f / 40, 1.01);
   }), { frames: 40, over: 255, light: 0.04, told: some });
 
-  // An alpha offset fills the bitmap of what it filters, which a glow or a shadow before it grows by
-  // a pixel more on the stage than in a draw into a bitmap, and which is upright whatever is in it.
+  // What goes by the box of what it filters, which is another with a picture in it: neither what has
+  // such a filter nor what is in it is drawn from one, and what is beside it is.
+  const shader = (bytes) =>
+    ({ kernel: readPbj(new Uint8Array(bytes)), values: new Map(), images: new Map() });
   const offset = () => {
     const f = filterDefaults("colorMatrix");
     return { ...f, matrix: f.matrix.map((n, i) => (i === 19 ? 128 : n)) };
   };
-  const square = () => box(shape(character([0xffd04020, 0, 0, 24, 24])));
-  scene("filled", stage((root) => {
-    const shadow = { ...filterDefaults("dropShadow"), blurX: 4, blurY: 4 };
-    put(root, at(filtered(square(), glow({ blurX: 4, blurY: 4 }), offset()), 20, 40),
-      at(filtered(square(), shadow, offset()), 80, 40));
-  }), { frames: 50, told: some });
-  scene("filled-turned", stage((root) => {
-    const p = filtered(square(), offset());
-    put(root, p);
-    return (f) => turned(p, 60, 40, ((f >> 1) % 6) / 5);
-    // A pixel a corner only touches is a sixteenth covered or not at all, by where its samples lie,
-    // which the offset makes half opaque.
-  }), { frames: 60, over: 24, allow: 64, told: some });
+  const BY_BOX = {
+    shader: () => ({ ...filterDefaults("shader"), shaderUse: shader(${JSON.stringify([...STRIPES])}) }),
+    displacement: () => bend(map(true), 24),
+    offset,
+    bias: () => ({
+      ...filterDefaults("convolution"), matrixX: 3, matrixY: 3, matrix: new Array(9).fill(1),
+      divisor: 9, bias: 40, preserveAlpha: false, clamp: false, color: 0, alpha: 0.5,
+    }),
+    gradient: () => ({
+      ...filterDefaults("gradientGlow"), type: "outer", blurX: 5, blurY: 5, colors: [0xff0000, 0x00ff00],
+      alphas: [0.5, 1], ratios: [0, 255],
+    }),
+    blend: (holder) => {
+      holder.setBlendShader(shader(${JSON.stringify([...INVERSE])}));
+      mode(holder, "shader");
+      return glow();
+    },
+  };
+  for (const name of Object.keys(BY_BOX)) {
+    scene("in-box-" + name, stage((root) => {
+      const moving = script(draw([0xff20c020, 0, 0, 10, 10]));
+      // What blends is drawn from a picture at once, what only glows or moves later.
+      const plain = box(...Array.from({ length: 5 }, (_, i) => at(shape(CROSS), i, i / 2)));
+      const holder = box(mode(cross(), "screen"), at(filtered(cross(), glow()), 4, 30), at(plain, 30, 10), moving);
+      put(root, at(filtered(holder, BY_BOX[name](holder)), 40, 45));
+      return (f) => {
+        at(plain, 30, 10 + f / 9);
+        at(moving, 10 + (f % 9), -20);
+      };
+    }), { frames: 50, told: none });
+  }
+  scene("beside-box", stage((root) => {
+    const holder = box(mode(cross(), "screen"));
+    put(root, at(filtered(holder, offset()), 30, 45), at(mode(cross(), "screen"), 90, 45));
+  }), { told: (view) => (view.pictureCounts.shown === 1 ? null : view.pictureCounts.shown + " shown, not 1") });
+  // Its own box too, at more pixels than one to the stage's.
+  for (const resolution of [1, 3]) {
+    scene("filled-" + resolution, stage((root) => {
+      const square = () => box(shape(character([0xffd04020, 0, 0, 24, 24])));
+      const shadow = { ...filterDefaults("dropShadow"), blurX: 4, blurY: 4 };
+      const turning = filtered(square(), offset());
+      put(root, at(filtered(square(), glow({ blurX: 4, blurY: 4 }), offset()), 10, 15),
+        at(filtered(square(), shadow, offset()), 70.3, 15.6),
+        turned(filtered(square(), offset()), 30.4, 60.4, 0.5, 1.5), turning,
+        at(filtered(box(at(filtered(square(), offset()), 3, 3)), glow()), 10, 85));
+      return (f) => turned(turning, 90, 60, ((f >> 1) % 6) / 5);
+    }), { frames: 50, options: { resolution }, told: none });
+  }
 
   // Another view of the same list clears the flags this one's numbers follow.
   scene("two-views", (view) => {

@@ -55,6 +55,7 @@ import type { KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
 import { finenessOf } from "./fineness.js";
 import { syncHidden } from "./hidden.js";
+import { byBox } from "./insides.js";
 import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { drawBackground, drawBackgroundsBelow } from "./opaque.js";
@@ -327,7 +328,6 @@ function walkDrawn(
           d * toPixels,
           view.target.scale / (view.target.filterPixel ?? 1),
           bitmap !== null,
-          view.picturing !== 0,
         );
   if (filtering && !view.webgl && !view.drawRoot) {
     filtering = view.filterLayers.forCpuStage(o, filtering, view.target, view.backend.textureLimit);
@@ -394,10 +394,11 @@ function walkDrawn(
   // all in it, which has no flag to clear.
   let waiting = false;
   const pictures = view.pictures;
+  const inBox = pictures?.inBox ?? false;
   if (pictures !== null && !view.drawRoot && (mode !== NORMAL || filtering) && !hidden) {
     if ((mode === ERASE || mode === ALPHA || mode >= KERNEL) && !view.scene.inLayer) {
       pictures.opaque = false;
-    } else if (!plane && !o.mask && !slice && !view.inAlphaMask) {
+    } else if (!plane && !o.mask && !slice && !view.inAlphaMask && !inBox) {
       const within = pictures.within;
       const picture = pictures.find(o, view.places, at + 6);
       if (picture) {
@@ -409,6 +410,11 @@ function walkDrawn(
       }
 
       waiting = pictures.within > within;
+    }
+
+    // A blend shader runs over the box its object's filters make.
+    if (filtering && (mode >= KERNEL || byBox(o.filters))) {
+      pictures.inBox = true;
     }
   }
 
@@ -1062,8 +1068,11 @@ function walkDrawn(
     view.masks.popMask(view.scene);
   }
 
-  if (waiting && pictures !== null) {
-    pictures.within--;
+  if (pictures !== null) {
+    pictures.inBox = inBox;
+    if (waiting) {
+      pictures.within--;
+    }
   }
 }
 
@@ -1130,6 +1139,7 @@ function walkKept(
     (color === null || (color.aMul === 1 && color.aAdd === 0))
       ? pictures.findStanding(o, view.places, at)
       : null;
+    !pictures.inBox &&
   if (picture === null) {
     walkChildren(view, o, color, false, first, rowsFirst);
   } else {
