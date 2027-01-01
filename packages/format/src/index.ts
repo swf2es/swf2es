@@ -9,6 +9,7 @@
  * DOM and node APIs.
  */
 
+export { type AacSetup, readAacSetup } from "./aac.js";
 export { abcReferences } from "./abc-names.js";
 export {
   type Class as AbcClass,
