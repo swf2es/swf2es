@@ -1187,9 +1187,12 @@ rest asks either for the packet at a place, and for the place of a seek.
 
 The player looks at its streams between its frames, so events come there,
 never inside a script but for the four that Flash tells in the call:
-`Pause.Notify`, `Unpause.Notify`, `SeekStart.Notify` and `Seek.Failed`. A
-picture shows with the SWF's next frame and asks for none itself. A SWF
-without a NetStream pays nothing, and a stream that rests is not looked at.
+`Pause.Notify`, `Unpause.Notify`, `SeekStart.Notify` and `Seek.Failed`. The
+first three and `Play.Complete` are told from SWF 12 on, and a SWF before 11
+hears one more `Buffer.Flush` ahead of `Play.Stop`; ActionScript 1 and 2 go by
+the same versions. A picture shows with the SWF's next frame and asks for none
+itself. A SWF without a NetStream pays nothing, and a stream that rests is not
+looked at.
 
 **The clock** is the sound's, where the file has any: it is played end to end,
 whatever its tags' times say, and the time is that of the piece being heard, as

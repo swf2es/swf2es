@@ -3044,9 +3044,9 @@ stream. An MP4 has `onMetaData` of its index, as in AS3 but without the
 matrices, and a cover among its `tags` is 0. The names AS3 never calls are not
 called here either. An error (`level` "error") with no function for it on the
 stream goes to its connection's `onStatus`, then to `System.onStatus`; any
-other status unheard is dropped. There is no `onPlayStatus`, `SeekStart`,
-`Pause` or `Unpause`, and `Buffer.Flush` comes a second time before
-`Play.Stop`.
+other status unheard is dropped. There is no `onPlayStatus`. Which events come
+goes by the movie's version, as in AS3: before SWF 12 no `SeekStart`, `Pause`
+or `Unpause`, and before SWF 11 a second `Buffer.Flush` ahead of `Play.Stop`.
 
 They come between frames and before a frame's clips play, never inside a
 script but for `Seek.Failed`. What is due at one look is told first, then the

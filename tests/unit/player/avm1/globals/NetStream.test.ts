@@ -61,6 +61,19 @@ _root.ns = ns;`,
   ]);
 });
 
+test("from SWF 12 on a pause and a seek's start are told too, and one Flush fewer", async () => {
+  const source = `ns = open(""); ns.play("both.flv");
+frame = 0; onEnterFrame = function() { frame++; if (frame == 5) { ns.pause(); ns.pause(); ns.seek(0); } };`;
+  const told = async (version: number) =>
+    (await trace(source, 40, { version })).filter((line) => !/^(meta|Buffer.Full)/.test(line));
+  const sought = ["Play.Start", "Buffer.Flush", "Seek.Notify", "Seek.Complete", "Buffer.Flush"];
+  const over = ["Play.Stop", "Buffer.Empty"];
+  assert.deepEqual(await told(10), [...sought, "Buffer.Flush", ...over]);
+  assert.deepEqual(await told(11), [...sought, ...over]);
+  sought.splice(2, 0, "Pause.Notify", "Unpause.Notify", "SeekStart.Notify");
+  assert.deepEqual(await told(12), [...sought, ...over]);
+});
+
 test("a script tag calls the method of its name with its values, but none that would stop the stream", async () => {
   const lines = await trace(
     `var ns = open("");

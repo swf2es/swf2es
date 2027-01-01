@@ -17,7 +17,7 @@ import {
   streamTags,
   videoTag,
 } from "../../../../stream-media.ts";
-import { Stage } from "./stage.ts";
+import { Stage, settled } from "./stage.ts";
 
 // What Flash Player 32 does with the same kinds of files (measured with its projector). The
 // orders are its; the times are told by its rules, by this stage's looks of 20 ms.
@@ -1099,4 +1099,63 @@ test("a stream is looked at only while something may come of it", async () => {
   stage.streams.end(null);
   assert.equal(stage.pass(2000).take(), "");
   assert.deepEqual([stage.awake, stage.stream.time], [false, 0]);
+});
+
+test("what is told goes by the SWF's version, whatever its scripts are", async () => {
+  const text = new TextEncoder().encode("<html>This page is not here.</html>");
+  const told = async (swfVersion: number): Promise<string[]> => {
+    const stage = new Stage({ swfVersion });
+    const { stream } = stage;
+    await stage.play(streamFile({ video: 1000, sound: 1000 }));
+    stage.pass(300);
+    stream.pause();
+    stream.resume();
+    stream.seek(0);
+    const lines = [stage.pass(1500).take()];
+
+    // Past the last key frame.
+    await stage.play(streamFile({ video: 1000 }));
+    stage.pass(300).take();
+    stream.seek(9);
+    lines.push(stage.pass(100).take());
+
+    for (const bytes of [text, text.subarray(0, 2)]) {
+      stream.play("http://example.test/none.flv");
+      await stage.answers.at(-1)?.end({ bytes, status: 404 });
+      lines.push(stage.pass(100).take());
+    }
+
+    return lines;
+  };
+  const played = "start full onMetaData flush";
+  const sought = "Seek.Notify Seek.Complete onMetaData full flush";
+  const none = "Play.StreamNotFound";
+  const old = [`${played} ${sought} flush stop empty`, "Seek.InvalidTime flush stop flush"];
+  assert.deepEqual(await told(9), [...old, none, none]);
+  assert.deepEqual(await told(10), [...old, `${none} flush stop flush`, "flush stop flush"]);
+  const later = ["Seek.InvalidTime stop flush", `${none} stop flush`, "stop flush"];
+  assert.deepEqual(await told(11), [`${played} ${sought} stop empty`, ...later]);
+  const [invalid, ...failed] = later;
+  assert.deepEqual(await told(12), [
+    `${played} Pause.Notify Unpause.Notify SeekStart.Notify ${sought} stop complete empty`,
+    `SeekStart.Notify ${invalid}`,
+    ...failed,
+  ]);
+});
+
+test("a pause of bytes a script gives is told to every version, a seek's start is not", async () => {
+  const told = async (swfVersion: number): Promise<string> => {
+    const stage = new Stage({ swfVersion });
+    const { stream } = stage;
+    stream.play(null);
+    stream.append(streamFile({ video: 1000 }));
+    await settled();
+    stage.pass(300).take();
+    stream.pause();
+    stream.seek(0);
+    stream.resume();
+    return stage.take();
+  };
+  assert.equal(await told(9), "Pause.Notify Unpause.Notify");
+  assert.equal(await told(12), "Pause.Notify SeekStart.Notify Unpause.Notify");
 });
