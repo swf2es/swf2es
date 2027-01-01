@@ -21,6 +21,7 @@ import { decodePng } from "../../player/image.ts";
 import { compiler } from "../../player/scripts.ts";
 import * as w from "../../swf-writer.ts";
 import { actions } from "../player/avm1/network.ts";
+import { CODED, LateCodecs } from "../player/media/stream/late-codecs.ts";
 
 const out = fileURLToPath(new URL("../out/node-play/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -885,6 +886,43 @@ test("avm1Warnings traces what an AVM1 SWF throws and nothing catches, one an AS
       assert.deepEqual(lines, expected);
       assert.deepEqual(errors, []);
     }
+  }
+});
+
+test("codecs decode a NetStream's H.264", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const swf = w.swf({
+    version: 8,
+    width: 32,
+    height: 16,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      actions(
+        `var nc = new NetConnection(); nc.connect(null); var ns = new NetStream(nc);
+ns.onStatus = function(info) { trace(info.code); }; ns.play("coded.flv");`,
+        8,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  for (const kit of [new LateCodecs(), null]) {
+    const lines: string[] = [];
+    const player = playInNode(swf, {
+      url: "http://a.test/main.swf",
+      manual: true,
+      codecs: kit?.codecs,
+      trace: (line) => lines.push(line),
+      fetch: async () => ({ bytes: CODED, status: 200, headers: [] }),
+    });
+    await player.ready;
+    await player.step(40);
+    player.stop();
+    await player.exited;
+    assert.equal(lines.at(-1), "NetStream.Buffer.Empty");
+    assert.equal(kit?.decoded.length ?? 8, 8);
+    assert.equal(warn.mock.callCount(), kit ? 0 : 1);
   }
 });
 

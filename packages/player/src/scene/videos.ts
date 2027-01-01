@@ -1,9 +1,16 @@
 import type { TextureHandle, Textures } from "@swf2es/render";
 import type { VideoSource } from "../media/video.js";
 
+/** A source's texture, and the picture it was last set from. */
+interface Shown {
+  handle: TextureHandle;
+  version: number;
+  picture: NonNullable<VideoSource["picture"]>;
+}
+
 /** Each source uploads once per changed frame, shared by its Videos in this view. */
 export class Videos {
-  private readonly known = new WeakMap<VideoSource, { handle: TextureHandle; version: number }>();
+  private readonly known = new WeakMap<VideoSource, Shown>();
 
   constructor(private readonly textures: Textures) {}
 
@@ -15,9 +22,9 @@ export class Videos {
 
     let entry = this.known.get(source);
     if (!entry || !this.textures.alive(entry.handle)) {
-      entry = { handle: this.add(source, picture), version: source.version };
+      entry = { handle: this.add(source, picture), version: source.version, picture };
       this.known.set(source, entry);
-    } else if (entry.version !== source.version) {
+    } else if (entry.version !== source.version || entry.picture !== picture) {
       const { width, height } = picture;
       if ("pixels" in picture) {
         this.textures.set(entry.handle.id, width, height, picture.pixels);
@@ -26,6 +33,7 @@ export class Videos {
       }
 
       entry.version = source.version;
+      entry.picture = picture;
     }
 
     this.textures.use(entry.handle.id);

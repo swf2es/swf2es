@@ -506,6 +506,82 @@ fn inRange(coords: []const f64) bool {
     return true;
 }
 
+/// How near two coordinates are taken as one, as a share of the largest: some 65,000 of a double's
+/// last steps, and far less than the floats they are drawn as tell apart.
+const nearest = 1.0 / @as(f64, 1 << 36);
+/// The width of a cell of merged()'s table, in those: wide enough that few lie at a cell's side.
+const wide = 1024;
+
+/// `coords` with each x, and each y, that is all but equal to one before it made the same as it, and
+/// the others as they are: themselves where there is none, null where memory runs out. Such
+/// coordinates come of arithmetic, as a nine-slice's whose middle has no width, and libtess2, which
+/// compares them exactly but rounds its crossings, loses whole loops of some contours over them.
+fn merged(coords: []const f64) ?[]const f64 {
+    var most: f64 = 0;
+    for (coords) |value| {
+        most = @max(most, @abs(value));
+    }
+
+    const near = most * nearest;
+    const cells = 1 / (near * wide);
+    // All of them 0, or none at all, or so small that a share of them is no number.
+    if (!std.math.isFinite(cells)) {
+        return coords;
+    }
+
+    // Each looked up among those before it, by the cell it lies in and the one beside it if that is
+    // as near: sorting them took a third of libtess2's own time.
+    const mark = arena.top;
+    const table = arena.allocator.alloc(f64, std.math.ceilPowerOfTwoAssert(usize, coords.len)) catch return null;
+    var points: ?[]f64 = null;
+    for (0..2) |axis| {
+        @memset(table, std.math.nan(f64));
+        var i = axis;
+        while (i < coords.len) : (i += 2) {
+            const value = coords[i];
+            const cell = @floor(value * cells);
+            const own = find(table, cell, value, near);
+            var same = table[own];
+            if (std.math.isNan(same)) {
+                const within = value * cells - cell;
+                if (within < 2.0 / @as(f64, wide)) {
+                    same = table[find(table, cell - 1, value, near)];
+                } else if (within > 1 - 2.0 / @as(f64, wide)) {
+                    same = table[find(table, cell + 1, value, near)];
+                }
+            }
+
+            if (std.math.isNan(same)) {
+                table[own] = value;
+            } else if (same != value) {
+                const to = points orelse arena.allocator.dupe(f64, coords) catch return null;
+                points = to;
+                to[i] = same;
+            }
+        }
+    }
+
+    if (points == null) {
+        arena.top = mark;
+    }
+
+    return points orelse coords;
+}
+
+/// Where `table`, its size a power of two, has the value within `near` of `value` that lies in
+/// `cell`, or has room for one.
+inline fn find(table: []const f64, cell: f64, value: f64, near: f64) usize {
+    const bits: u64 = @bitCast(@as(i64, @intFromFloat(cell)));
+    var at: usize = @intCast((bits *% 0x9e3779b97f4a7c15) >> 32);
+    while (true) : (at += 1) {
+        at &= table.len - 1;
+        // Of an empty place too, whose difference is not a number.
+        if (!(@abs(table[at] - value) > near)) {
+            return at;
+        }
+    }
+}
+
 /// libtess2's fill of `coords`, in its memory: null where it fails, or its
 /// output is not fit to draw (a coordinate not finite or an index past the
 /// vertices).
@@ -516,11 +592,12 @@ fn libtess2(coords: []const f64, ends: []const u32, nonzero: bool) ?Output {
     allocator.memfree = drop;
     // A small intersection reserve; denser crossings can still grow the queue.
     allocator.extraVertices = @intCast(coords.len / 8 + 16);
+    const points = merged(coords) orelse return null;
     const t = c.tessNewTess(&allocator) orelse return null;
 
     var at: usize = 0;
     for (ends) |end| {
-        c.tessAddContour(t, 2, coords.ptr + at * 2, @sizeOf(f64) * 2, @intCast(end - at));
+        c.tessAddContour(t, 2, points.ptr + at * 2, @sizeOf(f64) * 2, @intCast(end - at));
         at = end;
     }
 

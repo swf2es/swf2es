@@ -10,6 +10,8 @@ import { NellymoserDecoder } from "@swf2es/native/audio";
 import { Mp3Decoder, mp3Available } from "@swf2es/native/mp3";
 import { LEAD, STEP, toDevice } from "../arriving-sound.js";
 import type { SoundMix, StreamingSound } from "../audio.js";
+import type { MediaCodecs } from "../codecs.js";
+import { EXTRACT_RATE } from "../extract.js";
 import { ArrivingMp3 } from "../mp3.js";
 import {
   type Arriving,
@@ -18,10 +20,17 @@ import {
   stopTimelineSound,
   type TimelineSound,
 } from "../sounds.js";
+import { AacDecoder, type AacFormat, type AacPiece, aacFormat, decodesAac } from "./aac.js";
 import { decodeAdpcmPart, type Part, partsOf } from "./parts.js";
 
-/** The codecs decoded here. */
-const CODECS: ReadonlySet<string> = new Set(["pcm", "adpcm", "mp3", "nellymoser"]);
+/** The codecs played: AAC, which the browser decodes, is silent as long where it does not. */
+const CODECS: ReadonlySet<string> = new Set(["pcm", "adpcm", "mp3", "nellymoser", "aac"]);
+
+/** How far ahead of what is heard AAC is decoded, in ms: a little more than the device is fed. */
+const AAC_LEAD = LEAD + 500;
+
+/** The longest a packet of AAC lasts, in ms: 1,024 samples at the lowest of its rates. */
+const LONGEST_AAC = 140;
 
 /** How near the end the device's position is it, in ms: its samples and the packets' are counted apart. */
 const EDGE = 1;
@@ -31,8 +40,8 @@ const MOST = 1000;
 
 export const playsSound = (packet: SoundPacket): boolean => CODECS.has(packet.codec);
 
-/** A piece of the sound, decoded at once: a frame of MP3, or part of another codec's packet. */
-interface Piece extends Part {
+/** A piece of the sound, decoded at once: a frame of MP3 or AAC, or part of another codec's packet. */
+interface Piece extends Part, Partial<Pick<AacPiece, "format" | "pcm" | "decoded">> {
   codec: SoundPacket["codec"];
   /** The stream's time it is of, in ms. */
   time: number;
@@ -43,6 +52,11 @@ interface Piece extends Part {
   channels: 1 | 2;
   /** 8 or 16 bits, of PCM. */
   size: 8 | 16;
+  /**
+   * Whether nothing here decodes it: it is silence until the next one's
+   * time, as what its setup data says of its rate may be what no decoder takes.
+   */
+  unheard?: boolean;
 }
 
 export class StreamSound implements Arriving {
@@ -56,6 +70,10 @@ export class StreamSound implements Arriving {
   private end = 0;
   /** Whether no more of it comes. */
   private complete = false;
+
+  /** AAC's decoder, null for none, and what the setup data its packets came with last says. */
+  private readonly aac: AacDecoder | null;
+  private setup: { data: Uint8Array; format: AacFormat | null } | null = null;
 
   /** An MP3's bytes on their way to be frames, and the packets whose first frame is still to come. */
   private mp3: ArrivingMp3 | null = null;
@@ -86,12 +104,23 @@ export class StreamSound implements Arriving {
     rightToRight: 1,
   };
 
-  /** `live`: whether the device's clock leads. A player stepped by hand goes by its own. */
+  /**
+   * `live`: whether the device's clock leads. A player stepped by hand goes
+   * by its own. AAC is decoded with `codecs`, and `warn` hears why it is not.
+   */
   constructor(
     private readonly h: SoundHost,
     private readonly live: boolean,
     private readonly own: () => SoundMix,
-  ) {}
+    codecs: MediaCodecs | null,
+    private readonly warn: (reason: string) => void,
+  ) {
+    const failed = (reason: string) => {
+      this.silence();
+      warn(reason);
+    };
+    this.aac = decodesAac(codecs) ? new AacDecoder(codecs, failed) : null;
+  }
 
   /** How much of it was played, in ms. */
   get at(): number {
@@ -113,8 +142,13 @@ export class StreamSound implements Arriving {
     return { from: this.pieces[0]?.time ?? Number.NaN, bytes };
   }
 
-  /** `packet`, the next one read. */
-  append(packet: SoundPacket): void {
+  /** `packet`, the next one read; `setup`: what AAC's decoder has to know for it, null where that has not come. */
+  append(packet: SoundPacket, setup: Uint8Array | null): void {
+    if (packet.codec === "aac") {
+      this.takeAac(packet, setup);
+      return;
+    }
+
     if (packet.codec === "mp3") {
       this.mp3 ??= new ArrivingMp3();
       this.tags.push({ at: this.arrived, time: packet.time });
@@ -137,11 +171,19 @@ export class StreamSound implements Arriving {
     }
   }
 
+  /** Nothing of it is played any more. */
+  close(): void {
+    this.pause();
+    this.aac?.close();
+  }
+
   /** No more of it comes. */
   finish(): void {
     if (this.complete) {
       return;
     }
+
+    this.aac?.finish();
 
     if (this.mp3) {
       this.mp3.finish();
@@ -156,6 +198,7 @@ export class StreamSound implements Arriving {
     this.complete = true;
     this.position = this.end;
     this.pieces.length = 0;
+    this.aac?.close();
     this.device?.finish();
   }
 
@@ -243,6 +286,8 @@ export class StreamSound implements Arriving {
       this.position = this.end;
     }
 
+    // Without a device nothing else takes them from the decoder.
+    this.aac?.skip(this.position);
     return time;
   }
 
@@ -268,9 +313,80 @@ export class StreamSound implements Arriving {
     tags.splice(0, begun);
   }
 
+  /** One frame of AAC, whose setup data says how long it is; without that, or empty, it has no sound. */
+  private takeAac({ time, data }: SoundPacket, setup: Uint8Array | null): void {
+    if (setup && setup !== this.setup?.data) {
+      const format = aacFormat(setup);
+      this.setup = { data: setup, format };
+      if (!format && setup.length > 0 && this.h.audio) {
+        this.warn("the rate or the channels in its setup data are not supported");
+      }
+    }
+
+    const { format } = this.setup ?? {};
+    if (!format || data.length === 0) {
+      return;
+    }
+
+    const { rate, samples } = format;
+    const { aac } = this;
+    const unheard = !aac || aac.failed;
+    this.add({
+      codec: "aac",
+      time,
+      rate,
+      channels: 2,
+      samples,
+      size: 16,
+      data,
+      bit: 0,
+      code: 0,
+      format,
+      pcm: null,
+      decoded: unheard,
+      unheard,
+    });
+    if (!unheard) {
+      aac.append(this.pieces[this.pieces.length - 1] as AacPiece);
+    }
+  }
+
+  /** Nothing decodes AAC any more: what of it the device was not given is unheard. */
+  private silence(): void {
+    const { pieces } = this;
+    const from = this.fed ?? this.position;
+    const first = pieces.findIndex(({ start }) => start >= from);
+    if (first < 0) {
+      return;
+    }
+
+    this.end = pieces[first].start;
+    for (let i = first; i < pieces.length; i++) {
+      const piece = pieces[i];
+      piece.start = this.end;
+      piece.unheard = piece.codec === "aac" && !piece.pcm;
+      this.end += piece.length;
+      this.lay(piece, pieces[i + 1]?.time);
+    }
+  }
+
+  /** `piece` ends at `next`, the time of the one after it, where it is unheard, but for one before a hole. */
+  private lay(piece: Piece, next = Number.NaN): void {
+    const length = next - piece.time;
+    if (piece.unheard && length > 0 && length <= LONGEST_AAC) {
+      piece.length = length;
+      this.end = piece.start + length;
+    }
+  }
+
   private add(piece: Omit<Piece, "start" | "length">): void {
     const length = (piece.samples * 1000) / piece.rate;
     if (length > 0) {
+      const before = this.pieces[this.pieces.length - 1];
+      if (before) {
+        this.lay(before, piece.time);
+      }
+
       this.pieces.push({ ...piece, start: this.end, length });
       this.end += length;
       this.last = piece.time + length;
@@ -349,6 +465,8 @@ export class StreamSound implements Arriving {
     }
 
     const played = this.live ? this.heard() : this.position;
+    this.aac?.skip(played);
+    this.aac?.decodeUpTo(played + AAC_LEAD);
     const until = Math.min(this.end, played + LEAD);
     if (until - this.fed < STEP && until < this.end) {
       return;
@@ -357,6 +475,14 @@ export class StreamSound implements Arriving {
     try {
       const held: Float32Array[][] = [];
       for (let i = 0; i < pieces.length && pieces[i].start < until && held.length < MOST; i++) {
+        const { decoded, unheard, start } = pieces[i];
+        // The last one's length is not known yet: that can wait until it is reached.
+        const open = unheard && i === pieces.length - 1 && !this.complete;
+        if (decoded === false || (open && start > played + EDGE)) {
+          // It plays on once that is there.
+          break;
+        }
+
         if (pieces[i].start + pieces[i].length > this.fed) {
           held.push(this.decoded(pieces[i], this.fed));
           this.fed = pieces[i].start + pieces[i].length;
@@ -378,7 +504,14 @@ export class StreamSound implements Arriving {
 
   /** `piece` as the device plays it, from `fed` on. */
   private decoded(piece: Piece, fed: number): Float32Array[] {
-    const { codec, rate, start } = piece;
+    const { codec, start, length, pcm } = piece;
+    if (piece.unheard) {
+      const at = (ms: number) => Math.round((ms * EXTRACT_RATE) / 1000);
+      const silence = new Float32Array(at(start + length) - at(Math.max(fed, start)));
+      return [silence, silence];
+    }
+
+    const rate = pcm?.rate ?? piece.rate;
     let decode = this.decoders.get(codec);
     if (!decode) {
       decode = decoderOf(codec);
@@ -434,6 +567,8 @@ function decoderOf(codec: Piece["codec"]): Decode {
         return stereo(samples, 1, (i) => pcm[i] ?? 0);
       };
     }
+    case "aac":
+      return ({ pcm, samples }) => pcm?.channels ?? stereo(samples, 1, () => 0);
     case "adpcm":
       return (piece) => {
         const pcm = decodeAdpcmPart(piece, piece.channels);

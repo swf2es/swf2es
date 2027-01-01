@@ -185,6 +185,7 @@ function movieOptions(
   access: PageAccess,
 ) {
   const {
+    codecs,
     debugger: debug,
     fileHost,
     imageDecoding,
@@ -204,6 +205,7 @@ function movieOptions(
     sandboxType: session.air ? "application" : sandboxType,
     socket: access.offline ? undefined : socketHost(logWarningOnce),
     capture: captureHost(attribute(element, "allowcapture")?.toLowerCase() !== "false"),
+    codecs,
     navigate: access.internal ? null : undefined,
     openPage,
     fileHost,

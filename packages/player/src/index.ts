@@ -112,6 +112,7 @@ export type { Pointer, PointerState } from "./input/pointer.js";
 export { bindTextInput, type TextInput } from "./input/text-input.js";
 export { LocalConnections } from "./localconnection.js";
 export type { AudioHost } from "./media/audio.js";
+export type { MediaCodecs } from "./media/codecs.js";
 export { type VideoPicture, VideoSource } from "./media/video.js";
 export { Player } from "./player.js";
 export { responseBytes } from "./responses.js";

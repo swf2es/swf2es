@@ -16,6 +16,7 @@ import type {
 } from "../../../../../../packages/player/dist/display/display.js";
 import type { FetchResult } from "../../../../../../packages/player/dist/hosts.js";
 import type { AudioHost, SoundMix } from "../../../../../../packages/player/dist/media/audio.js";
+import type { MediaCodecs } from "../../../../../../packages/player/dist/media/codecs.js";
 import { loadDecoders } from "../../../../../../packages/player/dist/media/embedded-video.js";
 import { Player } from "../../../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
@@ -24,6 +25,7 @@ import { libraryAbcs } from "../../../../../player/libraries.ts";
 import { compileScripts } from "../../../../../player/scripts.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../../../stream-media.ts";
 import * as w from "../../../../../swf-writer.ts";
+import { CODED, LateCodecs } from "../../../media/stream/late-codecs.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -63,9 +65,8 @@ const FILES: Record<string, Uint8Array> = {
       cue(300, "onStatus", { code: "no" }),
     ],
   }),
-  "h264.flv": flv(
-    [0, 100, 200].map((time) => videoTag(time, Uint8Array.of(1, 0, 0, 0, 9), { codec: 7 })),
-  ),
+  "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
+  "coded.flv": CODED,
   "broken.flv": flv([
     // An object whose second value is cut.
     flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
@@ -191,8 +192,10 @@ after(30, function():void { ns.play("deep.flv"); });`,
 ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Start") { ns.pause(); log("after pause"); ns.resume(); } });
 after(3, function():void { log("play"); ns.play("both.flv"); log("played"); });
 after(6, function():void { ns.seek(0); log("sought"); });`,
-  Failures: `var names:Array = ["none.flv", "page.html", "h264.flv", ""];
+  Failures: `var names:Array = ["none.flv", "page.html", "screen.flv", ""];
 for each (var name:String in names) { var ns:NetStream = open(); ns.play(name); }`,
+  Coded: `var ns:NetStream = open(); var video:Video = new Video(); video.attachNetStream(ns); addChild(video); ns.play("coded.flv");
+after(12, function():void { log(ns.videoCodec, ns.audioCodec, ns.decodedFrames > 5, video.videoWidth, video.videoHeight); });`,
   Mixed: `var ns:NetStream = open(); ns.soundTransform = new SoundTransform(0.5); ns.play("long.flv");
 after(10, function():void { SoundMixer.soundTransform = new SoundTransform(0.5, -1); log("mixer"); });
 after(12, function():void { ns.soundTransform = new SoundTransform(1); log("own"); });
@@ -304,6 +307,7 @@ async function run(
   audio: AudioHost | null = null,
   realTime: (() => number) | null = null,
   version = 32,
+  codecs: MediaCodecs | null = null,
 ): Promise<Run> {
   const lines: string[] = [];
   const warnings: string[] = [];
@@ -314,6 +318,7 @@ async function run(
     realTime,
     debugger: true,
     audio,
+    codecs,
     url: "http://example.test/app.swf",
     warn: (message) => warnings.push(message),
     onUncaught: (e) =>
@@ -693,9 +698,11 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
   );
   const lost = "did not load:";
   assert.deepEqual(
-    warnings.sort().map((line) => line.replace(/ is in H\.264, not supported yet: .*/, " H.264")),
+    warnings
+      .sort()
+      .map((line) => line.replace(/ is in Screen Video, not supported yet: .*/, " screen")),
     [
-      "swf2es: a NetStream's file H.264",
+      "swf2es: a NetStream's file screen",
       `swf2es: a NetStream's file without a name ${lost} no answer came, or not all of it`,
       `swf2es: http://example.test/none.flv ${lost} the server answered 404`,
       `swf2es: http://example.test/page.html ${lost} it is no FLV file`,
@@ -703,7 +710,37 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
   );
   assert.deepEqual(
     requests,
-    ["none.flv", "page.html", "h264.flv"].map((name) => `http://example.test/${name}`),
+    ["none.flv", "page.html", "screen.flv"].map((name) => `http://example.test/${name}`),
+  );
+});
+
+test("H.264 and AAC are played with the decoders the player is given, and without them unseen", {
+  skip,
+}, async () => {
+  const kit = new LateCodecs();
+  const { audio, log } = device();
+  const shown = await run("Coded", 30, audio, null, 32, kit.codecs);
+  assert.deepEqual(bare(shown.lines), [
+    "Play.Start",
+    "Buffer.Full",
+    "Video.DimensionChange",
+    "Buffer.Flush",
+    "7 10 true 32 16",
+    "Play.Stop",
+    'onPlayStatus [{"code":"NetStream.Play.Complete","level":"status"}]',
+    "Buffer.Empty",
+  ]);
+  assert.deepEqual([shown.warnings, log.length > 0], [[], true]);
+  assert.equal(kit.decoded.filter((n) => n < 100).join(" "), "0 1 2 3 4 5 6 7");
+  assert.ok(kit.decoded.includes(100), "and the sound");
+
+  const unseen = await run("Coded", 30);
+  assert.ok(bare(unseen.lines).includes("7 10 false 0 0"), unseen.lines.join("\n"));
+  assert.equal(bare(unseen.lines).at(-1), "Buffer.Empty");
+  assert.equal(unseen.warnings.length, 1);
+  assert.match(
+    unseen.warnings[0],
+    /is in H\.264, and its pictures are not shown: there is no WebCo/,
   );
 });
 

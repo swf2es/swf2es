@@ -199,7 +199,10 @@ placed in the
 SWF the test builds as a `DoABC` with a `SymbolClass`. Flash's trace of
 the SWF is recorded by `--update` beside its frames, and the player's
 must match it line for line, as the conformance cases must match
-avmshell's.
+avmshell's. adl crashes in its container on H.264, so a case of that has its
+trace and its one frame from Flash Player's projector (`projector`,
+`tests/player/projector.ts`), which counts no frames: what it shows has to
+stay for a second or two.
 
 Node checks the same traces and stage captures without a browser or GPU.
 `tests/player/node.ts` builds cases as `run.ts` does (`jobs.ts`) and
@@ -269,7 +272,8 @@ at llvmpipe's 16384 took more memory than a test may.
 Flash drew them, each with why and with what it reports, word for word. A
 listed case that passes, or fails otherwise, fails the run, so that a
 mended one leaves the list. The six are llvmpipe's rounding: Chrome
-draws the same pixels on Mesa's lavapipe.
+draws the same pixels on Mesa's lavapipe. `streamed-h264` is left out there but
+when it is named: Firefox decodes H.264 with what the system has, or not at all.
 
 CI plays them in thirds, in a job that does not fail the run while it is
 new: a failing one shows as failed among a PR's checks, and in its log.

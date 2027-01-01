@@ -59,6 +59,9 @@ export class Avm1Streams {
       get sounds() {
         return movie.sounds;
       },
+      get codecs() {
+        return movie.codecs;
+      },
       get live() {
         return movie.timers.realTime !== null;
       },

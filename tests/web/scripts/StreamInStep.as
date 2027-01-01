@@ -8,7 +8,7 @@ package
 	import flash.net.NetConnection;
 	import flash.net.NetStream;
 
-	/** Plays step.flv, telling on every frame the stream's time and the colour its video shows. */
+	/** Plays the file its parameters name, telling on every frame the stream's time and the colour its video shows. */
 	public class StreamInStep extends Sprite
 	{
 		public function StreamInStep()
@@ -32,7 +32,7 @@ package
 					shown.draw(video);
 					trace("frame", stream.time, shown.getPixel(8, 8) & 255);
 				});
-			stream.play("/streams/step.flv");
+			stream.play("/streams/" + loaderInfo.parameters.file);
 		}
 	}
 }

@@ -11,6 +11,9 @@ export function streamsHostOf(s: Scripting): StreamsHost {
     get sounds() {
       return soundHostOf(s);
     },
+    get codecs() {
+      return s.codecs;
+    },
     get live() {
       return s.timers.realTime !== null;
     },

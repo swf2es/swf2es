@@ -59,7 +59,7 @@ function shown(): { pictures: Pictures; sizes: string[]; picture: () => number }
 test("the frame nearest the time is shown, and those passed over are decoded from the last key on", () => {
   const { pictures, picture } = shown();
   for (let n = 0; n < 20; n++) {
-    pictures.append(frame(n * 100, numbered(n, { key: n % 10 === 0 }), { key: n % 10 === 0 }));
+    pictures.append(frame(n * 100, numbered(n, { key: n % 10 === 0 }), { key: n % 10 === 0 }), 0);
   }
 
   pictures.show(0);
@@ -76,17 +76,17 @@ test("the frame nearest the time is shown, and those passed over are decoded fro
 
 test("a frame that does not decode leaves the picture, and one that traps waits for a key frame", () => {
   const { pictures, picture, sizes } = shown();
-  pictures.append(frame(0, numbered(1)));
+  pictures.append(frame(0, numbered(1)), 0);
   pictures.show(0);
-  pictures.append(frame(100, new Uint8Array(0), { key: false }));
-  pictures.append(frame(200, Uint8Array.of(1, 2, 3), { key: false }));
+  pictures.append(frame(100, new Uint8Array(0), { key: false }), 0);
+  pictures.append(frame(200, Uint8Array.of(1, 2, 3), { key: false }), 0);
   pictures.show(100);
   pictures.show(200);
   assert.deepEqual([picture(), sizes], [1, ["16x16!"]]);
 
   // A key frame larger than the memory a decoder may have ends the decoder, or is refused.
-  pictures.append(frame(300, giantFrame()));
-  pictures.append(frame(400, numbered(4)));
+  pictures.append(frame(300, giantFrame()), 0);
+  pictures.append(frame(400, numbered(4)), 0);
   pictures.show(300);
   assert.equal(picture(), 1);
   pictures.show(400);
@@ -105,7 +105,7 @@ test("a frame that traps the module ends in the next key frame, three of them in
   const frames = (from: number, to: number) => {
     for (let n = from; n < to; n++) {
       const key = n % 3 === 0;
-      pictures.append(frame(n * 100, numbered(n, { key }), { key }));
+      pictures.append(frame(n * 100, numbered(n, { key }), { key }), 0);
       pictures.show(n * 100);
     }
 
@@ -134,8 +134,8 @@ test("a frame that traps the module ends in the next key frame, three of them in
 test("a codec's change starts another decoder, and close() leaves the picture without one", () => {
   const { pictures, sizes } = shown();
   const vp6 = videoFile("vp6-simple");
-  pictures.append(frame(0, numbered(0)));
-  pictures.append(frame(100, vp6.frames[0], { codec: "vp6" }));
+  pictures.append(frame(0, numbered(0)), 0);
+  pictures.append(frame(100, vp6.frames[0], { codec: "vp6" }), 0);
   pictures.show(0);
   pictures.show(100);
   assert.equal(open, -1, "the first was closed");
@@ -152,9 +152,9 @@ test("a codec's change starts another decoder, and close() leaves the picture wi
 test("VP6's pictures are cut to the size their packets tell", () => {
   const { pictures, sizes } = shown();
   const [first] = videoFile("vp6-simple").frames;
-  pictures.append(frame(0, first, { codec: "vp6" }));
-  pictures.append(frame(100, first, { codec: "vp6", cutWidth: 3, cutHeight: 5 }));
-  pictures.append(frame(200, first, { codec: "vp6", cutWidth: 4000 }));
+  pictures.append(frame(0, first, { codec: "vp6" }), 0);
+  pictures.append(frame(100, first, { codec: "vp6", cutWidth: 3, cutHeight: 5 }), 0);
+  pictures.append(frame(200, first, { codec: "vp6", cutWidth: 4000 }), 0);
   pictures.show(0);
   pictures.show(100);
   pictures.show(200);
@@ -162,9 +162,9 @@ test("VP6's pictures are cut to the size their packets tell", () => {
   assert.deepEqual(sizes, [`${width}x${height}!`, `${width - 3}x${height - 5}!`]);
 });
 
-test("the codecs played are Flash's own", () => {
+test("the codecs played are Flash's own, and H.264", () => {
   const plays = (["sorenson", "vp6", "vp6Alpha", "h264", "screen", "screen2", "unknown"] as const)
     .filter((codec) => playsVideo(frame(0, new Uint8Array(0), { codec })))
     .join(" ");
-  assert.equal(plays, "sorenson vp6 vp6Alpha");
+  assert.equal(plays, "sorenson vp6 vp6Alpha h264");
 });

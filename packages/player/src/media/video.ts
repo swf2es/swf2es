@@ -87,6 +87,11 @@ export class VideoSource {
     }
   }
 
+  /** `picture` in the place of the one it has, which is the same: nothing is told, as nothing changes. */
+  replace(picture: VideoPicture): void {
+    this.current = picture;
+  }
+
   /** Another file plays: its picture stays until that has one, but not its size. */
   outdate(): void {
     this.outdated = true;

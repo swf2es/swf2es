@@ -13,6 +13,7 @@ import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import type { FullScreenHost } from "../../../../packages/player/dist/index.js";
 import type { AudioHost } from "../../../../packages/player/dist/media/audio.js";
+import type { MediaCodecs } from "../../../../packages/player/dist/media/codecs.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import {
@@ -30,6 +31,7 @@ import { bare } from "../../../player/cases.ts";
 import { libraryAbcs } from "../../../player/libraries.ts";
 import { compiler } from "../../../player/scripts.ts";
 import { scriptTag, streamFile } from "../../../stream-media.ts";
+import { CODED, LateCodecs } from "../media/stream/late-codecs.ts";
 
 const out = fileURLToPath(new URL("../../out/loaded-avm1-lifecycle/", import.meta.url));
 let skip: string | false = false;
@@ -65,16 +67,19 @@ async function play(
   realTime: (() => number) | null = null,
   fullScreen: FullScreenHost | null = null,
   device = audio,
+  codecs: MediaCodecs | null = null,
 ) {
   const lines: string[] = [];
+  const files = codecs ? { ...STREAMS, "stream.flv": CODED } : STREAMS;
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
     realTime,
     url,
     audio: device,
+    codecs,
     fullScreen,
     fetch: async (request) => ({
-      bytes: STREAMS[request.url.split("/").at(-1) as string] ?? movie,
+      bytes: files[request.url.split("/").at(-1) as string] ?? movie,
       status: 200,
       headers: [],
     }),
@@ -269,6 +274,19 @@ test("a loaded movie's stream plays between the player's frames under SoundMixer
     } finally {
       p.player.destroy();
     }
+  }
+});
+
+test("a loaded movie's stream decodes H.264 with what the player is given", { skip }, async () => {
+  const kit = new LateCodecs();
+  const p = await play(streamMovie(), undefined, null, null, undefined, kit.codecs);
+  try {
+    p.control("load");
+    await p.until("avm1:NetStream.Play.Stop");
+    const pictures = kit.decoded.filter((n) => n < 100);
+    assert.deepEqual(pictures, [0, 1, 2, 3, 4, 5, 6, 7]);
+  } finally {
+    p.player.destroy();
   }
 });
 

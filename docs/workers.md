@@ -303,8 +303,8 @@ ImportAssets brought are handed to it, for its SWF's imports of the same
 URLs), no sockets or WebSockets (not
 even the global WebSocket the primordial defaults to), no
 ExternalInterface, `fscommand`, `navigateToURL`, `sendToURL`, policy
-files, file dialogs, clipboard or sound, and its SharedObjects are kept in
-memory, for its life only. It reports the primordial's URL and
+files, file dialogs, clipboard, sound or decoders of H.264 and AAC, and its
+SharedObjects are kept in memory, for its life only. It reports the primordial's URL and
 `Security.sandboxType` as `remote` when the primordial is remote or
 `localWithNetwork` otherwise, matching `adl`'s demotion of local and
 application sandboxes. A worker never has more than the primordial; giving

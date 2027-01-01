@@ -47,6 +47,7 @@ export class Streams {
       {
         swfVersion: host.swfVersion,
         sounds: host.sounds,
+        codecs: host.codecs,
         live: host.live,
         now: () => host.now(),
         fetch: (url, signal, progress) => host.fetch(url, signal, progress),

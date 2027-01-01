@@ -1,7 +1,13 @@
 // What a stream's file has given so far: its packets, all kept, as a seek
 // goes back to them, and where its key frames are. The one part of a stream
 // that knows what kind of file it is; an MP4's would give the same.
-import { FlvReader, type MediaPacket, type SoundPacket, type VideoPacket } from "@swf2es/format";
+import {
+  FlvReader,
+  type MediaPacket,
+  type SetupPacket,
+  type SoundPacket,
+  type VideoPacket,
+} from "@swf2es/format";
 
 /**
  * How a file ended: whole; "cut" inside a tag's body, after which Flash
@@ -27,8 +33,9 @@ export class Feed {
   /** The first frame and the first sound that came: whether it has any, and of what codec. */
   video: VideoPacket | null = null;
   sound: SoundPacket | null = null;
-  /** The places of the key frames in `packets`. */
+  /** The places of the key frames in `packets`, and of what decoders have to know before the packets after it. */
   private readonly keys: number[] = [];
+  private readonly setups: number[] = [];
   private readonly reader = new FlvReader();
 
   /** Whether its header has come. */
@@ -62,6 +69,9 @@ export class Feed {
           this.packets.push(item);
           break;
         case "setup":
+          this.setups.push(this.packets.length);
+          this.packets.push(item);
+          break;
         case "script":
           this.packets.push(item);
           break;
@@ -110,6 +120,19 @@ export class Feed {
 
     // The last that came is the one at or before it only where no more comes.
     return this.end === null ? null : found;
+  }
+
+  /** What the decoder of `codec` has to know for the packets from `index` on: null where none has come before them. */
+  setupBefore(codec: SetupPacket["codec"], index: number): Uint8Array | null {
+    const { packets, setups } = this;
+    for (let i = setups.length - 1; i >= 0; i--) {
+      const setup = packets[setups[i]] as SetupPacket;
+      if (setups[i] < index && setup.codec === codec) {
+        return setup.description;
+      }
+    }
+
+    return null;
   }
 
   /** The time of the last key frame that came, 0 for none. */
