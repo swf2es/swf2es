@@ -38,7 +38,7 @@ const EDGE = 1;
 /** The most pieces the device is given at a time: LEAD has a hundred or so, but for a file of packets of a sample each. */
 const MOST = 1000;
 
-export const playsSound = (packet: SoundPacket): boolean => CODECS.has(packet.codec);
+export const playsSound = (codec: SoundPacket["codec"]): boolean => CODECS.has(codec);
 
 /** A piece of the sound, decoded at once: a frame of MP3 or AAC, or part of another codec's packet. */
 interface Piece extends Part, Partial<Pick<AacPiece, "format" | "pcm" | "decoded">> {
@@ -159,7 +159,7 @@ export class StreamSound implements Arriving {
     }
 
     const { format } = packet;
-    if (!format || !playsSound(packet)) {
+    if (!format || !playsSound(packet.codec)) {
       return;
     }
 

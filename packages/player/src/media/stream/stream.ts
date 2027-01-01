@@ -1,7 +1,8 @@
 // A NetStream that plays a file, as Flash Player 32 does (measured with its
 // projector; docs/architecture/bitmaps.md, "NetStream"), for both virtual
-// machines: they get its events by name and its script data as AMF0, and
-// make their own objects of them.
+// machines: they get its events by name and its script data as AMF0, or
+// what the file's index says in its place, and make their own objects of
+// them.
 //
 // Two machines go side by side through the packets the feed keeps. The
 // reader takes them ahead of the time played, a second or two of them, and
@@ -10,6 +11,8 @@
 // ends. Both go on in look(), which the player calls between its frames:
 // nothing is told inside a script but what Flash tells in the call itself.
 import type {
+  ClientValue,
+  InfoPacket,
   MediaPacket,
   ScriptPacket,
   SoundCodec,
@@ -57,6 +60,8 @@ export interface StreamListener {
   status(code: string, level: "status" | "error", more: Readonly<Record<string, unknown>>): void;
   /** A script tag is due: `data` calls the client's `handler`. */
   script(handler: string, data: Uint8Array, time: number): void;
+  /** The same of what an MP4 tells of its own: `handler` gets `value`. */
+  info(handler: string, value: ClientValue, time: number): void;
   /** The file has played to its end: onPlayStatus, for a client of AS3. */
   complete(): void;
 }
@@ -160,14 +165,14 @@ export class NetStream {
   /** The times of the last frame and the last sound read; NONE since the last seek. */
   private frameRead = NONE;
   private soundRead = NONE;
-  /** The script tags read and not due. */
-  private readonly scripts: ScriptPacket[] = [];
+  /** What was read for the client and is not due. */
+  private readonly scripts: (ScriptPacket | InfoPacket)[] = [];
   /** Whether onMetaData comes after Buffer.Full: where all of the file was there as it started, until a seek. */
   private fullFirst = false;
   /** After a seek too far: whether the next packet, whenever that is of, tells the time, and whether the next key frame ends the seek. */
   private adrift = false;
   private lost = false;
-  /** Whether Seek.Complete is told with the first picture, which is still being decoded. */
+  /** Whether Seek.Complete is told with the first picture, which has not come or is still being decoded. */
   private seeking = false;
   /** What AAC's decoder has to know for the sound read next. */
   private soundSetup: Uint8Array | null = null;
@@ -297,7 +302,7 @@ export class NetStream {
   /** Go on from the key frame at or after `seconds`, at the next look. */
   seek(seconds: number): void {
     const { state, download } = this;
-    if (state === "idle" || (state === "dead" && !download?.feed.started)) {
+    if (state === "idle" || (state === "dead" && download?.feed?.state !== "plays")) {
       return;
     }
 
@@ -316,9 +321,9 @@ export class NetStream {
     this.listener.status("SeekStart.Notify", "status", { description: `Start Seeking ${target}` });
   }
 
-  /** The time played, in seconds. */
+  /** The time played, in seconds: whole ms, as Flash counts them. */
   get time(): number {
-    return (this.playedBefore ?? this.played) / 1000;
+    return Math.round(this.playedBefore ?? this.played) / 1000;
   }
 
   /** How much is read ahead of it, in seconds. */
@@ -376,13 +381,9 @@ export class NetStream {
       length: Math.max(0, last - Math.min(from, last)) / 1000 || 0,
       bytes,
     });
-    const { feed } = this.download ?? {};
-    const first = feed?.packets[0];
-    const last = feed?.packets[this.next - 1];
-    const read = first && last ? last.time - first.time : 0;
     return {
       url: this.download?.url ?? null,
-      bytesPerSecond: first && last && read > 0 ? ((last.at - first.at) * 1000) / read : 0,
+      bytesPerSecond: this.download?.feed?.rate(this.next) ?? 0,
       droppedFrames: this.pictures.dropped,
       sound: left(this.sound?.buffered ?? { from: Number.NaN, bytes: 0 }, this.soundRead),
       video: left(this.pictures.buffered, this.frameRead),
@@ -408,12 +409,13 @@ export class NetStream {
       return true;
     }
 
-    const { feed } = this.download as Download;
-    if (feed.end === null) {
+    const feed = this.download?.feed;
+    const last = !feed?.packet(this.next);
+    if (!feed || feed.end === null) {
       return false;
     }
 
-    const read = this.next === feed.packets.length || !!this.sound?.silenced;
+    const read = last || !!this.sound?.silenced;
     if (this.paused && this.state === "playing") {
       return read || this.ahead >= readAhead(this.buffer);
     }
@@ -445,7 +447,7 @@ export class NetStream {
     }
 
     if (this.state === "buffering" || this.state === "playing") {
-      this.run(passed, (this.download as Download).feed);
+      this.run(passed, this.download?.feed as Feed);
     } else if (this.pictures.behind) {
       this.show();
     } else if (this.rest && now >= this.rest.from) {
@@ -525,7 +527,7 @@ export class NetStream {
   }
 
   /** Playing goes on from `place`: nothing read before counts. */
-  private restart({ index, time }: Place): void {
+  private restart({ index, time }: Pick<Place, "index" | "time">): void {
     this.next = index;
     this.played = time;
     this.flushed = false;
@@ -537,7 +539,7 @@ export class NetStream {
     this.seeking = false;
     this.soundOut = 0;
     this.dropSound();
-    this.soundSetup = this.download?.feed.setupBefore("aac", index) ?? null;
+    this.soundSetup = this.download?.feed?.setupBefore("aac", index) ?? null;
     this.pictures.restart(index);
   }
 
@@ -549,6 +551,10 @@ export class NetStream {
   /** A piece of `download` came: what its codecs need is loaded before it is played. */
   private came(download: Download): void {
     const { feed } = download;
+    if (!feed) {
+      return;
+    }
+
     const prepare = (task: Promise<void>): void => {
       download.preparing++;
       this.host.track(
@@ -559,28 +565,28 @@ export class NetStream {
     };
     const { video, sound } = feed;
     if (video && this.video === null) {
-      this.video = video.codec;
+      this.video = video;
       const { codecs, live } = this.host;
-      if (video.codec === "h264" && decodesH264(codecs)) {
+      if (video === "h264" && decodesH264(codecs)) {
         this.pictures.decodeH264(codecs, feed, live, (reason) =>
           this.undecoded("H.264", reason, "its pictures are not shown"),
         );
-      } else if (video.codec === "h264") {
+      } else if (video === "h264") {
         this.undecoded("H.264", NO_CODECS, "its pictures are not shown");
       } else if (playsVideo(video)) {
         prepare(prepareVideo());
       } else {
-        this.gap(video.codec, "it does not play");
+        this.gap(video, "it does not play");
       }
     }
 
     if (sound && this.audio === null) {
-      this.audio = sound.codec;
+      this.audio = sound;
       if (!playsSound(sound)) {
-        this.gap(sound.codec, "its sound is not heard");
-      } else if (sound.codec === "aac" && this.host.sounds.audio && !decodesAac(this.host.codecs)) {
+        this.gap(sound, "its sound is not heard");
+      } else if (sound === "aac" && this.host.sounds.audio && !decodesAac(this.host.codecs)) {
         this.undecoded("AAC", NO_CODECS, "its sound is not heard");
-      } else if (sound.codec === "mp3" && this.host.sounds.audio) {
+      } else if (sound === "mp3" && this.host.sounds.audio) {
         prepare(prepareMp3());
       }
     }
@@ -607,11 +613,22 @@ export class NetStream {
         return;
       case "plays":
         this.state = "buffering";
-        this.fullFirst = download.feed.end !== null;
+        this.fullFirst = download.feed?.end !== null;
+        if (download.feed?.indexed) {
+          // A seek asked for before there was an index goes nowhere.
+          this.target = null;
+        }
+
         this.status("Play.Start");
         return;
       case "missing":
         this.status("Play.StreamNotFound", "error");
+        break;
+      case "broken":
+        this.status("Play.FileStructureInvalid");
+        break;
+      case "unplayable":
+        this.status("Play.NoSupportedTrackFound");
         break;
       case "empty":
         break;
@@ -629,26 +646,22 @@ export class NetStream {
   }
 
   private goTo(target: number): void {
-    const { begun } = this;
     this.target = null;
+    const { begun } = this;
     if (this.state === "bytes") {
       this.status("Seek.Notify", "status", { seekPoint: target / 1000 });
       return;
     }
 
-    const { feed } = this.download as Download;
+    const feed = this.download?.feed as Feed;
     const place = feed.seek(target);
     if (place) {
       this.status("Seek.Notify");
       this.restart(place);
       this.state = "buffering";
       this.fullFirst = false;
-      while (feed.video && this.pictures.waitsForKey && !this.unplayable) {
-        this.take(feed.packets[this.next++]);
-      }
-
-      this.seeking = begun;
-      this.arrive();
+      this.seeking = begun && place.complete;
+      this.arrive(feed);
       return;
     }
 
@@ -661,19 +674,30 @@ export class NetStream {
       }
     } else {
       this.state = "buffering";
-      if (begun) {
+      if (begun && !feed.indexed) {
         // On from what comes next.
-        this.restart({ index: feed.packets.length, time: this.played });
-        this.pictures.restart(this.next, true);
+        let index = this.next;
+        while (feed.packet(index)) {
+          index++;
+        }
+
+        this.restart({ index, time: this.played });
+        this.pictures.restart(index, true);
         this.adrift = true;
         this.lost = true;
       }
     }
   }
 
-  /** The first picture after a seek, and the seek's end with it, once it is decoded. */
-  private arrive(): void {
-    if (this.pictures.opening) {
+  /** The first picture after a seek, and the seek's end with it, once it has come and is decoded. */
+  private arrive(feed: Feed): void {
+    const waits = () => feed.video !== null && this.pictures.waitsForKey && !this.unplayable;
+    for (let packet = feed.packet(this.next); packet && waits(); packet = feed.packet(this.next)) {
+      this.next++;
+      this.take(packet);
+    }
+
+    if (this.pictures.opening || waits()) {
       return;
     }
 
@@ -712,7 +736,7 @@ export class NetStream {
       }
 
       if (this.seeking) {
-        this.arrive();
+        this.arrive(feed);
       }
 
       const filled = flushed || (this.lastRead !== NONE && this.ahead >= this.buffer);
@@ -777,26 +801,31 @@ export class NetStream {
       return;
     }
 
-    const { packets } = feed;
+    let packet = feed.packet(this.next);
+    const takeIt = (due: MediaPacket) => {
+      this.next++;
+      this.take(due);
+      packet = feed.packet(this.next);
+    };
     if (this.state === "buffering") {
-      while (this.next < packets.length && this.ahead < this.buffer) {
-        this.take(packets[this.next++]);
+      while (packet && this.ahead < this.buffer) {
+        takeIt(packet);
       }
     } else {
       // Of a file with sound it is the sound that is kept ready: where that has a hole or is
       // over, all is read up to the next of it, at once.
       const ready = () => (this.sound ? this.sound.left : this.ahead);
       let step = READ * Math.max(1, passed / LOOK);
-      while (this.next < packets.length && step > 0 && ready() < readAhead(this.buffer)) {
+      while (packet && step > 0 && ready() < readAhead(this.buffer)) {
         const { sound } = this;
         const before = ready();
-        this.take(packets[this.next++]);
+        takeIt(packet);
         // The first sound changes what is counted.
         step -= sound === this.sound ? Math.max(0, ready() - before) : 0;
       }
     }
 
-    if (feed.end === "whole" && !this.flushed && this.next === packets.length && this.next > 0) {
+    if (!packet && feed.end === "whole" && !this.flushed && this.next > 0) {
       this.flushed = true;
       this.sound?.finish();
       this.status("Buffer.Flush");
@@ -811,7 +840,7 @@ export class NetStream {
       case "sound":
         this.place(packet.time);
         this.soundRead = packet.time;
-        if (playsSound(packet)) {
+        if (playsSound(packet.codec)) {
           this.takeSound(packet);
         }
 
@@ -819,6 +848,13 @@ export class NetStream {
       case "script":
         this.scripts.push(packet);
         this.source.declared = sizeOf(packet.data) ?? this.source.declared;
+        break;
+      case "info":
+        this.scripts.push(packet);
+        this.source.declared = packet.size ?? this.source.declared;
+        break;
+      case "end":
+        this.frameRead = packet.time;
         break;
       case "setup":
         if (packet.codec === "aac") {
@@ -830,7 +866,7 @@ export class NetStream {
   }
 
   private takeFrame(packet: VideoPacket): void {
-    if (!playsVideo(packet)) {
+    if (!playsVideo(packet.codec)) {
       this.unplayable = true;
     } else if (this.pictures.waitsForKey && !packet.key) {
       return;
@@ -877,12 +913,19 @@ export class NetStream {
     this.sound.append(packet, this.soundSetup);
   }
 
-  /** The script tags due by `time`, in the file's order. */
+  /** What is due for the client by `time`, in the file's order. */
   private callDue(time: number): void {
     const { scripts } = this;
     let due = 0;
     for (; due < scripts.length && scripts[due].time <= time; due++) {
-      const { data, time: at } = scripts[due];
+      const packet = scripts[due];
+      const { time: at } = packet;
+      if (packet.type === "info") {
+        this.queue.push(() => this.listener.info(packet.handler, packet.value(), at));
+        continue;
+      }
+
+      const { data } = packet;
       const handler = handlerOf(data);
       if (handler !== null) {
         this.queue.push(() => this.listener.script(handler, data, at));
@@ -903,7 +946,7 @@ export class NetStream {
 
     // Of a file cut inside a tag all is played, and nothing comes after Buffer.Empty; an
     // encrypted one, and one whose sound the mixer stopped, stand still and tell nothing.
-    const read = this.next === feed.packets.length && !this.sound?.silenced;
+    const read = !feed.packet(this.next) && !this.sound?.silenced;
     if (read && this.ahead <= (feed.end === null ? DRY : 0)) {
       if (feed.end === "closed") {
         // Only a seek plays from here on, with a sound of its own.
@@ -918,6 +961,7 @@ export class NetStream {
 
   private finish(feed: Feed): void {
     this.state = "ended";
+    this.seeking = false;
     this.sound?.leaveOff();
     const last = this.scripts[this.scripts.length - 1]?.time ?? this.played;
     this.callDue(Number.POSITIVE_INFINITY);

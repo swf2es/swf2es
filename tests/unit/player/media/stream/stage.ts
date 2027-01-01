@@ -1,4 +1,5 @@
 // A stage for one stream: its host with a clock and a network of the test's own, and what it told.
+import type { ClientValue } from "../../../../../packages/format/dist/index.js";
 import type { FetchProgress, FetchResult } from "../../../../../packages/player/dist/hosts.js";
 import type { AudioHost } from "../../../../../packages/player/dist/media/audio.js";
 import type { MediaCodecs } from "../../../../../packages/player/dist/media/codecs.js";
@@ -47,6 +48,8 @@ export class Stage {
   readonly told: string[] = [];
   /** The infos of its events, by the event's name. */
   readonly infos: Record<string, unknown>[] = [];
+  /** What the client got of a file's own index. */
+  readonly values: ClientValue[] = [];
   readonly warnings: string[] = [];
   readonly answers: Answer[] = [];
   /** What a player stepped by hand waits for before its next frame. */
@@ -120,6 +123,10 @@ export class Stage {
           tell(SHORT[code] ?? code);
         },
         script: (handler, _data, time) => tell(time === 0 ? handler : `${handler} ${time}`),
+        info: (handler, value, time) => {
+          this.values.push(value);
+          tell(time === 0 ? handler : `${handler} ${time}`);
+        },
         complete: () => tell("complete"),
       },
       () => ({ ...mixOf(null), volume: this.volume }),

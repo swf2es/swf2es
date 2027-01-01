@@ -1001,7 +1001,7 @@ and decodes them through jxrlib's decoder.
 A DefineVideoStream's pictures are VideoFrame tags of the SWF's own
 timeline, and a placed Video shows the one its place's `ratio` names, in
 AS3 and AVM1 alike. Sorenson H.263 (codec 2), VP6 (4) and VP6 with alpha
-(5) are decoded; a stream of another codec shows nothing. FLV files are
+(5) are decoded; a stream of another codec shows nothing. Video files are
 [NetStream's](#netstream); `StageVideo` is not played.
 
 **Reading.** `readLibrary` keeps each stream's frames by number as it reads
@@ -1163,15 +1163,20 @@ F4V, M4V, M4A and MOV ones, which differ in little: ISO/IEC 14496-12, -14 and
 
 ## NetStream
 
-A `NetStream` on a `NetConnection` connected to `null` plays an FLV file into
-a `Video`. The core (`packages/player/src/media/stream/`) knows neither
+A `NetStream` on a `NetConnection` connected to `null` plays an FLV or MP4 file
+into a `Video`. The core (`packages/player/src/media/stream/`) knows neither
 virtual machine: it tells events by name and script data as AMF0, and
 `playerglobal/flash/net/NetStream.ts` makes AS3's objects of them,
 `avm1/streams.ts` ActionScript 1's and 2's. It does as Flash Player 32 does,
 measured with its projector. What follows is AS3's where it names events;
 [avm1.md](../avm1.md#streams) has what differs there.
 
-**Two machines** go side by side over the packets the download keeps:
+**The file's kind** is told by its first bytes, whatever its name or type says,
+and only its feed knows of it (`feed.ts`): `flv-feed.ts` keeps an FLV's packets
+as they come, `mp4-feed.ts` has an MP4's made one by one as its index says. The
+rest asks either for the packet at a place, and for the place of a seek.
+
+**Two machines** go side by side over the feed's packets:
 
 - *The reader* takes them ahead of the time played: `bufferTime` at once to
   start, then 150 ms of the file for each 20 ms that go by, until 2.35 s are
@@ -1213,10 +1218,10 @@ is a file that does not play, with why, as other loads are.
 **H.264 and AAC** are decoded by the browser's WebCodecs, or by classes with the
 same interface that a host gives (`MediaCodecs`, `media/codecs.ts`): the player
 has no decoder of its own for them. These decoders answer later, which only the
-files below know of; after the reader nothing knows that the file is an FLV.
+files below know of.
 
 - *Pictures* (`late-pictures.ts`) are decoded ahead of the reader, from the
-  packets the download keeps, so that what is told of a stream is as with other
+  feed's packets, so that what is told of a stream is as with other
   codecs. The first, and a seek's, is waited for before anything plays, however
   long the decoder takes; after that the time goes on, and a late picture is
   passed over.
@@ -1262,10 +1267,13 @@ browser but Firefox for Android; Safari has its `AudioDecoder` from version 26.
 Which codecs it has is the browser's: a Firefox without the system's H.264 has
 none.
 
-**Seeks** go to the key frame at or after the time asked, in what has come:
-past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.
-The file is kept as it came, so seeking back loads nothing. Without pictures, a
-seek goes to the sound at that time.
+**Seeks** in an FLV go to the key frame at or after the time asked, in what has
+come: past that is `Seek.InvalidTime`, as no part of a file is asked for by
+itself. In an MP4 they go to the key frame at or before it, and where that has
+not come yet the stream waits for it; only a time past the end is invalid. One
+asked for before the index is there is forgotten. The file is kept as it came, so
+seeking back loads nothing. Without pictures, a seek goes to the sound at that
+time.
 
 **A stream ends** with the player, with a SWF that `unloadAndStop` stops, or once
 its `NetStream` object is collected: its download, sound and decoder stop, as
@@ -1281,8 +1289,12 @@ What Flash does that is easy to miss:
 - A file whole by the first look tells `Play.Start`, `Buffer.Full` and then
   calls `onMetaData`; for one still coming `onMetaData` is before `Buffer.Full`.
 - `bufferTime` is 0.1 s at least, and a file shorter than it plays at its end.
-- A file cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
-  cut elsewhere ends as a whole one.
+- An FLV cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
+  cut elsewhere ends as a whole one, and so does an MP4 cut in its frames. One cut
+  in its index tells `Play.FileStructureInvalid`, and one without a track that
+  plays `Play.NoSupportedTrackFound`, neither of level "error".
+- An MP4 with its index at the end starts once all of it is there.
+- `onMetaData` is called again with each seek that lands at the start.
 - Script data's handlers are `client`'s, the stream itself by default. One that
   is missing or throws gives an `asyncError`. Some names are never called, nor
   missed, whatever their case: `play`, `pause`, `seek`, `close`, `send`,
@@ -1327,6 +1339,15 @@ What differs from Flash, on purpose or as not worth its cost:
   pictures whose first is seconds late or no key frame, or its extra
   `Buffer.Empty` for sound of an unknown codec.
 - Tags with times below 0 are played, where Flash ends at once.
+- In an MP4, MP3 is heard by either name for it (Flash plays `.mp3`, not MPEG-4's
+  `mp4a`), pictures are shown whose composition offsets are of the kind that may
+  be below 0 (`ctts` of version 1; Flash leaves the track out), and a track's
+  second sample description has its own setup data (Flash shows none of its
+  pictures).
+- Sound longer than H.264's pictures is heard to its end. Flash cuts it off once
+  the pictures end, 1.3 s of it or more.
+- An MP4 whose frames are all missing ends once, and does not tell `Buffer.Full`
+  and `Buffer.Empty` for ever.
 - In a page that is hidden a timer plays the frames (`playback.ts` of
   `@swf2es/web`), and a browser slows that to one a second: a stream's time and
   sound go on, but its events come that seldom.

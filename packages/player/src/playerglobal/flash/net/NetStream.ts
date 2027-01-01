@@ -1,6 +1,7 @@
 // flash.net.NetStream playing files, over the core in media/stream: its
 // calls passed on, its events made AS3's. A netStatus's info, the client's
 // methods and what is told where one fails are as Flash Player 32 has them.
+import type { ClientValue } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import type { SoundMix } from "../../../media/audio.js";
@@ -83,25 +84,67 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         dispatchEvent(s, self, made);
       }),
       script: teller((self, handler, data, time) => {
-        const args = argumentsOf(data);
-        const state = stateOf(self);
-        if (handler === "onMetaData") {
-          state.metaData = args[0] ?? null;
-        }
-
-        callClient(self, state.client, handler, args);
-        if (heard(self, "mediaTypeData")) {
-          const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
-          const event = s.rt.classNamed("flash.events::NetDataEvent");
-          const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
-          dispatchEvent(s, self, made);
-        }
+        tellClient(self, handler, argumentsOf(data), time);
+      }),
+      info: teller((self, handler, value, time) => {
+        tellClient(self, handler, [clientValue(value)], time);
       }),
       complete: teller((self) => {
         const info = s.rt.newObject(["code", "NetStream.Play.Complete", "level", "status"]);
         callClient(self, stateOf(self).client, "onPlayStatus", [info]);
       }),
     };
+  };
+
+  /** `self`'s client told, and who listens for all it is told. */
+  const tellClient = (self: AsObject, handler: string, args: Value[], time: number): void => {
+    const state = stateOf(self);
+    if (handler === "onMetaData") {
+      state.metaData = args[0] ?? null;
+    }
+
+    callClient(self, state.client, handler, args);
+    if (heard(self, "mediaTypeData")) {
+      const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
+      const event = s.rt.classNamed("flash.events::NetDataEvent");
+      const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
+      dispatchEvent(s, self, made);
+    }
+  };
+
+  /** What a file's index says, as AS3's objects. */
+  const clientValue = (value: ClientValue): Value => {
+    if (typeof value !== "object") {
+      return value;
+    }
+
+    if (value instanceof Uint8Array) {
+      const array = s.rt.construct(s.rt.classNamed("flash.utils::ByteArray"));
+      const bytes = avm2.bytesOf(s.rt, array);
+      bytes.write(value);
+      bytes.position = 0;
+      return array;
+    }
+
+    if (!("kind" in value)) {
+      return s.rt.array(value.map(clientValue));
+    }
+
+    if (value.kind === "matrix") {
+      return s.rt.construct(s.rt.classNamed("flash.geom::Matrix"), ...value.numbers);
+    }
+
+    const fields = Object.entries(value.fields);
+    if (value.kind === "object") {
+      return s.rt.newObject(fields.flatMap(([name, field]) => [name, clientValue(field)]));
+    }
+
+    const named = s.rt.array([]);
+    for (const [name, field] of fields) {
+      s.rt.setProperty(named, s.rt.publicName(name), clientValue(field));
+    }
+
+    return named;
   };
 
   /** The values after the handler's name in a script tag's `data`, up to one that is broken. */

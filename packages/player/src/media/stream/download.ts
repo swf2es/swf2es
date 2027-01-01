@@ -1,14 +1,29 @@
 // The file a stream plays, as the host brings it: its bytes go to the feed
-// as they come, and are kept until the stream plays another.
+// of its kind as they come, and are kept until the stream plays another.
 import type { FetchProgress, FetchResult } from "../../hosts.js";
 import { loadWarning, noAnswer } from "../../load-warning.js";
-import { Feed } from "./feed.js";
+import type { Feed } from "./feed.js";
+import { FlvFeed } from "./flv-feed.js";
+import { Mp4Feed } from "./mp4-feed.js";
 
 /** What bytesTotal says before a file's length is known. */
 const UNKNOWN_TOTAL = 0xffffffff;
 
+/** "FLV", which such a file starts with. */
+const FLV = [0x46, 0x4c, 0x56];
+
+/**
+ * What Flash makes of a file: "plays" once its header or its index has
+ * come, "missing" for none it can play, "broken" and "unplayable" for an
+ * MP4 that is not one to play, "waits" till one of them is known, and
+ * "empty" for a file with less than a header, of which it says nothing.
+ */
+export type Verdict = "plays" | "missing" | "broken" | "unplayable" | "waits" | "empty";
+
 export class Download {
-  readonly feed = new Feed();
+  /** Null until its first bytes tell what kind it is. */
+  feed: Feed | null = null;
+  private head: Uint8Array | null = null;
   loaded = 0;
   total = UNKNOWN_TOTAL;
   /** The decoders its codecs need that are still loading. */
@@ -66,26 +81,20 @@ export class Download {
     this.aborting.abort();
   }
 
-  /**
-   * What Flash makes of it: "plays" once the file's header has come,
-   * "missing" for no file it can play, "waits" till one of them is known,
-   * and "empty" for one with less than a header, of which it says nothing.
-   */
-  get verdict(): "plays" | "missing" | "waits" | "empty" {
-    const { feed, loaded } = this;
-    if (feed.refused || this.failed) {
-      return "missing";
-    }
+  get verdict(): Verdict {
+    const state = this.failed ? "foreign" : (this.feed?.state ?? "waits");
+    switch (state) {
+      case "waits":
+        if (!this.done) {
+          return "waits";
+        }
 
-    if (feed.started) {
-      return "plays";
+        return this.loaded === 0 && !this.local ? "missing" : "empty";
+      case "foreign":
+        return "missing";
+      default:
+        return state;
     }
-
-    if (!this.done) {
-      return "waits";
-    }
-
-    return loaded === 0 && !this.local ? "missing" : "empty";
   }
 
   /** Whether the server's answer told an error, whatever came with it. */
@@ -95,11 +104,15 @@ export class Download {
 
   /** What the host's log is told of one that does not play. */
   get warning(): string {
-    let why = "it is no FLV file";
+    let why = "it is no FLV or MP4 file";
     if (this.isError) {
       why = noAnswer(this.status);
     } else if (this.failed) {
       why = noAnswer(0);
+    } else if (this.verdict === "broken") {
+      why = "its index is missing or not whole";
+    } else if (this.verdict === "unplayable") {
+      why = "it has no H.264, AAC or MP3 that can be played";
     }
 
     return loadWarning(this.url || "a NetStream's file without a name", why);
@@ -116,8 +129,27 @@ export class Download {
       this.total = UNKNOWN_TOTAL;
     }
 
-    this.feed.add(bytes);
+    this.pass(bytes);
     this.came();
+  }
+
+  /** `bytes` go to the feed, or are kept until there is one. */
+  private pass(bytes: Uint8Array): void {
+    let piece = bytes;
+    if (this.head) {
+      piece = new Uint8Array(this.head.length + bytes.length);
+      piece.set(this.head);
+      piece.set(bytes, this.head.length);
+    }
+
+    if (!this.feed && piece.length < FLV.length) {
+      this.head = piece;
+      return;
+    }
+
+    this.head = null;
+    this.feed ??= FLV.every((byte, i) => byte === piece[i]) ? new FlvFeed() : new Mp4Feed();
+    this.feed.add(piece);
   }
 
   private finish(broken: boolean): void {
@@ -127,7 +159,7 @@ export class Download {
         this.total = this.loaded;
       }
 
-      this.feed.finish(broken);
+      this.feed?.finish(broken);
     }
   }
 }

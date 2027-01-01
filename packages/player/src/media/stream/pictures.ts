@@ -31,8 +31,9 @@ type OwnCodec = "sorenson" | "vp6" | "vp6Alpha";
 const isOwn = (codec: VideoPacket["codec"]): codec is OwnCodec =>
   codec === "sorenson" || codec === "vp6" || codec === "vp6Alpha";
 
-/** Whether a stream with `packet` plays: one in H.264 does without its pictures too, where nothing decodes it. */
-export const playsVideo = ({ codec }: VideoPacket): boolean => isOwn(codec) || codec === "h264";
+/** Whether a stream with pictures in `codec` plays: one in H.264 does without them too, where nothing decodes it. */
+export const playsVideo = (codec: VideoPacket["codec"]): boolean =>
+  isOwn(codec) || codec === "h264";
 
 /**
  * Whether a Video keeps its last picture until another comes, as its stream
