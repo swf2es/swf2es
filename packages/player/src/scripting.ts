@@ -503,6 +503,10 @@ export class Scripting {
   mouseStageX = 0;
   mouseStageY = 0;
   frameRate = 24;
+  /** The rate of the stream that paces the player (media/sounds.ts, pacer); null while none does. */
+  pacedRate: number | null = null;
+  /** Whether the main SWF is in its first frame, until the player goes on to its second. */
+  opening = true;
   /** Whether the SWF's header has a rate of 0, which stage.frameRate reads until a script sets one. */
   unrated = false;
   /** Frames played since the start. */
