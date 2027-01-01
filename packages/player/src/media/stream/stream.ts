@@ -435,7 +435,7 @@ export class NetStream {
 
   /** Whether it holds what its SWF's end must free, though it rests. */
   get holding(): boolean {
-    return this.pictures.decoding;
+    return this.pictures.decoding || !!this.sound?.decoding;
   }
 
   /** The player looks at it, between frames, at `now` by its clock. */
@@ -466,10 +466,11 @@ export class NetStream {
 
     this.tell();
     this.starting &&= !this.begun;
-    // From here on only a seek plays, from a key frame, for which there is a new decoder.
+    // From here on only a seek plays, from a key frame, for which there are new decoders.
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
       this.pictures.rest();
+      this.sound?.rest();
     } else if (this.paused || this.resting) {
       this.pictures.keep();
     }

@@ -120,6 +120,11 @@ export class AacDecoder {
     }
   }
 
+  /** Whether it has a decoder open. */
+  get open(): boolean {
+    return this.decoder !== null;
+  }
+
   close(): void {
     this.pieces.length = 0;
     this.sent = 0;

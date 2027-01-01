@@ -174,6 +174,16 @@ export class StreamSound implements Arriving {
   /** Nothing of it is played any more. */
   close(): void {
     this.pause();
+    this.rest();
+  }
+
+  /** Whether it has a decoder open. */
+  get decoding(): boolean {
+    return !!this.aac?.open;
+  }
+
+  /** Nothing is decoded any more: the decoder is let go of. What is left still counts as buffered. */
+  rest(): void {
     this.aac?.close();
   }
 
