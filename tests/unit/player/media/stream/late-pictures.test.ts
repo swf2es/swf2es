@@ -740,6 +740,16 @@ test("a file plays to its end however its pieces come between the looks", async 
   }
 });
 
+test("a file cut before its buffer is full never says it is, not to a seek before its first picture", async () => {
+  const stage = new Stage({ codecs: new LateCodecs().codecs, live: true });
+  stage.stream.bufferTime = 5;
+  await stage.play(file(setup(), meta, ...pictures(10)).slice(0, -5));
+  assert.equal(stage.pass(20).take(), "start");
+  stage.stream.seek(99);
+  await stage.live(200);
+  assert.equal(stage.take(), "SeekStart.Notify onMetaData Seek.InvalidTime stop flush");
+});
+
 test("a player stepped by hand shows the same each time, however late its decoder is", async () => {
   const runs = [];
   for (const held of [1, 2, 7]) {

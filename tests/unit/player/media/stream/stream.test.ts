@@ -723,6 +723,24 @@ test("a file cut inside a tag's body runs dry, and one cut elsewhere ends", asyn
   assert.equal(stage.pass(3000).take(), "start onMetaData full empty");
 });
 
+test("a file cut before its buffer is full tells its script data, and a seek then no more than that", async () => {
+  const file = streamFile({ video: 1000 });
+  for (const to of [99, 0]) {
+    const stage = new Stage();
+    stage.stream.bufferTime = 5;
+    await stage.play(file.subarray(0, file.length - 5));
+    assert.equal(stage.pass(1000).take(), "start onMetaData");
+    assert.deepEqual([stage.stream.time, stage.picture, stage.awake], [0, 0, false]);
+    stage.stream.seek(to);
+    assert.equal(
+      stage.pass(1000).take(),
+      to === 0
+        ? "SeekStart.Notify Seek.Notify onMetaData"
+        : "SeekStart.Notify Seek.InvalidTime stop flush",
+    );
+  }
+});
+
 test("an encrypted tag ends what is read, without a word", async () => {
   const tags = streamTags({ video: 2000 }).map(({ tag }) => tag);
   tags.splice(11, 0, flvTag(9 | 0x20, new Uint8Array(20), { time: 1000 }));

@@ -465,7 +465,7 @@ export class NetStream {
     }
 
     this.tell();
-    this.starting &&= !this.begun;
+    this.starting &&= this.held;
     // From here on only a seek plays, from a key frame, for which there are new decoders.
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
@@ -482,6 +482,11 @@ export class NetStream {
         this.host.track(ready);
       }
     }
+  }
+
+  /** Whether the start waits for the first picture, which is still being decoded. */
+  private get held(): boolean {
+    return this.fullFirst && this.state === "buffering" && this.pictures.opening;
   }
 
   /** All this look has to tell. A handler may close it, which takes nothing back, or have it play or seek, which does. */
@@ -506,6 +511,11 @@ export class NetStream {
   /** How much is read ahead of the time played, in ms. */
   private get ahead(): number {
     return this.lastRead === NONE ? 0 : this.lastRead - this.played;
+  }
+
+  /** Whether there is enough to play; `flushed`: the file's end was read. */
+  private fills(flushed: boolean): boolean {
+    return flushed || (this.lastRead !== NONE && this.ahead >= this.buffer);
   }
 
   private status(
@@ -665,8 +675,11 @@ export class NetStream {
     if (this.starting) {
       // Flash has told the rest by now: here the first picture is still being decoded.
       this.starting = false;
-      this.begun = true;
-      this.status("Buffer.Full");
+      if (this.fills(this.flushed)) {
+        this.begun = true;
+        this.status("Buffer.Full");
+      }
+
       this.callDue(this.played);
     }
 
@@ -751,7 +764,7 @@ export class NetStream {
     this.read(passed, feed);
     // A decoder that answers later is waited for, as a buffer that fills.
     const { opening } = this.pictures;
-    if (opening && this.fullFirst && this.state === "buffering") {
+    if (this.held) {
       return;
     }
 
@@ -764,8 +777,7 @@ export class NetStream {
         this.arrive(feed);
       }
 
-      const filled = flushed || (this.lastRead !== NONE && this.ahead >= this.buffer);
-      if (filled && !opening) {
+      if (this.fills(flushed) && !opening) {
         this.state = "playing";
         this.begun = true;
         this.playedBefore = null;
