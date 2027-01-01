@@ -690,6 +690,8 @@ export class NetStream {
 
     this.status("Seek.InvalidTime", "error", { details: `${feed.lastKey / 1000}` });
     if (feed.end !== null) {
+      // The seek before it may still have waited for its picture.
+      this.seeking = false;
       if (this.state !== "dead") {
         this.state = "dead";
         this.status("Play.Stop");

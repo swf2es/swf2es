@@ -278,6 +278,20 @@ test("a seek past the end stops the stream until another, and tells 0 for the la
   assert.equal(await told(stage, 200), "SeekStart.Notify Seek.Notify full flush");
   assert.equal(stage.picture >= 10, true);
 
+  // One while the seek before it still waits for its picture ends that one too.
+  const two = await playing([pictures(20)], {}, stageOf(new LateCodecs(), true));
+  await two.live(200);
+  two.take();
+  two.stream.seek(1);
+  two.pass(20);
+  two.stream.seek(99);
+  assert.equal(
+    two.pass(20).take(),
+    "SeekStart.Notify Seek.Notify SeekStart.Notify Seek.InvalidTime stop flush",
+  );
+  await two.live(100);
+  assert.deepEqual([two.take(), two.awake], ["", false]);
+
   // The very end of pictures alone is no time past it.
   stage.stream.seek(2);
   assert.equal(
