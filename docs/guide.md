@@ -438,9 +438,11 @@ It is off by default, as some things then look other than Flash draws them:
 - With `interpolate` on, a part moves smoothly between the SWF's frames, but
   what moves inside it steps from frame to frame.
 
-What stands still looks as it does without, but for the smoothness of its
-edges. Device text and text with advanced anti-aliasing, what a script
-masks, videos and 3D are never kept as pictures. See
+What stands still differs least: its edges are smoother, and a part with a
+filter can be up to half a pixel from its place. Device text and text with
+advanced anti-aliasing, what a script masks, videos and 3D are never kept as
+pictures, nor is a part with, or inside, a shader, a displacement map or
+another filter that fills its whole rectangle. See
 [kept pictures](architecture/compositing.md#kept-pictures) for which parts
 it takes.
 

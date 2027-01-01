@@ -649,30 +649,41 @@ that instead, on the WebGL view alone.
 - **What has none.** What a number cannot tell of, or a picture not show,
   is drawn as ever, and so is all that holds it: a mask, a scroll
   rectangle, a 9-slice grid, 3D, an opaque background, a video, a shader,
-  as a fill, a blend or a filter, and a displacement map, an object's own
-  filter too; a line that keeps its width along an axis of the stage, or
-  both; a bitmap fill that repeats from the stage's corner, as one of a
-  matrix that collapses does; device text, which is rasterized for the
-  screen's pixels, and text of advanced anti-aliasing, whose edges are
-  found for each. So is a Bitmap shown at the display's resolution
-  (`bitmapResolution`). A stage of one sample a pixel, as any is at the low
-  quality, has none of plain containers, as a canvas and a texture put an
-  edge through a pixel's centre on different sides of it.
+  as a fill or a blend; a line that keeps its width along an axis of the
+  stage, or both; a bitmap fill that repeats from the stage's corner, as
+  one of a matrix that collapses does; device text, which is rasterized
+  for the screen's pixels, and text of advanced anti-aliasing, whose edges
+  are found for each. So is a Bitmap shown at the display's resolution
+  (`bitmapResolution`). A stage of one sample a pixel, as any is at the
+  low quality, has none of plain containers, as a canvas and a texture put
+  an edge through a pixel's centre on different sides of it. And what is
+  drawn past its bounds has none, as a script's mitred corner is, or a
+  SWF's shape larger than its tag says: a picture is sized by the bounds,
+  and what it is to hold measured against them as it is drawn, once for
+  all the frames it is shown in.
+- **Filters that go by a box.** A ShaderFilter, a displacement map, a
+  convolution, a colour matrix with an alpha offset, and a gradient glow
+  or bevel outside its object with a colour where nothing is, fill or read
+  the whole box of what they filter (`goesByBox`). So does a blend shader,
+  where its object has filters too. On the stage that box is of whole
+  stage pixels, and a picture is a few pixels larger than what is drawn in
+  it. So neither a part with such a filter nor anything in it has a
+  picture: the walk carries that down (`Pictures.inBox`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
   picture, drawn after the frame for the next; what is seen once is only
   noted, so that movement a script makes up costs little more than the
-  numbers. A part that stands for two frames waits for one too (for
-  more, where its pictures were let go of soon after they were drawn),
-  or 32 where it is filtered, not turned and blends in no mode, as what
-  its filters made last is shown again meanwhile. One not all there yet,
-  as with a bitmap still to be decoded or a line that found no memory,
-  is drawn as ever till it is. Drawing them takes up to 8 ms a frame
-  (`keepPicturesTime`), and past a stock of 2,000 to begin with and a
-  few a frame, no more are drawn than half of those shown. A plain
-  container, neither filtered nor blended, asks once what is in it stood
-  for three frames, if it is of four draws or more: its picture spares
-  the walk of them.
+  numbers. A part that stands for two frames waits for one too (for more,
+  where its pictures were let go of soon after they were drawn), or 32
+  where it is filtered, not turned and blends in no mode, as what its
+  filters made last is shown again meanwhile. One not all there yet, as
+  with a bitmap still to be decoded or a line that found no memory, is
+  drawn as ever till it is. Drawing them takes up to 8 ms a frame
+  (`keepPicturesTime`), and past a stock of 2,000 to begin with and a few
+  a frame, no more are drawn than half of those shown. A plain container,
+  neither filtered nor blended, asks once what is in it stood for three
+  frames, if it is of four draws or more: its picture spares the walk of
+  them.
 - **At what transform.** A part that stands still, or that filters make
   something else of turned, or a drawing in it is another turned
   (triangles culled as they face, a gradient whose matrix collapses), or
@@ -681,40 +692,46 @@ that instead, on the WebGL view alone.
   transform's stretch alone (the root of its square), up to a fifth
   larger, and turned as it is shown, smoothed, its hairlines as wide as
   the screen's: a filter that looks the same turned (a blur or a glow as
-  wide as high, a colour matrix that leaves clear pixels clear) then looks
-  so on a slanted part too (`scene/picture-draw.ts`). Either is filtered
-  as on the stage, where a glow grows a part by a pixel more than in a
-  draw into a bitmap.
+  wide as high, a colour matrix) then looks so on a slanted part too
+  (`scene/picture-draw.ts`).
 - **How it is shown.** As a quad of the fill program, in the runs of the
   fills beside it, in the object's colour. On an opaque stage ADD goes in
   the same run, and MULTIPLY and SCREEN take a run of their own
   (`SceneList.draw`); any other mode, or a picture in a layer, takes a
-  layer of the one quad, drawn straight onto what is below.
+  layer of the one quad, drawn straight onto what is below; in a layer it
+  reaches as far past the stage's sides as the part's filters would, for
+  filters around it to read.
 - **Where it is kept.** In cells of pages of 2048 by 2048
   (`scene/picture-pages.ts`), 128 MB of them at most
   (`keepPicturesBudget`), 512 pixels a side of one at most. With no room
   left, one takes the place of those that cost more than twice its own
   texels for each time they are shown, by how many frames pass between
-  two; else it is not kept, and its part drawn as ever. So a round of
-  more than there is room for is kept in part, and does not push itself
-  out. What was not shown for 600 frames goes, its quad with it, which
-  stays as long as its picture however long the stage stands. All go
-  with another size, scale or quality of the stage, or where another view
-  draws the same list.
+  two; else its part is drawn as ever, and it is asked for again 8 frames
+  later. So a round of more than there is room for is kept in part, and
+  does not push itself out. The longer a part has stayed, shown in every
+  frame, the longer it is taken to, and the sooner it takes the room of
+  others: a new scene has its pictures some 20 frames after it took the
+  place of one that filled the room. What was not shown for 600 frames
+  goes, its quad with it, which stays as long as its picture however long
+  the stage stands. All go with another size, scale or quality of the
+  stage, or where another view draws the same list.
 
 What differs from Flash: a turned or drifting picture is read between its
-texels, so its edges and hairlines are a little softer; a filter's blur is
-kept to within a tenth or so of its size as the part grows; a colour
-transform colours what a blend's parts make together, up to 95 of 255 off
-where they overlap; and a filtered part that drifts steps to the nearest
-whole pixel, on other frames than its kept output would. Children that
-erase, or keep by their alpha, over each other in a layer that does the
-same differ too, where this renderer is not Flash's without pictures either.
-Under the page's `interpolate`, a picture moves between the SWF's frames
-and what is in it does not. A part a script puts on top of its siblings
-again each frame (`addChildAt`) is taken for a new one each time, and
-gains nothing. `tests/player/picture-scenes.ts` compares each of the cases
-above with what is drawn without pictures.
+texels, so its edges and hairlines are a little softer; one that stands
+has edges of 16 samples a pixel where the stage has 4, and a filtered one
+may lie up to half a pixel off, where its picture was drawn for its like
+elsewhere in a pixel; a filter's blur is kept to within a tenth or so of
+its size as the part grows; a colour transform colours what a blend's
+parts make together, up to 95 of 255 off where they overlap; and a
+filtered part that drifts steps to the nearest whole pixel, on other
+frames than its kept output would. Children that erase, or keep by their
+alpha, over each other in a layer that does the same differ too, where
+this renderer is not Flash's without pictures either. Under the page's
+`interpolate`, a picture moves between the SWF's frames and what is in it
+does not. A part a script puts on top of its siblings again each frame
+(`addChildAt`) is taken for a new one each time, and while it turns gains
+nothing. `tests/player/picture-scenes.ts` compares each of the cases above
+with what is drawn without pictures.
 
 ## Masks and scroll rectangles
 
