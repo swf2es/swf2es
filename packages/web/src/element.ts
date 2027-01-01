@@ -40,11 +40,16 @@ const ElementBase = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
 const CONTROLS = Symbol.for("swf2es.scripting");
 const AVM1_CONTROLS = Symbol.for("swf2es.avm1Scripting");
 
-/** Control an ActionScript 1 or 2 movie using its native clip and variable names. */
-export function scripting(element: Swf2esPlayerElement, vm: "avm1"): Avm1Movie;
+/** Control an ActionScript 1 or 2 movie using its native clip and variable names.
+ * `M`, a type of the page's own for the movie, is taken at its word. */
+export function scripting<M extends object = Avm1Movie>(
+  element: Swf2esPlayerElement,
+  vm: "avm1",
+): M;
 /** Control the current AS3 movie from the page after awaiting element.ready.
- * This grants the movie no additional access to the page. */
-export function scripting(element: Swf2esPlayerElement): ScriptedMovie;
+ * This grants the movie no additional access to the page. `M`, a type of the
+ * page's own for the movie, is taken at its word. */
+export function scripting<M extends object = ScriptedMovie>(element: Swf2esPlayerElement): M;
 export function scripting(element: Swf2esPlayerElement, vm?: "avm1"): ScriptedMovie | Avm1Movie {
   if (vm === "avm1") {
     return element[AVM1_CONTROLS]();

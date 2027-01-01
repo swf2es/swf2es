@@ -401,9 +401,13 @@ to its declarations, and a Vector a Ref to its storage class's
 void is `void`. A getter without a setter, or a constant, is `readonly`;
 a parameter with a default is optional, and `...rest` is `Value[]`.
 Parameter names are the AS3 sources' (as3/playerglobal/src, as3/air/src),
-as the ABCs have none. Only public names are declared: members in the AS3,
+as the ABCs have none. Only what a plain name reaches is declared: public
+members, and the methods in the AS3 namespace that a built-in class's
+prototype has too, as Array's `push` and Date's `getTime`, but for
+`insertAt` and `removeAt`, which no prototype has. XML's and XMLList's are
+left out, as a plain name there is a child element's. Members in the
 flash_proxy or a class's own namespaces, internal and protected ones, and
-a package's functions, variables and constants are not, yet.
+a package's functions, variables and constants are not declared, yet.
 
 `pnpm as3:playerglobal`, `pnpm as3:air` and `tools/avmplus-libraries.ts
 --update` write the declarations again after their library, and

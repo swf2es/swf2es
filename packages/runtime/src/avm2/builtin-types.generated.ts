@@ -126,7 +126,25 @@ export interface As3_ArgumentError$ {
 }
 
 export interface As3_Array extends As3_Object {
+  concat(...rest: Value[]): Ref<As3_Array> | null;
+  every(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  filter(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3_Array> | null;
+  forEach(arg0: Ref<As3_Function> | null, arg1?: Value): void;
+  indexOf(arg0: Value, arg1?: Value): number;
+  join(arg0?: Value): string | null;
+  lastIndexOf(arg0: Value, arg1?: Value): number;
   length: number;
+  map(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3_Array> | null;
+  pop(): Value;
+  push(...rest: Value[]): number;
+  reverse(): Ref<As3_Array> | null;
+  shift(): Value;
+  slice(arg0?: Value, arg1?: Value): Ref<As3_Array> | null;
+  some(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  sort(...rest: Value[]): Value;
+  sortOn(arg0: Value, arg1?: Value, ...rest: Value[]): Value;
+  splice(...rest: Value[]): Value;
+  unshift(...rest: Value[]): number;
 }
 
 export interface As3_Array$ {
@@ -159,6 +177,24 @@ export interface As3_Date extends As3_Object {
   readonly dayUTC: number;
   fullYear: number;
   fullYearUTC: number;
+  getDate(): number;
+  getDay(): number;
+  getFullYear(): number;
+  getHours(): number;
+  getMilliseconds(): number;
+  getMinutes(): number;
+  getMonth(): number;
+  getSeconds(): number;
+  getTime(): number;
+  getTimezoneOffset(): number;
+  getUTCDate(): number;
+  getUTCDay(): number;
+  getUTCFullYear(): number;
+  getUTCHours(): number;
+  getUTCMilliseconds(): number;
+  getUTCMinutes(): number;
+  getUTCMonth(): number;
+  getUTCSeconds(): number;
   hours: number;
   hoursUTC: number;
   milliseconds: number;
@@ -169,8 +205,31 @@ export interface As3_Date extends As3_Object {
   monthUTC: number;
   seconds: number;
   secondsUTC: number;
+  setDate(arg0?: Value): number;
+  setFullYear(arg0?: Value, arg1?: Value, arg2?: Value): number;
+  setHours(arg0?: Value, arg1?: Value, arg2?: Value, arg3?: Value): number;
+  setMilliseconds(arg0?: Value): number;
+  setMinutes(arg0?: Value, arg1?: Value, arg2?: Value): number;
+  setMonth(arg0?: Value, arg1?: Value): number;
+  setSeconds(arg0?: Value, arg1?: Value): number;
+  setTime(arg0?: Value): number;
+  setUTCDate(arg0?: Value): number;
+  setUTCFullYear(arg0?: Value, arg1?: Value, arg2?: Value): number;
+  setUTCHours(arg0?: Value, arg1?: Value, arg2?: Value, arg3?: Value): number;
+  setUTCMilliseconds(arg0?: Value): number;
+  setUTCMinutes(arg0?: Value, arg1?: Value, arg2?: Value): number;
+  setUTCMonth(arg0?: Value, arg1?: Value): number;
+  setUTCSeconds(arg0?: Value, arg1?: Value): number;
   time: number;
   readonly timezoneOffset: number;
+  toDateString(): string | null;
+  toLocaleDateString(): string | null;
+  toLocaleString(): string | null;
+  toLocaleTimeString(): string | null;
+  toString(): string | null;
+  toTimeString(): string | null;
+  toUTCString(): string | null;
+  valueOf(): number;
 }
 
 export interface As3_Date$ {
@@ -205,6 +264,8 @@ export interface As3_EvalError$ {
 }
 
 export interface As3_Function extends As3_Object {
+  apply(arg0?: Value, arg1?: Value): Value;
+  call(arg0?: Value, ...rest: Value[]): Value;
   readonly length: number;
   prototype: Value;
 }
@@ -254,7 +315,9 @@ export interface As3_Math$ {
 
 export interface As3_Namespace extends As3_Object {
   readonly prefix: Value;
+  toString(): string | null;
   readonly uri: string | null;
+  valueOf(): string | null;
 }
 
 export interface As3_Namespace$ {
@@ -307,7 +370,9 @@ export interface As3_Object$ {
 
 export interface As3_QName extends As3_Object {
   readonly localName: string | null;
+  toString(): string | null;
   readonly uri: Value;
+  valueOf(): Ref<As3_QName> | null;
 }
 
 export interface As3_QName$ {
@@ -328,12 +393,14 @@ export interface As3_ReferenceError$ {
 
 export interface As3_RegExp extends As3_Object {
   readonly dotall: boolean;
+  exec(arg0?: string | null): Value;
   readonly extended: boolean;
   readonly global: boolean;
   readonly ignoreCase: boolean;
   lastIndex: number;
   readonly multiline: boolean;
   readonly source: string | null;
+  test(arg0?: string | null): boolean;
 }
 
 export interface As3_RegExp$ {
@@ -347,10 +414,30 @@ export interface As3_SecurityError$ {
 }
 
 export interface As3_String extends As3_Object {
+  charAt(arg0?: number): string | null;
+  charCodeAt(arg0?: number): number;
+  concat(...rest: Value[]): string | null;
+  indexOf(arg0?: string | null, arg1?: number): number;
+  lastIndexOf(arg0?: string | null, arg1?: number): number;
   readonly length: number;
+  localeCompare(arg0?: Value): number;
+  match(arg0?: Value): Ref<As3_Array> | null;
+  replace(arg0?: Value, arg1?: Value): string | null;
+  search(arg0?: Value): number;
+  slice(arg0?: number, arg1?: number): string | null;
+  split(arg0?: Value, arg1?: Value): Ref<As3_Array> | null;
+  substr(arg0?: number, arg1?: number): string | null;
+  substring(arg0?: number, arg1?: number): string | null;
+  toLocaleLowerCase(): string | null;
+  toLocaleUpperCase(): string | null;
+  toLowerCase(): string | null;
+  toString(): string | null;
+  toUpperCase(): string | null;
+  valueOf(): string | null;
 }
 
 export interface As3_String$ {
+  fromCharCode(...rest: Value[]): string | null;
   readonly length: number;
 }
 
@@ -387,12 +474,15 @@ export interface As3_VerifyError$ {
 export interface As3_XML extends As3_Object {}
 
 export interface As3_XML$ {
+  defaultSettings(): Value;
   ignoreComments: boolean;
   ignoreProcessingInstructions: boolean;
   ignoreWhitespace: boolean;
   readonly length: Value;
   prettyIndent: number;
   prettyPrinting: boolean;
+  setSettings(arg0?: Value): void;
+  settings(): Value;
 }
 
 export interface As3_XMLList extends As3_Object {}
@@ -406,29 +496,105 @@ export interface As3___AS3___vec_Vector extends As3_Object {}
 export interface As3___AS3___vec_Vector$ {}
 
 export interface As3___AS3___vec_Vector$double extends As3_Object {
+  concat(...rest: Value[]): Ref<As3___AS3___vec_Vector$double> | null;
+  every(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  filter(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3___AS3___vec_Vector$double> | null;
   fixed: boolean;
+  forEach(arg0: Ref<As3_Function> | null, arg1?: Value): void;
+  indexOf(arg0: number, arg1?: number): number;
+  join(arg0?: string | null): string | null;
+  lastIndexOf(arg0: number, arg1?: number): number;
   length: number;
+  map(arg0: Ref<As3_Function> | null, arg1?: Value): Value;
+  pop(): number;
+  push(...rest: Value[]): number;
+  reverse(): Ref<As3___AS3___vec_Vector$double> | null;
+  shift(): number;
+  slice(arg0?: number, arg1?: number): Ref<As3___AS3___vec_Vector$double> | null;
+  some(arg0: Value, arg1?: Value): boolean;
+  sort(arg0: Value): Ref<As3___AS3___vec_Vector$double> | null;
+  splice(arg0: number, arg1: number, ...rest: Value[]): Ref<As3___AS3___vec_Vector$double> | null;
+  toLocaleString(): string | null;
+  toString(): string | null;
+  unshift(...rest: Value[]): number;
 }
 
 export interface As3___AS3___vec_Vector$double$ {}
 
 export interface As3___AS3___vec_Vector$int extends As3_Object {
+  concat(...rest: Value[]): Ref<As3___AS3___vec_Vector$int> | null;
+  every(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  filter(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3___AS3___vec_Vector$int> | null;
   fixed: boolean;
+  forEach(arg0: Ref<As3_Function> | null, arg1?: Value): void;
+  indexOf(arg0: number, arg1?: number): number;
+  join(arg0?: string | null): string | null;
+  lastIndexOf(arg0: number, arg1?: number): number;
   length: number;
+  map(arg0: Ref<As3_Function> | null, arg1?: Value): Value;
+  pop(): number;
+  push(...rest: Value[]): number;
+  reverse(): Ref<As3___AS3___vec_Vector$int> | null;
+  shift(): number;
+  slice(arg0?: number, arg1?: number): Ref<As3___AS3___vec_Vector$int> | null;
+  some(arg0: Value, arg1?: Value): boolean;
+  sort(arg0: Value): Ref<As3___AS3___vec_Vector$int> | null;
+  splice(arg0: number, arg1: number, ...rest: Value[]): Ref<As3___AS3___vec_Vector$int> | null;
+  toLocaleString(): string | null;
+  toString(): string | null;
+  unshift(...rest: Value[]): number;
 }
 
 export interface As3___AS3___vec_Vector$int$ {}
 
 export interface As3___AS3___vec_Vector$object extends As3_Object {
+  concat(...rest: Value[]): Ref<As3___AS3___vec_Vector$object> | null;
+  every(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  filter(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3___AS3___vec_Vector$object> | null;
   fixed: boolean;
+  forEach(arg0: Ref<As3_Function> | null, arg1?: Value): void;
+  indexOf(arg0: Value, arg1?: number): number;
+  join(arg0?: string | null): string | null;
+  lastIndexOf(arg0: Value, arg1?: number): number;
   length: number;
+  map(arg0: Ref<As3_Function> | null, arg1?: Value): Value;
+  pop(): Value;
+  push(...rest: Value[]): number;
+  reverse(): Ref<As3___AS3___vec_Vector$object> | null;
+  shift(): Value;
+  slice(arg0?: number, arg1?: number): Ref<As3___AS3___vec_Vector$object> | null;
+  some(arg0: Value, arg1?: Value): boolean;
+  sort(arg0: Value): Ref<As3___AS3___vec_Vector$object> | null;
+  splice(arg0: number, arg1: number, ...rest: Value[]): Ref<As3___AS3___vec_Vector$object> | null;
+  toLocaleString(): string | null;
+  toString(): string | null;
+  unshift(...rest: Value[]): number;
 }
 
 export interface As3___AS3___vec_Vector$object$ {}
 
 export interface As3___AS3___vec_Vector$uint extends As3_Object {
+  concat(...rest: Value[]): Ref<As3___AS3___vec_Vector$uint> | null;
+  every(arg0: Ref<As3_Function> | null, arg1?: Value): boolean;
+  filter(arg0: Ref<As3_Function> | null, arg1?: Value): Ref<As3___AS3___vec_Vector$uint> | null;
   fixed: boolean;
+  forEach(arg0: Ref<As3_Function> | null, arg1?: Value): void;
+  indexOf(arg0: number, arg1?: number): number;
+  join(arg0?: string | null): string | null;
+  lastIndexOf(arg0: number, arg1?: number): number;
   length: number;
+  map(arg0: Ref<As3_Function> | null, arg1?: Value): Value;
+  pop(): number;
+  push(...rest: Value[]): number;
+  reverse(): Ref<As3___AS3___vec_Vector$uint> | null;
+  shift(): number;
+  slice(arg0?: number, arg1?: number): Ref<As3___AS3___vec_Vector$uint> | null;
+  some(arg0: Value, arg1?: Value): boolean;
+  sort(arg0: Value): Ref<As3___AS3___vec_Vector$uint> | null;
+  splice(arg0: number, arg1: number, ...rest: Value[]): Ref<As3___AS3___vec_Vector$uint> | null;
+  toLocaleString(): string | null;
+  toString(): string | null;
+  unshift(...rest: Value[]): number;
 }
 
 export interface As3___AS3___vec_Vector$uint$ {}
