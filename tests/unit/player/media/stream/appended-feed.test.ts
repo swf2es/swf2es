@@ -608,4 +608,21 @@ test("what was played is let go of, however long a script goes on", async () => 
   give(late, "resetBegin", more(true));
   await late.step(1000, 100);
   assert.ok(late.stream.decodedFrames > before + 5);
+
+  // Of one whose H.264 was given up, the sound alone goes on.
+  const given = new Stage({ codecs: new LateCodecs({ damaged: [1] }).codecs });
+  given.stream.play(null);
+  give(given, flv([h264Tag(0, setup, { kind: 0 }).tag]));
+  give(given, flvTags(Array.from({ length: 50 }, (_, i) => packet(i * 20, true))).subarray(4));
+  await given.step(1500);
+  assert.equal(given.warnings.length, 1);
+  // 176 kB a second.
+  const left = await grown(given, 100, () =>
+    flv(
+      Array.from({ length: 5 }, (_, i) =>
+        flvTag(8, [0x3f, ...new Uint8Array(35_280)], { time: i * 200 }),
+      ),
+    ),
+  );
+  assert.ok(left < 5, `${left} MB`);
 });

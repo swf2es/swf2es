@@ -240,10 +240,14 @@ export class LatePictures {
     this.pump();
   }
 
-  /** The place of the first packet it may still ask its feed for: the last key frame's, as another decoder starts there. */
+  /**
+   * The place of the first packet it may still ask its feed for: the last key
+   * frame's, as another decoder starts there; of none until the next start
+   * where nothing is decoded.
+   */
   get needed(): number {
     if (this.closed || this.failed) {
-      return this.read;
+      return Number.POSITIVE_INFINITY;
     }
 
     const { keys } = this;
