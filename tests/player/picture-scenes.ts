@@ -685,6 +685,15 @@ const { value, exception } = await withPage(
     }), { frames: 50, options: { resolution }, told: none });
   }
 
+  // A tint pads nothing: of sides that end inside a pixel of the canvas none is cut. Squares of 14,
+  // as the stage cuts one of an odd size itself.
+  scene("tinted", stage((root) => {
+    const tint = filterDefaults("colorMatrix");
+    const red = { ...tint, matrix: tint.matrix.map((n, i) => (i === 4 ? 90 : n)) };
+    const square = () => filtered(box(shape(character([0xff2040d0, 0, 0, 14, 14]))), red);
+    put(root, at(square(), 11, 13), at(square(), 51, 30), at(mode(square(), "screen"), 81, 61));
+  }), { frames: 50, options: { resolution: 1.5 }, told: some });
+
   // Filters round a part that filters and blends read what of it lies past the stage's side.
   for (const name of ["lighten", "screen"]) {
     scene("over-the-side-" + name, stage((root) => {

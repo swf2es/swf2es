@@ -1034,7 +1034,11 @@ function walkDrawn(
       view.backend.textureLimit,
       box,
     );
-    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover, box);
+    // Its bitmap of as many whole pixels as the object is wide may cut it, as on the stage by stage
+    // pixels; by a picture's, where those are others, it would cut what the stage does not.
+    const solid =
+      fitted.solid && (view.picturing === 0 || view.filterUnits === 1 || fitted.padding > 0);
+    view.scene.padLayer(layer, fitted.padding, solid, fitted.cover, box);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -1048,7 +1052,7 @@ function walkDrawn(
       }
 
       output.pad = fitted.padding;
-      output.solid = fitted.solid;
+      output.solid = solid;
       output.covered = fitted.cover !== null;
       view.filterLayers.ranLayer(output, layer);
     }
