@@ -32,6 +32,9 @@ const AAC_LEAD = LEAD + 500;
 /** The longest a packet of AAC lasts, in ms: 1,024 samples at the lowest of its rates. */
 const LONGEST_AAC = 140;
 
+/** How long a wait for the next picture is that is jumped over, in ms, as in a stream without sound. */
+const LONGEST_SILENCE = 10_000;
+
 /** How near the end the device's position is it, in ms: its samples and the packets' are counted apart. */
 const EDGE = 1;
 
@@ -53,11 +56,27 @@ interface Piece extends Part, Partial<Pick<AacPiece, "format" | "pcm" | "decoded
   /** 8 or 16 bits, of PCM. */
   size: 8 | 16;
   /**
-   * Whether nothing here decodes it: it is silence until the next one's
-   * time, as what its setup data says of its rate may be what no decoder takes.
+   * Whether it is silence: where nothing here decodes AAC until the next
+   * one's time, as what its setup data says of its rate may be what no
+   * decoder takes, and where a part has no sound.
    */
   unheard?: boolean;
 }
+
+/** What is played where a part has no sound; how long it is, is told apart. */
+const SILENCE = {
+  codec: "pcm",
+  rate: EXTRACT_RATE,
+  channels: 1,
+  samples: 0,
+  size: 16,
+  data: new Uint8Array(0),
+  bit: 0,
+  code: 0,
+  unheard: true,
+} as const;
+
+const isSilence = ({ data }: Piece): boolean => data === SILENCE.data;
 
 export class StreamSound implements Arriving {
   /** Whether the mixer stopped it for good, as SoundMixer.stopAll does: Flash's stream then reads no further either. */
@@ -82,6 +101,8 @@ export class StreamSound implements Arriving {
   private readonly tags: { at: number; time: number }[] = [];
   /** Where the last piece ends, by its time. */
   private last = 0;
+  /** The time at which a part began that has no sound yet; null in one that has. */
+  private silentFrom: number | null = null;
 
   /** Its place in the mixer while it plays. */
   private channel: TimelineSound | null = null;
@@ -199,19 +220,63 @@ export class StreamSound implements Arriving {
     }
 
     this.aac?.finish();
-    this.part();
+    this.endFrames();
     this.complete = true;
     this.closed = forGood;
   }
 
-  /** What comes next is another part of its own: an MP3's last frame is whole with no other after it. */
-  part(): void {
+  /**
+   * What comes next is another part of its own, from `time` on: an MP3's last
+   * frame is whole with no other after it, and up to the part's first sound
+   * it is silent. A hole within a part is jumped over, but that is not, be
+   * the part without any sound.
+   */
+  part(time: number): void {
+    this.endFrames();
+    this.silentFrom = time;
+  }
+
+  private endFrames(): void {
     if (this.mp3) {
       this.mp3.finish();
       this.takeFrames();
       this.mp3 = null;
       this.arrived = 0;
       this.tags.length = 0;
+    }
+  }
+
+  /** A picture of `time` was read: of a part without sound so far it is silent up to there. */
+  cover(time: number): void {
+    if (this.silentFrom === null) {
+      return;
+    }
+
+    if (this.complete) {
+      this.reopen();
+    }
+
+    const from = Math.max(this.last, this.silentFrom);
+    const length = time - from;
+    if (length >= LONGEST_SILENCE) {
+      this.silentFrom = time;
+    } else if (length > 0) {
+      this.push({ ...SILENCE, time: from }, length);
+    }
+  }
+
+  /** Sound of `time` comes after all, as where the pictures are ahead in the file: what is not played of the silence goes. */
+  private uncover(time: number): void {
+    const { pieces } = this;
+    const from = this.fed ?? this.position;
+    for (let piece = pieces.at(-1); piece && isSilence(piece); piece = pieces.at(-1)) {
+      if (this.last <= time || piece.start < from) {
+        return;
+      }
+
+      pieces.pop();
+      this.end = piece.start;
+      this.last = piece.time;
     }
   }
 
@@ -397,7 +462,7 @@ export class StreamSound implements Arriving {
     for (let i = first; i < pieces.length; i++) {
       const piece = pieces[i];
       piece.start = this.end;
-      piece.unheard = piece.codec === "aac" && !piece.pcm;
+      piece.unheard ||= piece.codec === "aac" && !piece.pcm;
       this.end += piece.length;
       this.lay(piece, pieces[i + 1]?.time);
     }
@@ -406,7 +471,7 @@ export class StreamSound implements Arriving {
   /** `piece` ends at `next`, the time of the one after it, where it is unheard, but for one before a hole. */
   private lay(piece: Piece, next = Number.NaN): void {
     const length = next - piece.time;
-    if (piece.unheard && length > 0 && length <= LONGEST_AAC) {
+    if (piece.unheard && !isSilence(piece) && length > 0 && length <= LONGEST_AAC) {
       piece.length = length;
       this.end = piece.start + length;
     }
@@ -415,15 +480,25 @@ export class StreamSound implements Arriving {
   private add(piece: Omit<Piece, "start" | "length">): void {
     const length = (piece.samples * 1000) / piece.rate;
     if (length > 0) {
-      const before = this.pieces[this.pieces.length - 1];
-      if (before) {
-        this.lay(before, piece.time);
+      if (this.silentFrom !== null) {
+        this.uncover(piece.time);
+        this.cover(piece.time);
+        this.silentFrom = null;
       }
 
-      this.pieces.push({ ...piece, start: this.end, length });
-      this.end += length;
-      this.last = piece.time + length;
+      this.push(piece, length);
     }
+  }
+
+  private push(piece: Omit<Piece, "start" | "length">, length: number): void {
+    const before = this.pieces[this.pieces.length - 1];
+    if (before) {
+      this.lay(before, piece.time);
+    }
+
+    this.pieces.push({ ...piece, start: this.end, length });
+    this.end += length;
+    this.last = piece.time + length;
   }
 
   private open(): void {
@@ -510,7 +585,7 @@ export class StreamSound implements Arriving {
       for (let i = 0; i < pieces.length && pieces[i].start < until && held.length < MOST; i++) {
         const { decoded, unheard, start } = pieces[i];
         // The last one's length is not known yet: that can wait until it is reached.
-        const open = unheard && i === pieces.length - 1 && !this.complete;
+        const open = unheard && !isSilence(pieces[i]) && i === pieces.length - 1 && !this.complete;
         if (decoded === false || (open && start > played + EDGE)) {
           // It plays on once that is there.
           break;

@@ -212,6 +212,142 @@ test("each part is put after the one before: its first tag at the time of the la
   assert.equal(cut.stream.bufferLength, 0.5);
 });
 
+/** The stream's time every half second as `ms` go by, and when it told that it was empty. */
+function timesOf(stage: Stage, ms: number): { times: number[]; empty: number[] } {
+  const times: number[] = [];
+  const empty: number[] = [];
+  stage.on = (event) => event === "empty" && empty.push(stage.now);
+  for (const end = stage.now + ms; stage.now < end; ) {
+    times.push(stage.pass(500).stream.time);
+  }
+
+  return { times, empty };
+}
+
+const near = (got: readonly number[], wanted: readonly number[], what: string): void => {
+  assert.equal(got.length, wanted.length, `${what}: ${got}`);
+  assert.ok(
+    got.every((time, i) => Math.abs(time - wanted[i]) <= 0.045),
+    `${what}: ${got} in place of ${wanted}`,
+  );
+};
+
+test("once sound has played, a part plays out up to its own first sound, or to its end without one", async () => {
+  const both = streamFile(SECOND);
+  const silent = streamFile({ video: 2000 });
+  // In Flash 1.02 -> 3.979 s took three seconds, and so did each of the others.
+  for (const [what, parts, times, empty] of [
+    ["a silent part last", [both, silent], [0.5, 1, 1.5, 2, 2.5, 2.9], 2940],
+    ["between two with sound", [both, silent, both], [0.5, 1, 1.5, 2, 2.5, 3], 3840],
+    [
+      "one whose sound is late",
+      [both, flv([...streamTags({ video: 2000 }), { tag: soundTag(1500) }].map(({ tag }) => tag))],
+      [0.5, 1, 1.5, 2, 2.5, 2.9],
+      2580,
+    ],
+    ["two silent ones", [both, silent, silent], [0.5, 1, 1.5, 2, 2.5, 3], 4840],
+    // Before any sound it is jumped over.
+    ["a silent part first", [silent, both], [2.4, 2.9, 2.9, 2.9, 2.9, 2.9], 960],
+  ] as const) {
+    const given = parts.flatMap((part): (Uint8Array | AppendAction)[] => ["resetBegin", part]);
+    const stage = await fed(...given.slice(1), "endSequence");
+    const { times: got, empty: first } = timesOf(stage, 3000);
+    near(got, times, what);
+    first.push(...timesOf(stage, 3000).empty);
+    near(
+      first.map((ms) => ms / 1000),
+      [empty / 1000],
+      `${what}, its end`,
+    );
+  }
+
+  // Within a part the sound's end is the end, and a hole in it is jumped over.
+  const hole = await fed(streamFile({ video: 3000, sound: 1000 }), "endSequence");
+  near(timesOf(hole, 2000).times, [0.5, 1, 2.9, 2.9], "the same with no reset between");
+  const short = await fed(
+    streamFile({ video: 2000, sound: 1000 }),
+    "resetBegin",
+    silent,
+    "endSequence",
+  );
+  near(timesOf(short, 2500).times, [0.5, 1, 2.4, 2.9, 3.4], "the first's sound over early");
+});
+
+test("a silent part is silence to the device, however late it comes", async () => {
+  const { stage, device } = heard();
+  const silent = flv(Array.from({ length: 21 }, (_, i) => videoTag(i * 100, numbered(10 + i))));
+  give(stage, loud(1, 0), "resetBegin", silent);
+  await stage.live(500);
+  give(stage, "resetBegin", loud(3, 40), "endSequence");
+  await stage.live(2000);
+  assert.ok(Math.abs(stage.stream.time - 2.48) < 0.03, `${stage.stream.time}`);
+  await stage.live(2000);
+  assert.equal(device.streams.length, 1);
+  // The silent part starts at the first one's last picture and sound, which goes on 100 ms.
+  assert.equal(Math.round(lengthOf(device.last)), 3900);
+  assert.deepEqual(
+    [500, 1050, 2000, 2850, 3000].map((ms) =>
+      Math.round(device.last.samples[0][Math.round(ms * 44.1)] * 32768),
+    ),
+    [0x0101, 0, 0, 0, 0x0303],
+  );
+  assert.match(stage.take(), /^full Video.DimensionChange flush empty$/);
+
+  // After Buffer.Empty, and with pictures ahead of their sound in the bytes.
+  const dry = heard();
+  give(dry.stage, loud(1, 0));
+  await dry.stage.live(1500);
+  assert.equal(dry.stage.take(), "full Video.DimensionChange empty");
+  const ahead = flv([
+    ...Array.from({ length: 11 }, (_, i) => videoTag(i * 100, numbered(i))),
+    ...Array.from({ length: 10 }, (_, i) =>
+      flvTag(8, [0x3e, ...new Uint8Array(8820).fill(2)], { time: i * 100 }),
+    ),
+  ]);
+  give(dry.stage, "resetBegin", silent, "resetBegin", ahead, "endSequence");
+  await dry.stage.live(1000);
+  assert.ok(Math.abs(dry.stage.stream.time - 1.8) < 0.05, `${dry.stage.stream.time}`);
+  await dry.stage.live(3000);
+  // From where the first was left, 0.84 s, to the end.
+  assert.equal(Math.round(lengthOf(dry.device.last)), 3900 - 840);
+  assert.equal(dry.stage.take(), "full flush empty");
+});
+
+test("a silent part's pauses are waited out, but for a long one, and none of it is kept", async () => {
+  const stage = await fed(
+    streamFile(SECOND),
+    "resetBegin",
+    flv([0, 3000, 20_000, 20_500].map((time) => videoTag(time, numbered(time / 500)))),
+    "endSequence",
+  );
+  near(timesOf(stage, 4500).times, [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 21.5], "its time");
+
+  // Silence counts as the sound that is read ahead, and is no data.
+  const ahead = await fed(streamFile(SECOND), "resetBegin", streamFile({ video: 5000 }));
+  ahead.pass(20);
+  assert.ok(Math.abs(ahead.stream.info.sound.length - ahead.stream.info.video.length) < 110);
+  assert.ok(ahead.stream.info.sound.bytes <= 32 * 64);
+  ahead.pass(6000);
+  assert.deepEqual(ahead.stream.info.sound, { length: 0, bytes: 0 });
+});
+
+test("where the last part has sound alone, the end comes a second after the pictures", async () => {
+  const stage = await fed(
+    streamFile(SECOND),
+    "resetBegin",
+    streamFile({ sound: 3000 }),
+    "endSequence",
+  );
+  near(timesOf(stage, 4000).empty, [1980], "its end");
+  const shorter = await fed(
+    streamFile(SECOND),
+    "resetBegin",
+    streamFile({ sound: 500 }),
+    "endSequence",
+  );
+  near(timesOf(shorter, 4000).empty, [1560], "a short one's");
+});
+
 test("the time starts with the first sound or the first picture that shows", async () => {
   // From 5.5 s on, put at 0: no picture shows before the key frame at 6 s.
   const stage = await fed(flvHeader(), Uint8Array.of(0, 0, 0, 0), tagsOf({ video: 7000 }, 5500));

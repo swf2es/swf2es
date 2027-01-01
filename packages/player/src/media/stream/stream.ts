@@ -209,6 +209,9 @@ export class NetStream {
   private soundSetup: Uint8Array | null = null;
   /** How long the pictures have played on since the sound ended, in ms. */
   private soundOut = 0;
+  /** Whether nothing was read since a script's last reset, and whether what was has sound and no pictures. */
+  private parted = false;
+  private alone = false;
   /** Whether a frame was read that nothing here decodes. */
   private unplayable = false;
   /** The codec of the last sound read. */
@@ -341,7 +344,8 @@ export class NetStream {
       }
     } else {
       appended.reset(action === "resetBegin");
-      this.sound?.part();
+      this.parted = true;
+      this.sound?.part(appended.last);
     }
 
     return true;
@@ -749,6 +753,8 @@ export class NetStream {
     this.lost = false;
     this.seeking = false;
     this.soundOut = 0;
+    this.parted = false;
+    this.alone = false;
     this.dropSound();
     this.soundSetup = this.feed?.setupBefore("aac", index) ?? null;
     if (goesOn) {
@@ -1112,6 +1118,8 @@ export class NetStream {
         }
 
         this.soundCodecRead = packet.codec;
+        this.alone ||= this.parted;
+        this.parted = false;
         this.place(packet.time);
         this.soundRead = packet.time;
         if (playsSound(packet.codec)) {
@@ -1148,8 +1156,11 @@ export class NetStream {
       this.pictures.append(packet, this.next - 1);
     }
 
+    this.parted = false;
+    this.alone = false;
     this.place(packet.time);
     this.frameRead = packet.time;
+    this.sound?.cover(packet.time);
     if (this.lost) {
       this.lost = false;
       this.status("Seek.Complete", "status", COMPLETE);
@@ -1233,10 +1244,15 @@ export class NetStream {
     }
   }
 
-  /** Whether its sound or its pictures are over, where it had both: a script's bytes end with the first of them. */
+  /**
+   * Whether its sound or its pictures are over, where it had both: a script's
+   * bytes end with the first of them, or a second after the pictures where
+   * the last part has none.
+   */
   private get lacksOne(): boolean {
     const { sound, frameRead } = this;
-    return sound !== null && frameRead !== NONE && (sound.left <= 0 || this.played >= frameRead);
+    const end = frameRead + (this.alone ? SOUND_END : 0);
+    return sound !== null && frameRead !== NONE && (sound.left <= 0 || this.played >= end);
   }
 
   private finish(feed: Feed): void {

@@ -1297,6 +1297,10 @@ whole in them is read in the call, so `bufferLength` tells of it at once.
   and `play(null)` tags alone. The first tag after any of them is put at the time
   of the last before it, or at 0 where nothing is left, and the others by their
   distance from it. What was read before plays on, but for `play(null)`.
+- *A part without sound* plays out once there was any, and so does a part up to its
+  own first sound: that much silence is put in (`StreamSound.cover`), as the sound is
+  the stream's clock. Within a part a hole in the sound is jumped over, as in a file,
+  and so are pictures that come before any sound.
 - *A seek* is the script's own: `seek` empties the buffer, tells `Seek.Notify`
   with a `seekPoint`, and lets no bytes in until a reset. Then the script gives
   those of its place, and the first key frame among them shows at once.
@@ -1305,9 +1309,10 @@ whole in them is read in the call, so `bufferLength` tells of it at once.
   and where it starts, counted from the last reset. Of an FLV whose header says it
   has no pictures it is called for each tag.
 - *The end* is told by `endSequence`: `Buffer.Flush`, and `Buffer.Empty` once all
-  was played. Without it a stream that runs dry tells `Buffer.Empty` too and waits.
-  There is no `Play.Start`, `Play.Stop` or `Play.Complete`. Its pauses are told to a
-  SWF of any version.
+  was played, which is when the sound or the pictures are over, the first of them, or
+  a second after the pictures where the last part is sound alone. Without it a stream
+  that runs dry tells `Buffer.Empty` too and waits. There is no `Play.Start`,
+  `Play.Stop` or `Play.Complete`. Its pauses are told to a SWF of any version.
 - *More bytes may come after the end*, and play on at once, with no key frame first:
   the decoder of Flash's own codecs is kept for that, as they build on the last
   picture. In H.264 that one stands until the next key frame, in Flash as well.

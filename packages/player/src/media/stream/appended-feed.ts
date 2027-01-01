@@ -53,8 +53,9 @@ export class AppendedFeed implements Feed {
   /** How many bytes were given, and how many of them before the last reset. */
   private given = 0;
   private before = 0;
-  /** The time of the last sound or picture, and what is added to the tags' own: null where the next tag tells. */
-  private last = 0;
+  /** The time of the last sound or picture, where the next part begins. */
+  last = 0;
+  /** What is added to the tags' own times: null where the next tag tells. */
   private shift: number | null = null;
 
   /** The place of the packet that comes next. */
