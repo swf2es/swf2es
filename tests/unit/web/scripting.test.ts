@@ -3,7 +3,8 @@
 // cache, through an interface, through super, by callstatic's table and by
 // a closure taken after), chained and removed in any order, with its
 // arguments and result converted both ways, exceptions crossing both ways,
-// and the class's entries as they were once the last hook is gone.
+// and the class's entries as they were once the last hook is gone. And the
+// built-in classes' methods, which a page reaches as their types say.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
+import { readAbcSurface } from "@swf2es/format";
+import { avm2 } from "@swf2es/runtime";
 import { containerEngine } from "../../../oracle/oracle.ts";
 import { Player } from "../../../packages/player/dist/player.js";
 import { Scripting } from "../../../packages/player/dist/scripting.js";
@@ -539,5 +542,79 @@ test("subclasses in child domains, loaded before and while hooked, and unloaded"
     [true, true],
     "the children's classes collected",
   );
+  player.destroy();
+});
+
+test("a page reaches the built-in classes' methods that their types have, and no others", {
+  skip,
+}, async () => {
+  const { m, player } = await movie();
+  const vector = (type: string, ...items: unknown[]) => {
+    const made = m.create(`__AS3__.vec.Vector.<${type}>`) as Handle;
+    made.push(...items);
+    return made;
+  };
+  const objects: Record<string, Handle> = {
+    Array: m.create("Array", "x", "y"),
+    Date: m.create("Date", 2020, 1, 2),
+    Function: m.fn(() => 1) as Handle,
+    Namespace: m.create("Namespace", "urn:n"),
+    QName: m.create("QName", "q"),
+    RegExp: m.create("RegExp", "a+"),
+    XML: m.create("XML", "<a><b/></a>"),
+    String$: m.getClass("String"),
+    XML$: m.getClass("XML"),
+    Vector$object: vector("Object", "x"),
+    Vector$int: vector("int", 1),
+    Vector$uint: vector("uint", 1),
+    Vector$double: vector("Number", 1.5),
+  };
+
+  // What the types have of each class: the lines of its interface.
+  const types = readFileSync(
+    new URL("../../../packages/runtime/src/avm2/builtin-types.generated.ts", import.meta.url),
+    "utf8",
+  );
+  const typed = (name: string) => {
+    const id = `As3_${name.startsWith("Vector") ? `__AS3___vec_${name}` : name}`;
+    const block = types.split(`export interface ${id} `)[1]?.split(/^}|{}$/m)[0];
+    assert.ok(block, id);
+    return new Set([...block.matchAll(/^ {2}(\w+)\(/gm)].map((match) => match[1]));
+  };
+  const methods = new Map<string, string[]>();
+  for (const { traits } of readAbcSurface(avm2.builtinLibrary).scripts) {
+    for (const t of traits) {
+      if (t.kind === "class") {
+        const name = t.name.slice(t.name.lastIndexOf("::") + 2);
+        for (const [key, members] of [
+          [name, t.class.instance],
+          [`${name}$`, t.class.static],
+        ] as const) {
+          methods.set(
+            key,
+            members
+              .filter(({ name }) => name.includes("http://adobe.com/AS3/2006/builtin"))
+              .map(({ name }) => name.slice(name.lastIndexOf("::") + 2)),
+          );
+        }
+      }
+    }
+  }
+
+  for (const [name, object] of Object.entries(objects)) {
+    const names = methods.get(name) as string[];
+    const given = typed(name);
+    assert.ok(names.length > 0, name);
+    assert.deepEqual(
+      names.filter((n) => typeof object[n] === "function"),
+      names.filter((n) => given.has(n)),
+      name,
+    );
+  }
+
+  assert.equal(objects.Array.push("z"), 3);
+  assert.equal(objects.Array.join("-"), "x-y-z");
+  assert.equal(objects.Date.getFullYear(), 2020);
+  assert.equal((objects.Vector$int.concat(objects.Vector$int) as Handle).join(), "1,1");
   player.destroy();
 });
