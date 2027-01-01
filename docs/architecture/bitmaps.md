@@ -1191,6 +1191,12 @@ never inside a script but for the four that Flash tells in the call:
 picture shows with the SWF's next frame and asks for none itself. A SWF
 without a NetStream pays nothing, and a stream that rests is not looked at.
 
+Flash tells an older SWF less, in AS3 as in ActionScript 1 and 2: the first
+three of these and `Play.Complete` come from SWF 12 on. Before SWF 11 one more
+`Buffer.Flush` comes ahead of `Play.Stop`, and before SWF 10 a server's error is
+`Play.StreamNotFound` alone. In AS3 the root SWF's version counts, whatever it
+loads, and in older scripts that of the SWF that made the stream.
+
 **The clock** is the sound's, where the file has any: it is played end to end,
 whatever its tags' times say, and the time is that of the piece being heard, as
 Flash has it, so sound that starts late or has a hole makes the time jump.

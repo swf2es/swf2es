@@ -7,7 +7,7 @@ import type { FetchRequest } from "../../../../../packages/player/dist/hosts.js"
 import * as w from "../../../../swf-writer.ts";
 import { LateCodecs } from "../../media/stream/late-codecs.ts";
 import { files, movie, playSwf, take } from "../network.ts";
-import { run, trace } from "../streams.ts";
+import { HEAD, run, trace } from "../streams.ts";
 
 test("a file at hand is told in Flash's order, a second Flush before its Stop", async () => {
   for (const version of [6, 7, 8, 9]) {
@@ -59,6 +59,29 @@ _root.ns = ns;`,
     "{level:status,code:NetStream.Play.Stop}true",
     "{level:status,code:NetStream.Buffer.Flush}true",
   ]);
+});
+
+test("from SWF 12 on a pause and a seek's start are told too, and one Flush fewer", async () => {
+  const source = `ns = open(""); ns.play("both.flv");
+frame = 0; onEnterFrame = function() { frame++; if (frame == 5) { ns.pause(); ns.pause(); ns.seek(0); } };`;
+  const told = async (source: string, version: number, swfs: Record<string, Uint8Array> = {}) =>
+    (await trace(source, 40, { version, swfs })).filter(
+      (line) => !/^(meta|Buffer.Full)/.test(line),
+    );
+  const sought = ["Play.Start", "Buffer.Flush", "Seek.Notify", "Seek.Complete", "Buffer.Flush"];
+  const over = ["Play.Stop", "Buffer.Empty"];
+  const old = [...sought, "Buffer.Flush", ...over];
+  assert.deepEqual(await told(source, 10), old);
+  assert.deepEqual(await told(source, 11), [...sought, ...over]);
+  sought.splice(2, 0, "Pause.Notify", "Unpause.Notify", "SeekStart.Notify");
+  const all = [...sought, ...over];
+  assert.deepEqual(await told(source, 12), all);
+
+  // By the SWF that made the stream, whatever loads it.
+  const load = `createEmptyMovieClip("m", 1).loadMovie("child.swf");`;
+  const child = (version: number) => ({ "child.swf": movie(HEAD + source, version) });
+  assert.deepEqual(await told(load, 12, child(10)), old);
+  assert.deepEqual(await told(load, 10, child(12)), all);
 });
 
 test("a script tag calls the method of its name with its values, but none that would stop the stream", async () => {
