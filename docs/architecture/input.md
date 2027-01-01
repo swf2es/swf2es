@@ -9,7 +9,8 @@ stepped by `Player.tick()` moves the clock by one frame's duration at
 the stage's frame rate, the first frame's included, so a test that steps
 frames gets the same clock every time; a host playing in real time calls
 `Player.advance(dt)` with the time passed, which plays frames on a grid
-of the frame's duration and, without streamed audio, drops those a long
+of the frame's duration (the stage's rate's, but a streamed sound's while a
+clip plays one: [sound.md](sound.md#the-frames-keep-to-a-stream)) and, without streamed audio, drops those a long
 frame or a stall lost, as Flash does, rather than catch up with them as
 Ruffle does. Measured in
 adl at 24 fps with a 200 ms busy loop in some frames' ENTER_FRAME, Flash

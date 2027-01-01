@@ -14,7 +14,9 @@ import { MovieClip } from "../display/display.js";
 import { type Library, readLibrary } from "../display/timeline.js";
 import { LoadedAvm1Input } from "../input/avm1.js";
 import {
+  pacer,
   type SoundHost,
+  type StreamTimeline,
   sharedMixerOf,
   stopTimelineSounds,
   streamFrames,
@@ -243,14 +245,14 @@ export class Avm1Movies {
         root.fresh = false;
         movie.vm.startScripts(swf);
       } else {
-        movie.vm.tick(this.s.frameRate);
+        movie.vm.tick(this.s.frameRate, this.s.pacedRate);
       }
     }
 
     for (const movie of this.unloaded) {
       if (movie.state === "play") {
         movie.state = "played";
-        movie.vm.tick(this.s.frameRate);
+        movie.vm.tick(this.s.frameRate, this.s.pacedRate);
       }
     }
   }
@@ -280,15 +282,20 @@ export class Avm1Movies {
     return [...this.playing.values(), ...this.unloaded].map((movie) => movie.vm.sounds);
   }
 
-  /** Whole frames by which the device of a movie's stream is ahead of its timeline, the most of any. */
-  streamFrames(): number {
-    if (this.playing.size === 0) {
-      return 0;
+  /** The stream that paces the player, a movie's or `best` (media/sounds.ts, pacer). */
+  pacer(best: StreamTimeline | null): StreamTimeline | null {
+    for (const movie of this.playing.values()) {
+      best = pacer(movie.vm.sounds, best);
     }
 
+    return best;
+  }
+
+  /** Whole frames by which the device of a movie's stream of `rate` is ahead of its timeline, the most of any. */
+  streamFrames(rate: number): number {
     let frames = 0;
     for (const movie of this.playing.values()) {
-      frames = Math.max(frames, streamFrames(movie.vm.sounds));
+      frames = Math.max(frames, streamFrames(movie.vm.sounds, rate));
     }
 
     return frames;

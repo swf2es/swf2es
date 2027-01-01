@@ -47,7 +47,7 @@ export interface FrameStats {
   time: number;
   /** The SWF's frames it played: none where the display's frame fell between two of the SWF's. */
   frames: number;
-  /** The SWF's frame rate as it played them, which a script may change. */
+  /** The SWF's frame rate as it played them, which a script or a streamed sound may change (Player.playRate). */
   frameRate: number;
   /** The ms the frames took: their scripts, events, timeline and sound, the SWF's own work. */
   play: number;
@@ -270,7 +270,7 @@ export class Playback {
     const now = performance.now();
     const stalled = now - this.framed >= STALL_MS;
     // Set before the step, as tick asks for its next frame first: a destroy inside clears it.
-    this.pump = setTimeout(this.idle, stalled ? 1000 / (this.player.frameRate || 24) : STALL_MS);
+    this.pump = setTimeout(this.idle, stalled ? 1000 / (this.player.playRate || 24) : STALL_MS);
     if (stalled) {
       this.step(now, false);
     }
@@ -315,8 +315,8 @@ export class Playback {
     const enabled =
       configuration().interpolate === true &&
       show &&
-      this.player.frameRate > 0 &&
-      this.player.frameRate <= 30 &&
+      this.player.playRate > 0 &&
+      this.player.playRate <= 30 &&
       !this.stage3D?.active &&
       document.visibilityState === "visible";
     if (enabled !== !!this.smoothing) {
@@ -374,7 +374,7 @@ export class Playback {
     const stats = this.stats;
     stats.time = now;
     stats.frames = frames;
-    stats.frameRate = this.player.frameRate;
+    stats.frameRate = this.player.playRate;
     stats.play = this.busy;
     stats.draw = drew ? end - start - this.busy : 0;
     stats.drew = drew;
@@ -426,7 +426,7 @@ export class Playback {
 
   private drawMotion(smooth: { finishAt: number }, now: number, dt: number, played: number): void {
     const pending = smooth.finishAt !== Infinity;
-    const half = 500 / this.player.frameRate;
+    const half = 500 / this.player.playRate;
     // Use the movie's time grid so the rounding to display frames doesn't
     // accumulate. A late tick or a batch of ticks goes straight to the end.
     const halfway =

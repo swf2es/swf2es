@@ -74,8 +74,11 @@ export class Avm1Sounds implements SoundClassHost {
       get frames() {
         return media.frames;
       },
-      get frameRate() {
-        return movie.frameRate;
+      get opening() {
+        return !media.loaded && media.frames === 0;
+      },
+      get playRate() {
+        return movie.playRate;
       },
       soundClip: (character) => this.soundClip(character),
       ownMix: (d) => {
@@ -178,6 +181,11 @@ export class Avm1Sounds implements SoundClassHost {
     return this.shared === null ? this.globalSoundTransform : transformOfMix(this.shared.mix);
   }
 
+  /** Whether an AS3 Loader loaded the movie, whose sounds play under that player's mixer. */
+  get loaded(): boolean {
+    return this.shared !== null;
+  }
+
   setSoundTransform(d: DisplayObject | null, transform: Avm1SoundTransform): void {
     if (d !== null) {
       this.soundTransforms.set(d, transform);
@@ -195,7 +203,7 @@ export class Avm1Sounds implements SoundClassHost {
   /** The global Sound's stop: the player's every sound for a loaded movie, as SoundMixer.stopAll. */
   stopAll(): void {
     if (this.shared === null) {
-      stopTimelineSounds(this.sounds);
+      stopTimelineSounds(this.sounds, !this.sounds.opening);
     } else {
       this.shared.stopAll();
     }

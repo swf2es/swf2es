@@ -40,6 +40,7 @@ import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import { browserCodecs, type MediaCodecs } from "../media/codecs.js";
 import {
+  pacer,
   type SoundHost,
   stopMoviesSounds,
   stopTimelineSounds,
@@ -128,6 +129,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   rootVersion = 0;
   /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
   frameRate = 24;
+  /** The rate of the stream that paces the player (media/sounds.ts, pacer); null while none does. */
+  private pacedRate: number | null = null;
   readonly url: string;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
@@ -659,9 +662,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.frames.first();
   }
 
-  /** The next frame (frame.ts). */
-  tick(frameRate = this.frameRate): void {
+  /** The rate its frames play at now: the stream's that paces them, or the stage's. */
+  get playRate(): number {
+    return this.pacedRate ?? this.frameRate;
+  }
+
+  /**
+   * The rate of its next frame, once one's sounds have started and stopped:
+   * a movie a Loader loaded has the player's, as told it.
+   */
+  get nextRate(): number {
+    return this.media.loaded ? this.playRate : (pacer(this.sounds)?.rate ?? this.frameRate);
+  }
+
+  /** The next frame (frame.ts), at the stage's rate, or at `pacedRate` where a stream paces it. */
+  tick(frameRate = this.frameRate, pacedRate: number | null = null): void {
     this.frameRate = frameRate;
+    this.pacedRate = pacedRate;
     this.frames.tick();
   }
 

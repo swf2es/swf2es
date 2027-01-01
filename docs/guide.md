@@ -768,7 +768,7 @@ it has shown it.
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
-| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
+| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate, a streamed sound's while one plays. |
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
@@ -1197,11 +1197,14 @@ To use the downloaded types with `@swf2es/web` in your own project, put
 import { scripting } from "@swf2es/web";
 import type { Movie } from "./hero.js";
 
-const movie = scripting(element) as Movie;
+const movie = scripting<Movie>(element);
 const hero = movie.create("demo.Hero", 240, 120);
 movie.root.addChild(hero);
 hero.move(30, 0);
 ```
+
+`scripting` takes any type you give it, also with `"avm1"`, and does not
+check that the SWF has those members.
 
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave

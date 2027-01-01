@@ -151,7 +151,7 @@ export class Frames {
     const { movie } = this;
     movie.loads.actionsRan();
     this.pictured();
-    movie.timers.afterFrame(movie.frameRate);
+    movie.timers.afterFrame(movie.nextRate);
     movie.remoting.flush();
   }
 
