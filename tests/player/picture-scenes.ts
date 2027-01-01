@@ -660,6 +660,17 @@ const { value, exception } = await withPage(
     const holder = box(mode(cross(), "screen"));
     put(root, at(filtered(holder, offset()), 30, 45), at(mode(cross(), "screen"), 90, 45));
   }), { told: (view) => (view.pictureCounts.shown === 1 ? null : view.pictureCounts.shown + " shown, not 1") });
+  // Nor what is blended ALPHA, which clears its box of what lies below it in its layer.
+  const cut = (inside) => stage((root) => {
+    const moving = script(draw([0xff20c020, 0, 0, 10, 10]));
+    const part = at(filtered(cross(), glow()), 4, 0);
+    const holder = mode(inside ? box(part, moving) : part, "alpha");
+    const below = shape(character([0xffd0d0ff, 0, 0, 90, 90]));
+    put(root, at(mode(box(below, at(holder, 45, 45)), "layer"), 20, 15));
+    return (f) => (inside ? at(moving, 10 + (f % 9), -20) : turned(part, 45 + f / 3, 45, f < 20 ? 0 : f / 9));
+  });
+  scene("alpha", cut(false), { frames: 50, told: none });
+  scene("in-alpha", cut(true), { frames: 50, told: none });
   // Its own box too, at more pixels than one to the stage's.
   for (const resolution of [1, 3]) {
     scene("filled-" + resolution, stage((root) => {

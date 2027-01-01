@@ -665,10 +665,11 @@ that instead, on the WebGL view alone.
   convolution, a colour matrix with an alpha offset, and a gradient glow
   or bevel outside its object with a colour where nothing is, fill or read
   the whole box of what they filter (`goesByBox`). So does a blend shader,
-  where its object has filters too. On the stage that box is of whole
+  where its object has filters too, and ALPHA, which clears its box of what
+  lies below it in its layer wherever it is clear itself. On the stage that box is of whole
   stage pixels, and a picture is a few pixels larger than what is drawn in
-  it. So neither a part with such a filter nor anything in it has a
-  picture: the walk carries that down (`Pictures.inBox`).
+  it. So neither a part with such a filter or blend nor anything in it has
+  a picture: the walk carries that down (`Pictures.inBox`).
 - **When.** The walk asks `Pictures.find` where the part's layer would
   begin (`scene/pictures.ts`). What is seen a second time waits for its
   picture, drawn after the frame for the next; what is seen once is only

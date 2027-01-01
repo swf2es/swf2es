@@ -441,8 +441,8 @@ It is off by default, as some things then look other than Flash draws them:
 What stands still differs least: its edges are smoother, and a part with a
 filter can be up to half a pixel from its place. Device text and text with
 advanced anti-aliasing, what a script masks, videos and 3D are never kept as
-pictures, nor is a part with, or inside, a shader, a displacement map or
-another filter that fills its whole rectangle. See
+pictures, nor is a part with, or inside, a shader, a displacement map,
+another filter that fills its whole rectangle or the blend mode `alpha`. See
 [kept pictures](architecture/compositing.md#kept-pictures) for which parts
 it takes.
 

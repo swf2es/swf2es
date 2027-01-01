@@ -318,13 +318,17 @@ function filtersOf(filters: readonly Filter[]): Filtered {
   return made;
 }
 
-/** What `o` is drawn through itself that no picture is drawn with, as UNTOLD, else 0. */
+/**
+ * What `o` is drawn through itself that no picture is drawn with, as UNTOLD, else 0. Blended ALPHA,
+ * it clears its box of what lies below where it is clear itself, and a picture's box is another.
+ */
 export function beyond(o: DisplayObject): number {
   return o.space !== null ||
     o.scroll !== null ||
     o.mask !== null ||
     o.scale9Grid !== null ||
     o.opaqueBackground !== null ||
+    o.blendMode === "alpha" ||
     o.blendMode === "shader"
     ? UNTOLD
     : 0;

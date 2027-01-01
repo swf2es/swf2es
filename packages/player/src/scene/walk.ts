@@ -412,8 +412,9 @@ function walkDrawn(
       waiting = pictures.within > within;
     }
 
-    // A blend shader runs over the box its object's filters make.
-    if (filtering && (mode >= KERNEL || byBox(o.filters))) {
+    // ALPHA clears the box of what it blends, and a blend shader runs over the one its object's
+    // filters make.
+    if (mode === ALPHA || (filtering && (mode >= KERNEL || byBox(o.filters)))) {
       pictures.inBox = true;
     }
   }
