@@ -430,6 +430,13 @@ with sizes forged. The reader must not throw, must take memory only for bytes
 that came, and must give the same tags however the file is cut, each with
 the file's own bytes, and what follows any of them when it starts there.
 
+`tests/fuzz/mp4.ts` does it for the reader of MP4 files: files of random
+tracks, their index first or last, broken in the same ways or with the
+index's numbers forged. What is given, kept and told must be in proportion to
+the bytes that came, whatever the tables say, and the same however the file is
+cut; a file left whole must give the samples it was made of, in the order they
+play in, and a seek what follows the key frame it goes to.
+
 `tests/fuzz/domains.ts` gives two instances the same ABCs, child domains
 and findings in a seeded random order, and lets one of them also drop,
 evict, revive (in place, or by a new instance's load, as a stepped revival

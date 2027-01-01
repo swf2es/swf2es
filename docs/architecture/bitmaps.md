@@ -1097,9 +1097,9 @@ until its own next picture.
 ## FLV files
 
 `FlvReader` (`packages/format/src/flv.ts`) reads an FLV as it comes from the
-network, in pieces of any size, for [NetStream](#netstream) to play. An MP4
-reader is to give the same packets ([roadmap.md](../roadmap.md)), whose types
-are therefore in a file of their own (`packets.ts`).
+network, in pieces of any size, for [NetStream](#netstream) to play. The
+[MP4 reader](#mp4-files) gives the same packets, whose types are therefore in a
+file of their own (`packets.ts`).
 
 - **Packets** are frames of video, pieces of sound and script data, in the
   file's order, each with its time in ms and its place in the file. A frame's
@@ -1126,6 +1126,40 @@ are therefore in a file of their own (`packets.ts`).
   packet says whether it is a key frame, when it is due and where it starts,
   of which the player can make one. A reader may start at any tag, without
   the file's header, as `appendBytes` goes on after a seek.
+
+## MP4 files
+
+`Mp4Reader` (`packages/format/src/mp4.ts`) does the same for MP4 files, and for
+F4V, M4V, M4A and MOV ones, which differ in little: ISO/IEC 14496-12, -14 and
+-15, and what Flash Player 32 plays of them, measured with its projector.
+
+- **The index** (`moov`) says where each frame is and when it is due. It is at
+  the start of the file or at its end, and nothing plays before it is there.
+  Nothing is made of its tables but the places a walk through them is at
+  (`mp4-samples.ts`), so that the index of a three-hour film, 6 MB with 830,000
+  frames in it, is read in some 5 ms, and a seek takes 2.
+- **Packets** are made one at a time as they are asked for, each once its bytes
+  are there, in the order they play in, whatever order the file has them in. A
+  picture's `delay` is its composition offset. The bytes are kept as they came,
+  and a packet's are a view of them but where they came in two pieces.
+- **Tracks.** The first of H.264 and the first of AAC or MP3 are played, and all
+  tracks of text (3GPP's `tx3g`), up to 16. What a track is, its first sample
+  entry says; the handler, flags, groups and edit lists are not looked at, as
+  Flash does not, and only the first track of script data (`amf0`) is called. A
+  file of text alone plays too.
+- **What the client is told** has no bytes in the file as an FLV's script data
+  has: `onMetaData`'s argument is made of the index (`mp4-info.ts`), with
+  `seekpoints`, `trackinfo` and the `tags` of iTunes' list and 3GPP's titles,
+  text goes to `onTextData` and the XMP before the frames to `onXMPData`. Such a
+  packet (`info`) has its value as names and values, of which each virtual
+  machine makes its own objects.
+- **Broken files.** Nothing the index says is trusted, and the reader never
+  throws. Sizes, counts and rows end with the box that has them, a sample that
+  is not in the file ends it there, as in Flash, and tables that name the same
+  bytes over and over end once four times the file was given. Without a whole
+  index a file is `broken`, without a track that plays `unplayable`.
+- **Not read:** fragments (`moof`), which Flash Player does not play from a file
+  either, encrypted tracks, and sizes in less than 32 bits (`stz2`).
 
 ## NetStream
 
