@@ -82,7 +82,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.78"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.79"></script>
 ```
 
 A page that already has Flash needs one line at the top of its `<head>`.
@@ -90,7 +90,7 @@ Its scripts then find Flash Player, and each Flash `<object>` and `<embed>`
 becomes a player:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 With a bundler, `watchFlash()` from `@swf2es/web` does the same for the
