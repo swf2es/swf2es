@@ -293,26 +293,35 @@ export function ownBackground(swf: Swf): number | null {
  * choosing a local SWF's sandbox; ActionScript3 is 0x08, UseNetwork 0x01.
  */
 export function fileAttributes(file: Uint8Array): number {
+  return attributesSoFar(file) ?? 0;
+}
+
+/**
+ * The same of a SWF that may still be coming: null until its first tag has
+ * come, as far as it tells the flags, and for what is no SWF.
+ */
+export function attributesSoFar(file: Uint8Array): number | null {
+  if (!isSwf(file)) {
+    return null;
+  }
+
   // The header's rect is 17 bytes at most, then the rate, count, and a long tag header.
   const bytes = decompressSwfPrefix(file, 64);
-  try {
-    const r = new SwfReader(bytes, 8);
-    r.rect();
-    r.u16();
-    r.u16();
-    const head = r.u16();
-    if (head >> 6 !== FileAttributes) {
-      return 0;
-    }
-
+  const r = new SwfReader(bytes, 8);
+  r.rect();
+  r.u16();
+  r.u16();
+  const head = r.u16();
+  let flags = 0;
+  if (head >> 6 === FileAttributes) {
     if ((head & 0x3f) === 0x3f) {
       r.u32();
     }
 
-    return r.u8();
-  } catch {
-    return 0;
+    flags = r.u8();
   }
+
+  return r.overrun ? null : flags;
 }
 
 /** Whether FileAttributes marks the SWF as ActionScript 3; without the bit it is an AVM1 movie. */

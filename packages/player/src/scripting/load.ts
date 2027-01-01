@@ -42,9 +42,8 @@ export interface Load {
   whole: boolean;
   known: boolean;
   /**
-   * Whether its first bytes were looked at for an ActionScript 3 SWF, whose
-   * domain's revival starts then (Code.reviveEarly), and those that came
-   * before there were enough to.
+   * Whether its first bytes have told whether it is an AS3 SWF, an AVM1 one
+   * or neither (lookAt), and those that came before there were enough to.
    */
   looked: boolean;
   head: Uint8Array | null;

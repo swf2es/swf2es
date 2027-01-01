@@ -189,6 +189,7 @@ export {
   type StartSound,
 } from "./sound.js";
 export {
+  attributesSoFar,
   backgroundColor,
   definesImports,
   definesInput,
