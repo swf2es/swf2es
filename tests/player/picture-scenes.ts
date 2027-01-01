@@ -692,7 +692,10 @@ const { value, exception } = await withPage(
       const blurred = filtered(box(shape(character([0xffc08040, 0, 0, 30, 20]))), { ...filterDefaults("blur"), blurX: 4, blurY: 4 });
       const layer = mode(box(first, at(plain, 10, 10), at(blurred, 34, 10), moving), "layer");
       put(root, at(shape(character([0xffffffff, 0, 0, 100, 60])), 0, 0), at(layer, 15, 20));
-      return (f) => at(moving, f / 7, 70);
+      return (f) => {
+        at(moving, f / 7, 70);
+        at(plain, 10 - (f % 3) * 0.05, 10);
+      };
     }), { frames: 50, told: none });
   }
   // Its own box too, at more pixels than one to the stage's.
