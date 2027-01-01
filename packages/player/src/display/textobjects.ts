@@ -79,6 +79,11 @@ export class StaticTextObject extends DisplayObject {
     this.laidGlyphs ??= placeGlyphs(this.definition, this.characters);
     return this.laidGlyphs;
   }
+
+  /** Whether a TextSnapshot selected any of its glyphs. */
+  get selected(): boolean {
+    return this.laidGlyphs?.selected !== undefined;
+  }
 }
 
 const TAG_ALIGNS = ["left", "right", "center", "justify"];

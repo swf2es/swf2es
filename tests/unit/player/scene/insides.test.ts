@@ -10,6 +10,7 @@ import {
   Container,
   type DisplayObject,
   ShapeObject,
+  StaticTextObject,
   TextObject,
 } from "../../../../packages/player/dist/display/display.js";
 import {
@@ -183,6 +184,34 @@ test("a drawing redrawn and put back, or a text, has not the number it had befor
     assert.notDeepEqual(anew(root), before);
     root.removeChild(o);
   }
+});
+
+test("a static text has no picture while a TextSnapshot has some of it selected", () => {
+  const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const definition = { id: 3, bounds, matrix, records: [] };
+  const character = { type: "static" as const, id: 3, definition };
+  const text = new StaticTextObject(character, new Map());
+  const root = new Container();
+  root.addChildAt(text, 0);
+  const before = anew(root);
+  const words = new Set([told(root)]);
+  clean(root);
+
+  /** In the next frame, by the flags alone. */
+  const next = (selected: Uint8Array | undefined, selectColor?: number) => {
+    Object.assign(text.glyphs, { selected, selectColor });
+    text.invalidate(CONTENT);
+    const n = insideOf(root, ++frames, true);
+    clean(root);
+    return n;
+  };
+  for (const color of [0xffffff00, 0xff00ffff]) {
+    assert.equal(next(Uint8Array.of(1, 0), color).holds, UNTOLD);
+    words.add(told(root));
+  }
+
+  assert.equal(words.size, 3);
+  assert.deepEqual(numbers(next(undefined)), before);
 });
 
 test("what no number tells of, or no picture shows turned, is said to be in it", () => {

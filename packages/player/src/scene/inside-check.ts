@@ -59,7 +59,8 @@ function own(o: DisplayObject): string {
   }
 
   if (o instanceof StaticTextObject) {
-    return `text ${name(o.definition)}`;
+    const { selected, selectColor } = o.glyphs;
+    return `text ${name(o.definition)}${selected ? ` lit ${selected} ${selectColor}` : ""}`;
   }
 
   if (o instanceof TextObject) {

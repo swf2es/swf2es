@@ -375,7 +375,8 @@ function drawn(o: DisplayObject, n: Inside): number {
   if (o instanceof StaticTextObject) {
     whole(5);
     whole(nameOf(o.definition));
-    return o.definition.csm?.useFlashType ? UNTOLD : 0;
+    // Flash lights what a TextSnapshot selects in its own colour, whatever tints the text.
+    return o.selected || o.definition.csm?.useFlashType ? UNTOLD : 0;
   }
 
   if (o instanceof VideoObject) {

@@ -653,7 +653,8 @@ that instead, on the WebGL view alone.
   stage, or both; a bitmap fill that repeats from the stage's corner, as
   one of a matrix that collapses does; device text, which is rasterized
   for the screen's pixels, and text of advanced anti-aliasing, whose edges
-  are found for each. So is a Bitmap shown at the display's resolution
+  are found for each; a static text that a TextSnapshot has selected some
+  of, as Flash tints the text and not what lights it. So is a Bitmap shown at the display's resolution
   (`bitmapResolution`). A stage of one sample a pixel, as any is at the
   low quality, has none of plain containers, as a canvas and a texture put
   an edge through a pixel's centre on different sides of it. And what is

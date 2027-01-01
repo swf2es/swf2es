@@ -60,7 +60,7 @@ const { value, exception } = await withPage(
   (evaluate) =>
     evaluate<Result[]>(`(async () => {
   const { RenderView } = await import("@swf2es/player/scene");
-  const { BitmapObject, Container, ShapeObject, CONTENT, TRANSFORM } =
+  const { BitmapObject, Container, ShapeObject, StaticTextObject, CONTENT, TRANSFORM } =
     await import("/player/display/display.js");
   const { Drawing } = await import("/player/display/drawing.js");
   const { filterDefaults } = await import("/player/display/filters.js");
@@ -798,6 +798,36 @@ const { value, exception } = await withPage(
         };
       })(view);
     }, { frames: 60, options: { checked }, told: some });
+  }
+
+  // A static text's glyphs lit by a TextSnapshot, and lit in another colour: as none of its parent's
+  // tint is on them, with no picture then.
+  for (const checked of [true, false]) {
+    scene("selected-text" + (checked ? "-checked" : ""), stage((root) => {
+      const glyph = { code: 65, records: [], advance: 1024, bounds: null };
+      const font = { id: 1, name: "", glyphs: [glyph], em: 1024, ascent: 1024, descent: 0 };
+      const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+      const glyphs = Array.from({ length: 4 }, () => ({ index: 0, advance: 200 }));
+      const records = [{ font: 1, height: 200, color: 0xff000000, x: 0, y: 200, glyphs }];
+      const bounds = { xMin: 0, yMin: 0, xMax: 800, yMax: 200 };
+      const text = new StaticTextObject(
+        { type: "static", id: 2, definition: { id: 2, bounds, matrix, records } },
+        new Map([[1, { type: "font", font }]]),
+      );
+      const part = mode(box(shape(FOUR), text), "screen");
+      part.colorTransform = {
+        rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 60, bAdd: 0, aAdd: 0,
+      };
+      put(root, at(part, 40, 50));
+      return (f) => {
+        if (f % 30 === 29) {
+          const placed = text.glyphs;
+          placed.selected = f % 90 === 29 ? undefined : Uint8Array.of(0, 1, 1, 0);
+          placed.selectColor = f % 90 === 59 ? 0xffffff00 : 0xff00ffff;
+          text.invalidate(CONTENT);
+        }
+      };
+    }), { frames: 150, options: { checked }, told: some });
   }
 
   // Drawn again at the display's resolution, a bitmap in a part too.
