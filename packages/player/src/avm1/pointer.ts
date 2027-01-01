@@ -24,11 +24,13 @@ import { hitsOwnPoint, pointerHits } from "../display/pointer-hits.js";
 import { probeAt } from "../display/probe.js";
 import { hitsPoint } from "../display/shape-hits.js";
 import { type Drag, dragTo } from "../input/drag.js";
+import { linkFormatAt } from "../input/hit-test.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
 import { maxScrollV } from "../text/layout.js";
 import type { Avm1 } from "./avm1.js";
 import { stateOf } from "./globals/TextField.js";
+import type { MenuSpot } from "./menu.js";
 
 type PickMode = "button" | "drop" | "content" | "scroll" | "wheel";
 type ButtonEvent = readonly [DisplayObject, number];
@@ -374,6 +376,8 @@ export class Avm1Pointer implements Pointer {
       if (pressed) {
         events.push([pressed, ClipEvent.press]);
       }
+    } else if (type === "down" && p.button === 2) {
+      this.menuPressed(target, p);
     } else if (left && type === "up" && held) {
       this.selection = null;
       const pressed = this.pressed;
@@ -414,6 +418,26 @@ export class Avm1Pointer implements Pointer {
 
     // After the input and what it ran, as Ruffle resets the focus's highlight.
     this.avm1.focusTracker.pointerInput(type, p.button ?? 0);
+  }
+
+  /**
+   * A right press, which opens the context menu: a selectable field without
+   * the focus takes it and the caret, as by a left press, and a field that
+   * is not selectable too, where the press is on a link of it; the one that
+   * has it keeps its caret and its selection, and a press on anything else
+   * moves no focus (Flash Player 32).
+   */
+  private menuPressed(target: DisplayObject | null, p: PointerState): void {
+    const spot = this.pickable ? this.menuSpot(p.x, p.y) : null;
+    const field = spot?.link ? spot.target : target;
+    if (!(field instanceof TextObject) || field === this.avm1.focused) {
+      return;
+    }
+
+    const position = this.textPosition(field, p.x, p.y);
+    this.avm1.focus(field, true);
+    stateOf(field).selected = true;
+    field.select(position, position);
   }
 
   private textPosition(field: TextObject, x: number, y: number): number {
@@ -694,9 +718,11 @@ export class Avm1Pointer implements Pointer {
     return target !== null && !(target instanceof TextObject);
   }
 
-  /** What a right click at (x, y) is on: the button, the text field or the clip whose drawing is there. */
-  contentAt(x: number, y: number): DisplayObject | null {
-    return this.targetAt(x, y, "content");
+  /** What a right click at (x, y) is on, and the link there where it is a field's. */
+  menuSpot(x: number, y: number): MenuSpot {
+    const target = this.targetAt(x, y, "content");
+    const link = target instanceof TextObject ? linkFormatAt(target, this.stage, x, y) : null;
+    return { target, link };
   }
 
   /** Whether this movie has a button or selectable field under the host's pointer. */

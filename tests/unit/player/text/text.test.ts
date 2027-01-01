@@ -154,8 +154,8 @@ test("link hit testing follows the visible line after a width change reduces the
   assert.ok(field.scrollV > 1);
   field.width = 500;
   assert.equal(field.layout.lines.length, 1);
-  assert.equal(field.linkAt(4, 5), "event:open");
-  assert.equal(field.linkAt(400, 5), "");
+  assert.equal(field.formatAt(4, 5)?.url, "event:open");
+  assert.equal(field.formatAt(400, 5), null);
 });
 
 test("a long unbroken word wraps between its characters in time that grows with it, not its square", async () => {

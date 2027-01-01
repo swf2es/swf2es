@@ -890,6 +890,12 @@ export class PointerInput implements Pointer {
         this.send(`${name}MouseDown`, target, p, true);
       }
 
+      // After the event, whoever heard it, as Flash Player 32 moves the focus.
+      const m = button === 2 && target && invert(toStage(target, this.stage));
+      if (m) {
+        this.keyboard?.menuPressed(target, ...apply(m, p.x, p.y));
+      }
+
       return;
     }
 

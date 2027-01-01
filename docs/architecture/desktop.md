@@ -548,7 +548,13 @@ SWF has the network (local-with-networking or remote), and a click, key
 or tap in the window asked for it: one page a gesture, within five
 seconds of it and a second after the last, as a browser's popup blocker
 allows, so a SWF cannot launch the browser in a loop. `<webview>`s are
-refused, and the only permission granted is full screen. A SWF's
+refused, and the only permission granted is full screen.
+The page's own clipboard API is refused with the rest: what a SWF copies
+and the text for a Paste chosen from the context menu go through
+the main process (`src/main/clipboard.ts`), with no prompt. It answers
+the window's page alone, while a SWF plays, within five seconds of a
+click or a key, and each click or key allows one read. No API of a SWF's
+leads there: the player asks only as the user chooses Paste. A SWF's
 `Stage.displayState` does not go through that permission, which wants a
 gesture: the page asks the shell (`fullScreen.set`), which sets the
 window's own full screen while a SWF the user opened plays, and tells
@@ -963,7 +969,9 @@ path; that playing it again leaves one canvas, that one dropped on the
 window opens, and that a second start hands the first its SWF, which, in
 local-with-networking, reads no file, the last SWF's grant gone, and
 talks to a TCP server it is allowed through the bridge; that no page
-opens without a gesture, and that the policy refuses nothing; that
+opens without a gesture, and that the policy refuses nothing; that the
+context menu's Paste and Copy reach the clipboard, which the page alone
+does not without a click; that
 without playerglobal the page says what is missing; and that a SWF
 opened by its http URL, from the command line and then from the URL
 dialog, which starts with the URL playing, plays in the remote sandbox:

@@ -159,8 +159,9 @@ gives a feature to any (`gamepad *`), or it would have none: sound without a
 press once the page may, gamepads, and full screen where the tag has
 `allowfullscreen="true"` or `allowfullscreeninteractive="true"`, without
 which Flash gave none either. Chrome refuses such a frame the async Clipboard
-API whatever `allow` says, so there the player is left without one and copies
-with `document.execCommand("copy")`; anywhere else, a page that keeps its
+API whatever `allow` says, so there the player is left without one, copies
+with `document.execCommand("copy")` and has the context menu's Paste
+disabled, where Ctrl+V works; anywhere else, a page that keeps its
 frames from the clipboard keeps the player from it. A page that calls
 `focus()` on its movie, to give it the keys, reaches the player: the shadow
 root delegates its focus to the frame, and each window in turn passes it on.

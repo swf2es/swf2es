@@ -174,6 +174,10 @@ const api: DesktopApi = {
       ipcRenderer.on("capture:stop", (_event, epoch: number) => listener(epoch));
     },
   },
+  clipboard: {
+    read: () => ipcRenderer.invoke("clipboard:read"),
+    write: (text, html) => ipcRenderer.send("clipboard:write", text, html),
+  },
   files: {
     browse: (filters, multiple) => ipcRenderer.invoke("files:browse", filters, multiple),
     save: (name) => ipcRenderer.invoke("files:save", name),

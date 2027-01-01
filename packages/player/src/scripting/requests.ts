@@ -96,6 +96,26 @@ export function navigateTo(s: Scripting, request: AsObject, window: string | nul
   s.navigate?.(fetchRequest(s, request, s.url, { method: post ? "POST" : "GET" }), window);
 }
 
+/**
+ * A link the user opens from the context menu, a text field's address or a
+ * ContextMenu's request: its page, as navigateToURL opens one, in `window`.
+ * Nothing for an "event:" address, of which Flash Player 32 and AIR tell no
+ * listener there, only on a left click, nor where allowNetworking keeps the
+ * page from the SWF.
+ */
+export function openLink(s: Scripting, link: AsObject | string, window: string | null): void {
+  const url = typeof link === "string" ? link : String(link.$url);
+  if (s.allowNetworking !== "all" || url === "" || url.startsWith("event:")) {
+    return;
+  }
+
+  if (typeof link === "string") {
+    s.navigate?.(fetchRequest(s, link, s.url), window);
+  } else {
+    navigateTo(s, link, window);
+  }
+}
+
 /** sendToURL's request, sent by the host's fetch and its response dropped, as Flash ignores it. */
 export function sendTo(s: Scripting, request: AsObject): void {
   const fetch = s.fetch;

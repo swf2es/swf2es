@@ -36,6 +36,7 @@ import {
   type SharedObjectStorage,
   screenCapabilities,
 } from "../hosts.js";
+import type { Keyboard } from "../input/keyboard.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import { browserCodecs, type MediaCodecs } from "../media/codecs.js";
@@ -81,7 +82,7 @@ import { Levels } from "./levels.js";
 import { MovieLoads } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
 import { MainStage } from "./main-stage.js";
-import { menuFor, type ShownMenu } from "./menu.js";
+import { type MenuSpot, menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options, Drawing } from "./options.js";
 import { PlayingClips } from "./playing-clips.js";
@@ -247,7 +248,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly media: Avm1Sounds;
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
-  private readonly clipboard: ClipboardHost | null;
+  /** Where System.setClipboard and the context menu's entries copy to, and its Paste from. */
+  readonly clipboard: ClipboardHost | null;
   private readonly fullScreenHost: FullScreenHost | null;
 
   /** What System.capabilities and `$version` report. */
@@ -955,9 +957,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** The menu a right click on `d` shows, null where none has a menu (menu.ts). */
-  menu(d: DisplayObject | null): ShownMenu | null {
-    return menuFor(this, d);
+  /** The menu a right click on `spot` shows, null where nothing there has a menu (menu.ts). */
+  menu(spot: MenuSpot, keyboard: Keyboard): ShownMenu | null {
+    return menuFor(this, spot, keyboard);
   }
 
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {

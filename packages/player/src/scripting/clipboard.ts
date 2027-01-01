@@ -99,10 +99,28 @@ export class Clipboard implements ClipboardHost {
     this.version++;
   }
 
-  /** What an AVM1 movie the player holds writes, in a user's event: held here as a paste of it is. */
+  /**
+   * What an AVM1 movie the player holds writes, in a user's event, and a
+   * field's Cut and Copy and a link's from the context menu: held here as a
+   * paste of it is.
+   */
   write(data: ClipboardText): void {
     this.receive(data);
     this.host?.write(data);
+  }
+
+  /**
+   * What a Paste chosen from the context menu reads, and nothing else does:
+   * the host's clipboard, or, where there is no host, what this one holds.
+   * Undefined where the host's cannot be read.
+   */
+  get read(): (() => Promise<ClipboardText | null>) | undefined {
+    const host = this.host;
+    if (host === null) {
+      return async () => this.data;
+    }
+
+    return host.read && (async () => (await host.read?.()) ?? null);
   }
 
   /**
@@ -143,12 +161,17 @@ export class Clipboard implements ClipboardHost {
 
   /**
    * `f` as a paste of `data` from the system, in which scripts may read
-   * it. The clipboard's own formats stay where the system's text is what
-   * the SWF last put there, as a copy within the SWF comes back.
+   * it, unless `readable` is false. The clipboard's own formats stay where
+   * the system's text is what the SWF last put there, as a copy within the
+   * SWF comes back.
    */
-  paste<T>(data: ClipboardText | null, f: () => T): T {
+  paste<T>(data: ClipboardText | null, f: () => T, readable = true): T {
     if (data) {
       this.receive(data);
+    }
+
+    if (!readable) {
+      return this.gesture(f);
     }
 
     this.pastes++;
@@ -167,7 +190,11 @@ export class Clipboard implements ClipboardHost {
 
     this.contents.clear();
     this.handlers.clear();
-    this.contents.set(TEXT, text);
+    // An empty clipboard has no text, and getData of it is null (Flash Player 32).
+    if (text !== "") {
+      this.contents.set(TEXT, text);
+    }
+
     if (html !== undefined) {
       this.contents.set(HTML, html);
     }

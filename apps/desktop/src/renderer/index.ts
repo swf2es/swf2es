@@ -8,6 +8,7 @@ import type { AirLaunch, DesktopApi, LibraryState, OpenedMovie } from "../shared
 import { embeddingAttributes } from "../shared/embedding.js";
 import { airHosts, airPath } from "./air.js";
 import { captureStopped, shellCapture } from "./capture.js";
+import { shellClipboard } from "./clipboard.js";
 import { shellFiles } from "./files.js";
 import { windowFullScreen } from "./full-screen.js";
 import { localSaves, shownUrl } from "./local-movie.js";
@@ -32,6 +33,7 @@ configure({
   // play SWFs, large ones among them.
   cache: { maxBytes: 256 * 1024 * 1024 },
   fileHost: shellFiles(desktop.files),
+  clipboard: shellClipboard(desktop.clipboard),
   sockets: shellSocketHost(desktop.sockets),
   webSockets: shellWebSocketHost(desktop.webSockets),
   fetch: shellFetch(

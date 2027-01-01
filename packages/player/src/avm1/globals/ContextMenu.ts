@@ -119,11 +119,10 @@ export interface Avm1MenuItem {
   item: avm1.Avm1Object;
 }
 
-/** What a right click on `d` shows: the menu of the nearest of it and its parents that has one. */
+/** What a right click on an object shows: the menu of the nearest of it and its parents that has one. */
 export interface Avm1Menu {
   /** The object whose `menu` it is, its onSelect's first argument. */
   owner: avm1.Avm1Object;
-  menu: avm1.Avm1Object;
   items: Avm1MenuItem[];
   /** Whether its builtInItems keep the quality's. */
   quality: boolean;
@@ -182,7 +181,9 @@ function allowed(caption: string): boolean {
  * items as the projector showed them: each object whose onSelect is a
  * function, a ContextMenuItem or not, but one whose caption Flash allows
  * and is no earlier one's, the first 15 of those, the
- * hidden among them, and of those the visible. Null where none has a menu.
+ * hidden among them, and of those the visible. An object that holds a `menu`
+ * which is none, null or a number, ends the search, and no custom item shows
+ * (Flash Player 32). Null where none has a menu.
  */
 export function menuAt(
   d: DisplayObject | null,
@@ -196,12 +197,16 @@ export function menuAt(
     }
 
     const menu = avm1.get(owner, "menu", version);
+    const result: Avm1Menu = { owner, items: [], quality: true };
     if (!(menu instanceof avm1.Avm1Object)) {
+      if (owner.own("menu", version) !== undefined) {
+        return result;
+      }
+
       continue;
     }
 
     call(menu, "onSelect", [owner, menu]);
-    const result: Avm1Menu = { owner, menu, items: [], quality: true };
     const builtIn = avm1.get(menu, "builtInItems", version);
     if (builtIn instanceof avm1.Avm1Object) {
       result.quality = avm1.toBoolean(avm1.get(builtIn, "quality", version), version);

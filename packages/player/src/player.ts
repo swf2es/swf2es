@@ -375,11 +375,11 @@ export class Player {
     let menu = { items: [] as MenuItem[], quality: this.showDefaultContextMenu };
     try {
       if (s) {
-        menu = s.clipboard.gesture(() => customContextMenu(s, this.stage, p));
+        menu = s.clipboard.gesture(() => customContextMenu(s, this.stage, p, this.keyboard));
         s.updates++;
-      } else if (this.avm1 && this.avm1Pointer) {
-        // The menu of the clip under the pointer, or else the root's, as `_root.menu` covers the stage.
-        const own = this.avm1.menu(this.avm1Pointer.contentAt(p.x, p.y) ?? this.root);
+      } else if (this.avm1 && this.avm1Pointer && this.keyboard) {
+        // The menu of what is under the pointer, or else the root's, as `_root.menu` covers the stage.
+        const own = this.avm1.menu(this.avm1Pointer.menuSpot(p.x, p.y), this.keyboard);
         // What onSelect and a choice change shows at once, as a script's AS3 menu does.
         this.menuChanges++;
         if (own !== null) {
