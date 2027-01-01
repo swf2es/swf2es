@@ -474,7 +474,7 @@ export class NetStream {
 
   set bufferTime(seconds: number) {
     // Whole ms in 32 bits, the most of them for what is no number.
-    const ms = Number.isNaN(seconds) ? 0xffffffff : Math.round(seconds * 1000);
+    const ms = Number.isNaN(seconds) ? 0xffffffff : Math.trunc(seconds * 1000);
     this.buffer = Math.max(LEAST_BUFFER, Math.min(ms, 0xffffffff));
   }
 
