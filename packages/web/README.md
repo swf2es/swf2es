@@ -80,7 +80,9 @@ SWF over HTML5 that works once they find Flash.
 
 ActionScript 3 needs no setup: builtin.abc and swf2es's own playerglobal
 ship with the packages. The packages are ES modules: serve them through a
-bundler or an import map. The page must let them compile WebAssembly
+bundler (webpack 5, Rspack and Vite
+[need no configuration](https://swf2es.dev/docs/embed-a-swf-in-a-page/#use-a-bundler))
+or an import map. The page must let them compile WebAssembly
 (`'wasm-unsafe-eval'` under a CSP).
 
 SWFs that use Stage3D get a Context3D on the built-in WebGL 2 backend

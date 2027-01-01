@@ -184,6 +184,8 @@ export interface SoundStream {
 export interface TimelineSounds {
   /** `clip` entered `frame`: its StartSound tags, and its stream's block there if it plays. */
   frame(clip: MovieClip, frame: number): void;
+  /** Whether `clip`, whose stream is slower than what paces the player, sits this frame out for it. */
+  waits(clip: MovieClip): boolean;
   /** `clip` stopped or jumped: its stream stops, to start again at a block it plays on to. */
   stopStream(clip: MovieClip): void;
   /** A sound of `library` that `owner` starts as SOUNDINFO says, as a button's state change does. */
@@ -434,6 +436,8 @@ export interface Library {
   domain?: avm2.Domain;
   /** The SWF's version, which some behaviour of what it places follows. */
   version?: number;
+  /** The frame rate its header gives, which its streams were laid out at, whatever the stage's. */
+  frameRate?: number;
   /** The version of the root SWF, which loaded it or is it, which some of what it places follows. */
   rootVersion?: number;
   /** Plays its timelines' and buttons' sounds; null where nothing does. */
@@ -1251,6 +1255,7 @@ export function readLibrary(
     removing: null,
     fonts,
     version: swf.header.version,
+    frameRate: swf.frameRate,
     rootVersion,
     sounds: null,
     actions,

@@ -21,7 +21,9 @@ const codegen = await createCodegen(wasm); // a compiler, for one player
 ```
 
 The module imports nothing but `env.abort`. `codegen.wasm` is also
-exported as `@swf2es/codegen/codegen.wasm` for a bundler or an import map.
+exported as `@swf2es/codegen/codegen.wasm` for a bundler or an import map,
+and `codegenUrl` from `@swf2es/codegen/url` is its URL in a page that
+webpack, Rspack or Vite bundled.
 
 Apache-2.0 ([LICENSE](LICENSE)); Zig's notice, AssemblyScript's for the
 number formatting and parsing ported from it, and Ruffle's for the AVM1

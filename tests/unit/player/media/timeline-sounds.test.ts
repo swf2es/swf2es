@@ -318,12 +318,23 @@ test("a sprite's transform and the mixer's mix its timeline sounds; stopAll stop
     [3, "mix", 0, 0.5],
     [3, "mix", 1, 0.25],
     [3, "play", 3, "tone", 0, 1, 0.5, {}],
-    // stopAll stops them all, and the stream starts again at the block it plays on to.
+    // stopAll stops them all; the stream starts again as its clip loops, on frame 5.
     [4, "stop", 0],
     [4, "stop", 1],
     [4, "stop", 3],
     [5, "play", 4, "stream 920", 0, 1, 0.25, shape],
   ]);
+});
+
+test("a stream stopAll stopped stays silent over its clip's next blocks, until the clip loops", {
+  skip,
+}, async () => {
+  const log = await played("if (n == 1) SoundMixer.stopAll();", 5);
+  const streams = log.filter((e) => e[1] === "play" && e[3] === "stream 920");
+  assert.deepEqual(
+    streams.map((e) => e[0]),
+    [1, 5],
+  );
 });
 
 test("a button's change of state plays DefineButtonSound's sound for it", { skip }, async () => {

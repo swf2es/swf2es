@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/native",
-  "version": "0.1.78",
+  "version": "0.1.79",
   "description": "swf2es's WebAssembly modules: bitmap kernels, MP3, ADPCM and Nellymoser decoding, zlib and LZMA, fill and line tessellation, ATF textures, PNG, JPEG and GIF decoding, and Sorenson H.263 and VP6 video",
   "keywords": [
     "swf",
@@ -63,6 +63,7 @@
   "files": [
     "dist",
     "!dist/**/.tsbuildinfo",
+    "!dist/**/binary.*.map",
     "src/**/*.ts",
     "!src/**/binary.ts",
     "LICENSE.third-party"

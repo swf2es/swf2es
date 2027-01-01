@@ -2053,6 +2053,12 @@ over HTTP, and in adl, which agree but where it says otherwise (the
   the clip is removed. `stop` then stops that sound alone; the global
   Sound's `stop`, on an object that has loaded nothing, and
   `stopAllSounds` stop it too.
+- `new Sound(clip).stop()` stops what Sounds and the timeline started under
+  that clip, but not the clip's own streamed sound, which plays on.
+  `stopAllSounds` and the global Sound's `stop` silence streams as well,
+  each until its clip stops, jumps or loops, but not in the main SWF's first
+  frame, before Flash has started them (recorded in Flash Player 32;
+  [sound.md](architecture/sound.md#the-frames-keep-to-a-stream)).
 - The first `attachSound` or `loadSound` gives `Sound.prototype` the
   properties `id3`, `duration` and `position`, once: one deleted does not
   come back.

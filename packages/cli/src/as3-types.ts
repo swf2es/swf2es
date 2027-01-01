@@ -79,6 +79,23 @@ function classKey(raw: string): string | null {
   return null;
 }
 
+/** The namespace of the built-in classes' methods, which ActionScript 3 code has open. */
+const AS3 = "http://adobe.com/AS3/2006/builtin";
+
+/**
+ * The built-in classes whose methods in the AS3 namespace their prototypes
+ * have too, by their plain names, as natives and hosts look them up. Not
+ * XML and XMLList, where a plain name is a child element's, nor Object,
+ * whose methods they would inherit and TypeScript gives every object.
+ */
+const PROTOTYPED = new Set([
+  ..."Function Array Date RegExp QName Namespace String".split(" "),
+  ...["object", "int", "uint", "double"].map((store) => `__AS3__.vec::Vector$${store}`),
+]);
+
+/** Those no prototype has. */
+const TRAITS_ALONE = new Set(["insertAt", "removeAt"]);
+
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 /** Words a parameter may not be named. */
@@ -109,13 +126,20 @@ interface Definition {
   library?: DeclaredLibrary;
 }
 
-/** The public members of `traits`, a getter and a setter of one name as one property. */
-function membersOf(traits: AbcTrait[], isInterface: boolean): Map<string, Member> {
+/**
+ * The members of the class `key` a plain name reaches, its class object's
+ * if `isStatic`: a getter and a setter of one name as one property.
+ */
+function membersOf(key: string, cls: AbcClass, isStatic: boolean): Map<string, Member> {
+  // An interface's methods are in its own namespace, and public in each class that implements it.
+  const isInterface = !isStatic && cls.flags.includes("interface");
+  // A class object has its AS3 methods by their plain names as well, XML's too.
+  const hasAs3 = PROTOTYPED.has(key) || (isStatic && key === "XML");
   const out = new Map<string, Member>();
-  for (const t of traits) {
+  for (const t of isStatic ? cls.static : cls.instance) {
     const n = parseName(t.name);
-    // An interface's methods are in its own namespace, and public in each class that implements it.
-    if (n.kind !== "package" && !(isInterface && n.kind === "namespace")) {
+    const isAs3 = hasAs3 && n.uri === AS3 && !TRAITS_ALONE.has(n.local);
+    if (n.kind !== "package" && !(n.kind === "namespace" && (isInterface || isAs3))) {
       continue;
     }
 
@@ -270,7 +294,7 @@ export function as3Declarations(options: DeclarationsOptions): string {
         }
       }
 
-      for (const [name, m] of membersOf(d.cls.instance, isInterface)) {
+      for (const [name, m] of membersOf(key, d.cls, false)) {
         const had = all.get(name);
         // An accessor's override may declare one half alone: the other is still the base's.
         if (m.kind === "property" && had?.kind === "property" && !m.constant) {
@@ -370,7 +394,7 @@ export function as3Declarations(options: DeclarationsOptions): string {
         memberLines(key, mine),
       ),
       "",
-      ...block(`export interface ${id}$`, memberLines(key, membersOf(d.cls.static, false))),
+      ...block(`export interface ${id}$`, memberLines(key, membersOf(key, d.cls, true))),
     );
   }
 

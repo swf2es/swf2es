@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { configure } from "../../../packages/web/dist/config.js";
 import {
   denseSamples,
   fittingSamples,
@@ -60,7 +61,7 @@ test("the loop reads the clock once more a call only while something hears its f
     drawn: 0,
     dirty: false,
     destroyed: false,
-    player: { advance: () => 2, undrawn() {}, quality: "HIGH", changes: 0, frameRate: 30 },
+    player: { advance: () => 2, undrawn() {}, quality: "HIGH", changes: 0, playRate: 30 },
     textInput: { sync() {} },
   });
   const step = playback.step as (now: number, show: boolean) => void;
@@ -106,7 +107,7 @@ test("a frame that changes nothing drawn is not told as drawn", (t) => {
     focusHighlight: () => null,
     quality: "HIGH",
     changes: 0,
-    frameRate: 30,
+    playRate: 30,
     background: 0,
     stage: {},
   };
@@ -180,7 +181,7 @@ test("a call's time never goes back, an animation frame's after the timer's just
       undrawn() {},
       quality: "HIGH",
       changes: 0,
-      frameRate: 30,
+      playRate: 30,
     },
     textInput: { sync() {} },
   });
@@ -207,4 +208,41 @@ test("a call's time never goes back, an animation frame's after the timer's just
     handed.every((dt) => dt >= 0),
     `time handed backwards: ${handed}`,
   );
+});
+
+test("extra frames between two go by the rate the frames play at, a stream's too", (t) => {
+  // A playback without a page, as above. Only what plays at 30 frames a second or fewer has them.
+  const global = globalThis as { devicePixelRatio?: number; document?: unknown };
+  global.devicePixelRatio = 1;
+  global.document = { visibilityState: "visible" };
+  configure({ interpolate: true });
+  t.after(() => {
+    configure({ interpolate: false });
+    delete global.devicePixelRatio;
+    delete global.document;
+  });
+  for (const [frameRate, playRate, extra] of [
+    [60, 24, true],
+    [24, 60, false],
+  ]) {
+    const playback = Object.create(Playback.prototype) as Record<string, unknown>;
+    Object.assign(playback, {
+      onFrame: null,
+      stats: {},
+      last: null,
+      busy: 0,
+      dpr: 1,
+      quality: "HIGH",
+      drawn: 0,
+      dirty: false,
+      destroyed: false,
+      smoothing: null,
+      player: { advance: () => 0, undrawn() {}, quality: "HIGH", changes: 0, frameRate, playRate },
+      textInput: { sync() {} },
+      draw() {},
+      drawMotion() {},
+    });
+    (playback.step as (now: number, show: boolean) => void).call(playback, 0, true);
+    assert.equal(playback.smoothing !== null, extra, `${playRate} on a stage of ${frameRate}`);
+  }
 });

@@ -9,18 +9,18 @@ modules that loads from a CDN, with nothing to install or build. A page
 that has a bundler installs `@swf2es/web` instead.
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.78"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.79"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
 
-jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.78`.
+jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.79`.
 The module exports what `@swf2es/web` does. To call it, import it from the
 same URL, so that the page has one copy:
 
 ```html
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.78";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.79";
 
   // Optional: compiled modules are kept in IndexedDB for the next visit in
   // 64 MiB by default; a large game may want more, and `cache: false` keeps none.
@@ -46,7 +46,7 @@ A page that has Flash tags needs one line, at the top of its `<head>`,
 before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 The page's scripts then find Flash Player installed, and each Flash
@@ -59,7 +59,7 @@ Options go in `swf2esConfig`, before that line: `configure`'s, and
 <script>
   swf2esConfig = { cache: { maxBytes: 256 * 1024 * 1024 } };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.78/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
 ```
 
 It is a classic script: no `type="module"`, `async` or `defer`. The
@@ -73,7 +73,7 @@ load `dist/plugin.js`, a classic script that only lists the plug-in,
 before it, in each frame that checks for Flash:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.78/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.79/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 ```
 
@@ -94,7 +94,7 @@ Name a version in the URL. Until 1.0, a minor release (0.2) may change
 what a page sees, so pin at least the minor version: unpkg's
 `swf2es@0.1` takes 0.1's fixes as they are released, and redirects to the
 exact version, whose files the page then loads together. On jsDelivr, pin
-the exact version (`swf2es@0.1.78`): it serves a range without
+the exact version (`swf2es@0.1.79`): it serves a range without
 redirecting, so the files the main one loads later would come from
 whatever version the range names by then.
 
