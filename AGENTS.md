@@ -122,7 +122,8 @@ node tests/fuzz/video.ts [cases, 2000] [seed, 1]   # malformed video streams: th
                               # decoding every frame from the last key frame gives
 node tests/fuzz/flv.ts [cases, 2000] [seed, 1]   # malformed FLV files: their reader never throws,
                               # takes no more memory than their bytes ask for, and gives the same
-                              # tags however they are cut and from any of them on
+                              # tags however they are cut and from any of them on; and a stream given
+                              # such bytes by a script, with resets and seeks, plays the same too
 node tests/fuzz/mp4.ts [cases, 2000] [seed, 1]   # malformed MP4 files: the same of their reader,
                               # whatever their index says; whole ones give the samples they are
                               # made of, and seeks what follows the key frame
