@@ -28,7 +28,7 @@ import { type FlvItem, FlvReader } from "../../packages/format/dist/index.js";
 import { flv, flvHeader, flvTag } from "../flv-writer.ts";
 import { streamFile } from "../stream-media.ts";
 import { Device } from "../unit/player/media/stream/device.ts";
-import { Stage, settled } from "../unit/player/media/stream/stage.ts";
+import { Stage } from "../unit/player/media/stream/stage.ts";
 
 const caseCount = Number(process.argv[2] ?? 2000);
 const seed = Number(process.argv[3] ?? 1);
@@ -392,7 +392,7 @@ async function giving(steps: readonly Step[], size: () => number): Promise<strin
   stream.play(null);
   for (const step of steps) {
     if (typeof step === "number") {
-      stage.pass(step);
+      await stage.step(step);
     } else if (typeof step !== "string") {
       const given = step.slice();
       for (let at = 0; at < step.length; ) {
@@ -411,7 +411,6 @@ async function giving(steps: readonly Step[], size: () => number): Promise<strin
 
       check(Buffer.compare(step, given) === 0, "the stream wrote into the script's bytes");
       before = shut ? before : Buffer.concat([before, step]);
-      await settled();
     } else if (step === "resetBegin" || step === "resetSeek" || step === "endSequence") {
       stream.appendAction(step);
     } else {
@@ -430,7 +429,7 @@ async function giving(steps: readonly Step[], size: () => number): Promise<strin
     told.push(`${time} ${bufferLength} ${stage.picture} ${stage.warnings.length}`);
   }
 
-  stage.pass(3000);
+  await stage.step(3000);
   told.push(`${stream.time} ${stage.picture}`);
   stream.end();
   return told;
@@ -454,6 +453,14 @@ function done(stream: Stage["stream"], call: (typeof CALLS)[number]): void {
       stream[call]();
   }
 }
+
+// What decodes MP3 is compiled at the first of it, and here takes its time, as on a busy
+// machine: a player stepped by hand waits for it, so that every run is the same.
+const { compile } = WebAssembly;
+WebAssembly.compile = async (bytes) => {
+  await new Promise((done) => setTimeout(done, 4));
+  return compile(bytes);
+};
 
 let events = 0;
 for (let n = 0; n < caseCount / 10; n++) {

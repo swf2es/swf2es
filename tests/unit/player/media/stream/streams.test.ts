@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -14,6 +15,7 @@ import {
   VideoSource,
 } from "../../../../../packages/player/dist/media/video.js";
 import { streamFile } from "../../../../stream-media.ts";
+import { Device } from "./device.ts";
 import { Stage } from "./stage.ts";
 
 setFlagsFromString("--expose-gc");
@@ -128,6 +130,39 @@ test("a stream whose object scripts have no more ends, playing or paused", async
   streams.look();
   assert.deepEqual(log, ["other at 1"]);
   assert.ok(kept);
+});
+
+test("a player stepped by hand plays the same however long what decodes MP3 takes to load", async () => {
+  // It is loaded once, by the first stream that needs it: no other test of this file does.
+  const { compile } = WebAssembly;
+  let loading = false;
+  WebAssembly.compile = async (bytes) => {
+    loading = true;
+    await new Promise((done) => setTimeout(done, 40));
+    return compile(bytes);
+  };
+  try {
+    const file = readFileSync(new URL("../../../format/flv/sorenson-mp3.flv", import.meta.url));
+    const run = async () => {
+      const stage = new Stage({ audio: new Device().audio });
+      const told: string[] = [];
+      stage.on = (event) => told.push(`${event} ${stage.now}/${stage.stream.time}`);
+      stage.stream.play(null);
+      stage.stream.append(new Uint8Array(file));
+      for (let i = 0; i < 20; i++) {
+        await stage.step(40);
+        told.push(`${stage.stream.time} ${stage.stream.decodedFrames}`);
+      }
+
+      return told;
+    };
+    const first = await run();
+    assert.ok(loading);
+    assert.ok(first.some((event) => event.startsWith("full")));
+    assert.deepEqual(first, await run());
+  } finally {
+    WebAssembly.compile = compile;
+  }
 });
 
 test("a stream shows in the Video it was attached to last", () => {
