@@ -1,7 +1,8 @@
 // What a stream has of its file: packets, asked for by their place, in the
 // order they play in. This is all that knows what kind of file it is: an
 // FLV's are in the file so (flv-feed.ts), an MP4's are found by its index
-// (mp4-feed.ts). What comes after it is written once for both.
+// (mp4-feed.ts), and those of the bytes a script gives are an FLV's that
+// has no end (appended-feed.ts). What comes after it is written once for all.
 import type { MediaPacket, SetupPacket, SoundCodec, VideoCodec } from "@swf2es/format";
 
 /**
@@ -80,5 +81,17 @@ export class Setups {
     }
 
     return null;
+  }
+
+  /** Nothing before `index` is asked for any more: of each codec the last one before it stays. */
+  release(index: number): void {
+    const { places } = this;
+    const passed = places.findIndex((place) => place.index >= index);
+    const last = new Map<SetupPacket["codec"], { index: number; packet: SetupPacket }>();
+    for (const place of places.splice(0, passed < 0 ? places.length : passed)) {
+      last.set(place.packet.codec, place);
+    }
+
+    places.unshift(...last.values());
   }
 }

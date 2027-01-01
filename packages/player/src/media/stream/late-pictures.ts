@@ -34,6 +34,13 @@ const MOST_DAMAGED = 4;
  */
 const MOST_FAILURES = 3 * (MOST_DAMAGED + 2);
 
+/**
+ * How many packets are kept for it since the last key frame, of a stream
+ * whose others are let go of: a minute's or so. With more, a decoder that
+ * fails is followed by one at the next key frame.
+ */
+const MOST_KEPT = 4096;
+
 /** A frame that has not been shown nor passed over. */
 interface Entry {
   /** Its place in the feed's packets, by which the reader has read it or not. */
@@ -41,6 +48,8 @@ interface Entry {
   readonly packet: VideoPacket;
   /** When it is shown, in ms, as WebCodecs' whole µs have it. */
   readonly at: number;
+  /** Whether the pictures before it are in another codec: it is shown at its very time. */
+  readonly parted: boolean;
   picture: Decoded | null;
   /** "coming" while its pixels are copied; "lost" where no picture comes of it. */
   state: "waits" | "coming" | "lost";
@@ -90,6 +99,8 @@ export class LatePictures {
   /** The packets before this are in `order`, or were; those before `read` the reader has read. */
   private taken = 0;
   private read = 0;
+  /** Whether a frame in another codec came after the last one taken. */
+  private parted = false;
   /** The next packet for the decoder. */
   private next = 0;
   /** The setup data the frames taken and those decoded are after, and whether a key frame has come since the start. */
@@ -185,6 +196,7 @@ export class LatePictures {
 
     this.renew();
     this.taken = index;
+    this.parted = false;
     this.next = index;
     const setup = this.feed.setupBefore("h264", index);
     Object.assign(this.taking, { setup, keyed: false });
@@ -226,6 +238,21 @@ export class LatePictures {
   /** The feed has more, or has ended. */
   more(): void {
     this.pump();
+  }
+
+  /** The place of the first packet it may still ask its feed for: the last key frame's, as another decoder starts there. */
+  get needed(): number {
+    if (this.closed || this.failed) {
+      return this.read;
+    }
+
+    const { keys } = this;
+    const first = Math.min(this.next, this.taken);
+    while (keys.length > 0 && first - keys[0].index > MOST_KEPT) {
+      keys.shift();
+    }
+
+    return Math.min(first, keys[0]?.index ?? first);
   }
 
   /** The reader has read all before `index`. */
@@ -289,7 +316,7 @@ export class LatePictures {
     let due = -1;
     let before = Math.max(this.at, this.goneAt);
     for (let i = 0; i < order.length; i++) {
-      const { at, index, state } = order[i];
+      const { at, index, state, parted } = order[i];
       if (state === "lost" && at <= time) {
         // The next is due no earlier than if this one had been shown.
         before = Number.isNaN(before) ? before : at;
@@ -299,7 +326,8 @@ export class LatePictures {
         continue;
       }
 
-      const from = Number.isNaN(before) ? (this.waits ? at : time) : (before + at) / 2;
+      const exact = parted || (Number.isNaN(before) && this.waits);
+      const from = exact ? at : Number.isNaN(before) ? time : (before + at) / 2;
       if (from > time) {
         break;
       }
@@ -458,11 +486,13 @@ export class LatePictures {
       return false;
     }
 
+    const other = packet.type === "video" && packet.codec !== "h264";
     if (this.decodable(packet, this.taking)) {
       const entry: Entry = {
         index: this.taken,
         packet,
         at: shownAt(packet),
+        parted: this.parted,
         picture: null,
         state: this.isOut(packet, this.taking.setup) ? "lost" : "waits",
       };
@@ -475,6 +505,9 @@ export class LatePictures {
 
       order.splice(i, 0, entry);
       this.entries.set(entry.index, entry);
+      this.parted = false;
+    } else {
+      this.parted ||= other;
     }
 
     this.taken++;
@@ -602,6 +635,8 @@ export class LatePictures {
     this.took = this.last;
     this.setting = false;
     this.last = index;
+    // More came after what was the end.
+    this.flush = "none";
     if (packet.key) {
       this.keys.push({ index, at });
     }
@@ -695,7 +730,7 @@ export class LatePictures {
     if (this.decoder?.state === "configured") {
       this.drain(() => {
         this.flush = "done";
-        this.tell();
+        this.pump();
       });
       return;
     }

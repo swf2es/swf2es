@@ -94,9 +94,10 @@ export class AacDecoder {
   append(piece: AacPiece): void {
     this.pieces.push(piece);
     this.flushed = false;
+    this.complete = false;
   }
 
-  /** No more pieces come. */
+  /** No more pieces come, for now. */
   finish(): void {
     this.complete = true;
   }

@@ -65,6 +65,9 @@ export class Pictures {
   private short = false;
   /** What was read and is not yet decoded. */
   private readonly frames: VideoPacket[] = [];
+  /** Those of them with H.264 before them, which are shown at their very time. */
+  private readonly parted = new WeakSet<VideoPacket>();
+  private codec: VideoPacket["codec"] | null = null;
   /** The time of the frame shown; NaN before the first since a seek. */
   private at = Number.NaN;
   private decoder: { codec: VideoPacket["codec"]; pictures: PictureDecoder } | null = null;
@@ -81,12 +84,14 @@ export class Pictures {
   constructor(private readonly onPicture: (resized: boolean) => void) {}
 
   /**
-   * The H.264 of `feed`, from its first packet on, decoded with `codecs`;
-   * `live` as StreamHost's. `warn` hears why it is not, where they fail.
+   * The H.264 of `feed`, from its packet at `index` on, decoded with
+   * `codecs`; `live` as StreamHost's. `warn` hears why it is not, where
+   * they fail.
    */
   decodeH264(
     codecs: Required<MediaCodecs>,
     feed: Feed,
+    index: number,
     live: boolean,
     warn: (reason: string) => void,
   ): void {
@@ -103,12 +108,18 @@ export class Pictures {
       },
       warn,
     );
-    this.late.start(0, false);
+    // After pictures in another codec its first has a time to wait for.
+    this.late.start(index, !this.waitsForKey);
   }
 
   /** More of the feed came, or its end: a decoder that ran out of it goes on, whether anyone looks or not. */
   more(): void {
     this.late?.more();
+  }
+
+  /** The place of the first packet that may still be asked for, where all before `next` were read. */
+  needed(next: number): number {
+    return Math.min(next, this.late?.needed ?? next);
   }
 
   /** Whether the last look ended before the picture due. */
@@ -128,16 +139,14 @@ export class Pictures {
 
   /** The time of the frame shown where that is still to come, else of the one after it; NaN for none. */
   next(time: number): number {
-    if (this.late) {
-      return this.late.nextAt(time);
-    }
-
-    return this.at > time ? this.at : (this.frames[0]?.time ?? Number.NaN);
+    const late = this.late?.nextAt(time) ?? Number.NaN;
+    const own = this.at > time ? this.at : (this.frames[0]?.time ?? Number.NaN);
+    return Number.isNaN(own) || late < own ? late : own;
   }
 
   /** The time of what is still to be shown and how much data that is, for NetStreamInfo. */
   get buffered(): { from: number; bytes: number } {
-    const frames = this.late?.buffered ?? this.frames;
+    const frames = [...(this.late?.buffered ?? []), ...this.frames];
     return {
       from: frames[0]?.time ?? Number.NaN,
       bytes: frames.reduce((sum, frame) => sum + frame.data.length, 0),
@@ -147,11 +156,17 @@ export class Pictures {
   /** `packet`, the next one read, which is the feed's at `index`. */
   append(packet: VideoPacket, index: number): void {
     this.waitsForKey = false;
-    if (packet.codec === "h264") {
+    const { codec } = packet;
+    if (codec === "h264") {
       this.late?.append(index + 1);
     } else {
       this.frames.push(packet);
+      if (this.codec === "h264") {
+        this.parted.add(packet);
+      }
     }
+
+    this.codec = codec;
   }
 
   /** The picture due at `time`, or at once, the first since a seek. */
@@ -162,7 +177,8 @@ export class Pictures {
     let before = this.at;
     while (due + 1 < frames.length) {
       const next = frames[due + 1].time;
-      const at = Number.isNaN(before) ? (this.waits ? next : time) : (before + next) / 2;
+      const exact = this.parted.has(frames[due + 1]) || (Number.isNaN(before) && this.waits);
+      const at = exact ? next : Number.isNaN(before) ? time : (before + next) / 2;
       if (at > time) {
         break;
       }
@@ -202,6 +218,7 @@ export class Pictures {
     this.waits = waits;
     this.short = false;
     this.frames.length = 0;
+    this.codec = null;
     this.at = Number.NaN;
     this.waitsForKey = true;
     this.late?.start(index, waits);

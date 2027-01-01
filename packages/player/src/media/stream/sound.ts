@@ -68,8 +68,9 @@ export class StreamSound implements Arriving {
   /** How much of the sound was played, and how much there is so far, in ms. */
   private position = 0;
   private end = 0;
-  /** Whether no more of it comes. */
+  /** Whether no more of it comes, and whether that is for good: a script that gives a stream's bytes may go on after its end. */
   private complete = false;
+  private closed = false;
 
   /** AAC's decoder, null for none, and what the setup data its packets came with last says. */
   private readonly aac: AacDecoder | null;
@@ -144,6 +145,10 @@ export class StreamSound implements Arriving {
 
   /** `packet`, the next one read; `setup`: what AAC's decoder has to know for it, null where that has not come. */
   append(packet: SoundPacket, setup: Uint8Array | null): void {
+    if (this.complete) {
+      this.reopen();
+    }
+
     if (packet.codec === "aac") {
       this.takeAac(packet, setup);
       return;
@@ -187,20 +192,38 @@ export class StreamSound implements Arriving {
     this.aac?.close();
   }
 
-  /** No more of it comes. */
-  finish(): void {
+  /** No more of it comes, `forGood` or as far as is known. */
+  finish(forGood: boolean): void {
     if (this.complete) {
       return;
     }
 
     this.aac?.finish();
+    this.part();
+    this.complete = true;
+    this.closed = forGood;
+  }
 
+  /** What comes next is another part of its own: an MP3's last frame is whole with no other after it. */
+  part(): void {
     if (this.mp3) {
       this.mp3.finish();
       this.takeFrames();
+      this.mp3 = null;
+      this.arrived = 0;
+      this.tags.length = 0;
     }
+  }
 
-    this.complete = true;
+  /** More of it comes after finish(), as of what a script gives. */
+  private reopen(): void {
+    const { over } = this;
+    this.complete = false;
+    if (over && this.channel !== null) {
+      // The mixer may be done with it.
+      this.pause();
+      this.play();
+    }
   }
 
   /** The stream is at its end: the device plays out what it was given. */
@@ -503,7 +526,7 @@ export class StreamSound implements Arriving {
         device.append(joined(held));
       }
 
-      if (this.complete && this.fed >= this.end) {
+      if (this.closed && this.fed >= this.end) {
         device.finish();
       }
     } catch {
@@ -560,8 +583,9 @@ function joined(runs: Float32Array[][]): Float32Array[] {
 function decoderOf(codec: Piece["codec"]): Decode {
   switch (codec) {
     case "mp3": {
-      const decoder = mp3Available() ? new Mp3Decoder() : null;
+      let decoder: Mp3Decoder | null = null;
       return ({ data, samples, channels, rate }) => {
+        decoder ??= mp3Available() ? new Mp3Decoder() : null;
         // One that does not decode, or to something else than its header says, is silence as long.
         const count = decoder?.read(data) ?? 0;
         const same = decoder?.channels === channels && decoder.rate === rate;
