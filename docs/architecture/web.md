@@ -179,7 +179,9 @@ Wasm scratch, including for context restoration.
 `libraries`, the URLs of a builtin.abc and a playerglobal.abc to load in
 place of those swf2es ships (`builtinLibrary` and `playerglobalLibrary`),
 either optional; `codegen`, codegen.wasm's URL, by
-default what the import map gives `@swf2es/codegen/codegen.wasm`;
+default what the import map gives `@swf2es/codegen/codegen.wasm` or, in a
+bundle, which has no import map, the bundler's copy of it, which
+`@swf2es/codegen/url` has it make;
 `socketProxy`, a function from a socket's host and port to a WebSocket
 relay's URL or a list of them as Ruffle's, a socket without one refused
 with #2031; `secureSocketProxy`, the same for SecureSocket, its relays the

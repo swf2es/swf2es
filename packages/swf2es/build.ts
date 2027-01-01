@@ -60,14 +60,14 @@ const compiler = rspack([
         typescript,
       ],
     },
-    // player-hosts' default worker scripts, its unbundled thread/ tree, which this build replaces
-    // with worker.js and jpegxr-worker.js (src/swf2es.ts): not copied.
+    // What src/swf2es.ts gives @swf2es/web the URLs of, whose defaults would be bundled again:
+    // player-hosts' worker scripts, its unbundled thread/ tree, which worker.js and
+    // jpegxr-worker.js replace, and where codegen.wasm is.
     plugins: [
-      new rspack.IgnorePlugin({ resourceRegExp: /thread\/player-hosts\/web-[a-z-]+\.js$/ }),
+      new rspack.IgnorePlugin({
+        resourceRegExp: /thread\/player-hosts\/web-[a-z-]+\.js$|^@swf2es\/codegen\/url$/,
+      }),
     ],
-    // @swf2es/web's default codegen.wasm URL comes from an import map (import.meta.resolve), which
-    // a bundle has not; src/swf2es.ts gives it the URL, so that path is never taken.
-    ignoreWarnings: [{ module: /web[\\/]dist[\\/]config\.js$/, message: /import\.meta/ }],
     devtool: "source-map",
     performance: { hints: false },
   },

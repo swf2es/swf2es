@@ -57,7 +57,10 @@ export interface Configuration {
    * playerglobal (playerglobalLibrary). Either left out is the shipped one.
    */
   libraries?: { builtin?: string; playerglobal?: string };
-  /** codegen.wasm's URL: by default what the page's import map gives `@swf2es/codegen/codegen.wasm`. */
+  /**
+   * codegen.wasm's URL: by default what the page's import map gives
+   * `@swf2es/codegen/codegen.wasm`, or the copy of it in a bundler's build.
+   */
   codegen?: string;
   /**
    * Where flash.net.Socket connects: a function from the host and port it
@@ -342,10 +345,30 @@ export async function codegenForPlayer(): Promise<Codegen> {
   return createCodegen(await compiledCodegen());
 }
 
+/**
+ * codegen.wasm's URL where the page configures none: what the page's import
+ * map gives its name or, in a bundle, the file the bundler made of it.
+ */
+async function codegenUrl(): Promise<string> {
+  // Read, not called on import.meta: webpack and Rspack, which have none, warn of a call.
+  const resolve = import.meta.resolve;
+  try {
+    return resolve("@swf2es/codegen/codegen.wasm");
+  } catch (error) {
+    // No import map names it, as none does in a bundle: Vite leaves the browser's own resolve.
+    const bundled = await import("@swf2es/codegen/url").catch(() => null);
+    if (!bundled) {
+      throw error;
+    }
+
+    return bundled.codegenUrl;
+  }
+}
+
 /** codegen.wasm compiled, once a page. */
 async function compiledCodegen(): Promise<WebAssembly.Module> {
   codegenModule ??= (async () => {
-    const url = config.codegen ?? import.meta.resolve("@swf2es/codegen/codegen.wasm");
+    const url = config.codegen ?? (await codegenUrl());
     const response = await fetch(url);
     if (!response.ok) {
       throw new Error(`swf2es: codegen.wasm: ${response.status} from ${url}`);
