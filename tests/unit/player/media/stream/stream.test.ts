@@ -827,6 +827,42 @@ test("a sound codec that is not decoded is silent, and the pictures go by the cl
   assert.equal(stage.warnings.length, 1);
 });
 
+test("who hears of a picture's size may close the stream, seek, or play something else", async () => {
+  const file = streamFile({ video: 2000, meta: null });
+  for (const appended of [false, true]) {
+    for (const [what, act, picture] of [
+      ["close", (stream) => stream.close(), 0],
+      ["play(null)", (stream) => stream.play(null), -1],
+      ["play", (stream) => stream.play("http://example.test/other.flv"), -1],
+      ["seek", (stream) => stream.seek(1), appended ? 0 : 10],
+    ] as [string, (stream: Stage["stream"]) => void, number][]) {
+      const stage = new Stage();
+      let left = 1;
+      stage.on = (event) => {
+        if (event === "Video.DimensionChange" && left-- > 0) {
+          act(stage.stream);
+        }
+      };
+      if (appended) {
+        stage.stream.play(null);
+        stage.stream.append(file);
+        await settled();
+      } else {
+        await stage.play(file);
+      }
+
+      stage.pass(40);
+      assert.equal(left, 0);
+      const name = `${what}, ${appended ? "bytes" : "a file"}`;
+      assert.equal(stage.picture, picture, name);
+      const { time } = stage.stream;
+      stage.pass(500);
+      // Only a file goes on, from where the seek took it.
+      assert.equal(stage.stream.time > time, what === "seek" && !appended, name);
+    }
+  }
+});
+
 /** Pictures each 100 ms from `from` to `to`, and sounds likewise at the times of `sound`. */
 const pieces = (video: [number, number][], sound: [number, number][]): Uint8Array => {
   const tags: { time: number; tag: Uint8Array }[] = [];

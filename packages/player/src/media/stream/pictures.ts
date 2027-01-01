@@ -206,11 +206,13 @@ export class Pictures {
       pixels += this.decode(frames[last], false);
     }
 
+    const shown = frames[last];
     this.short = last < due;
-    this.decode(frames[last], true);
-    this.at = frames[last].time;
+    this.at = shown.time;
     this.dropped += last;
     frames.splice(0, last + 1);
+    // Last, as who hears of a picture of another size may have the stream play something else.
+    this.decode(shown, true);
   }
 
   /** What comes next is the feed's packets from `index` on; `waits`: the first picture is not shown before its time. */
