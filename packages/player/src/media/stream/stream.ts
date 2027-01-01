@@ -696,6 +696,7 @@ export class NetStream {
     this.queue.push(() => this.listener.status(code, level, more));
   }
 
+  /** Play.Stop is due, in an older SWF with one more Buffer.Flush before it. */
   private stops(): void {
     if (this.host.swfVersion < ONE_FLUSH) {
       this.status("Buffer.Flush");
