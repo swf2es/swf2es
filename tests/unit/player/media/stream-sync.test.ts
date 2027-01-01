@@ -375,7 +375,15 @@ test("an MP3 stream's gap is silence, and its next block starts it again from it
   player.destroy();
 });
 
-async function as3(nested = false, loaded = false, ended = true) {
+/** An AS3 movie, `movie`'s or of `spec`, that loads `loads` where `loaded`; without a real clock for `realTime` null. */
+async function as3(
+  nested = false,
+  loaded = false,
+  ended = true,
+  loads = movie(true),
+  spec: MovieSpec | null = null,
+  realTime?: null,
+) {
   const clock = device();
   const compile = compiler(out);
   const abc = compile(
@@ -399,18 +407,23 @@ async function as3(nested = false, loaded = false, ended = true) {
       }
     }`,
   );
-  const scripting = new Scripting(await createCodegen(wasm), clock);
+  const host = realTime === null ? { audio: clock.audio } : clock;
+  const scripting = new Scripting(await createCodegen(wasm), host);
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
-  const bytes = loaded ? bare(abc, 1, "StreamRoot", 20, 20) : movie(nested, abc, false, ended);
+  let bytes = loaded ? bare(abc, 1, "StreamRoot", 20, 20) : movie(nested, abc, false, ended);
+  if (spec) {
+    bytes = movieOf({ ...spec, abc });
+  }
+
   const player = new Player(bytes, scripting);
-  player.frameRate = scripting.frameRate = 25;
+  player.frameRate = scripting.frameRate = spec?.fps ?? 25;
   await player.start();
   let clip = nested ? (player.root.children[0] as MovieClip) : player.root;
   if (loaded) {
     const rt = scripting.rt;
     const loader = rt.construct(rt.classNamed("flash.display::Loader")) as avm2.AsObject;
     rt.callProperty(player.root.object, rt.publicName("addChild"), loader);
-    scripting.loads.requestLoad(loader, movie(true));
+    scripting.loads.requestLoad(loader, loads);
     await scripting.settled();
     player.tick();
     const content = rt.getProperty(loader, rt.publicName("content")) as avm2.AsObject;
@@ -627,6 +640,8 @@ interface StreamSpec {
   fps: number;
   from?: number;
   to?: number;
+  /** Frames from the first to the last of these have none. */
+  gap?: [number, number];
   /** The samples its head says a block has; its blocks' by default. */
   head?: number;
   frames?: number;
@@ -645,7 +660,9 @@ function streamed(
 
   for (let frame = 1; frame <= frames; frame++) {
     tags.push(...each(frame));
-    if (stream && frame >= (stream.from ?? 1) && frame <= (stream.to ?? frames)) {
+    const [off, on] = stream?.gap ?? [0, 0];
+    const within = frame < off || frame > on;
+    if (stream && frame >= (stream.from ?? 1) && frame <= (stream.to ?? frames) && within) {
       tags.push(w.soundStreamBlock(new Uint8Array(samples).fill(128)));
     }
 
@@ -663,17 +680,21 @@ interface MovieSpec {
   clips?: (StreamSpec & { at?: number; until?: number })[];
   frames?: number;
   script?: string;
+  /** Its AS3, whose class `main` is the root's. */
   abc?: Uint8Array;
+  main?: string;
 }
 
-function movieOf({ fps, root = null, clips = [], frames = 1000, script: source, abc }: MovieSpec) {
+function movieOf(spec: MovieSpec) {
+  const { fps, root = null, clips = [], frames = 1000, script: source, abc } = spec;
+  const { main = "StreamRoot" } = spec;
   const tags: Uint8Array[] = [w.fileAttributes(!!abc)];
   clips.forEach((clip, i) => {
     const length = clip.frames ?? 1000;
     tags.push(w.sprite(i + 1, length, [...streamed(length, clip, () => []), w.end()]));
   });
   if (abc) {
-    tags.push(w.doAbc(abc, "StreamRoot"), w.symbolClass([[0, "StreamRoot"]]));
+    tags.push(w.doAbc(abc, main), w.symbolClass([[0, main]]));
   }
 
   const placed = (frame: number) =>
@@ -810,13 +831,19 @@ test("without a device a stream leaves the stage its rate, as in Flash without o
 
 test("the rate is the head's samples a block, whatever the blocks hold, and the SWF's where it says none", async () => {
   for (const [head, rate] of [
-    [220, 50],
-    [882, 13],
+    [220, 11025 / 220],
+    [882, 12.5],
+    // 40 frames a second are 275.6 samples each.
+    [275, 40],
+    [279, 11025 / 279],
     // Flash stays on the second frame for good here.
     [0, 40],
+    // And gives this one up after a burst of ten frames.
+    [1, 40],
   ]) {
     const { player, pace } = await playing({ fps: 40, root: { fps: 25, head } });
-    assert.deepEqual(await pace(4), [rate], `a head of ${head}`);
+    assert.deepEqual(await pace(4), [Math.round(rate)], `a head of ${head}`);
+    assert.equal(player.playRate, rate);
     player.destroy();
   }
 });
@@ -908,7 +935,7 @@ test("of two streams the last started paces the player; the slower of the others
   slow.player.destroy();
 });
 
-test("of two streams one frame starts, the clip made first paces the player", async () => {
+test("of two streams of the main SWF's first frame, the clip made first paces the player", async () => {
   for (const [a, b] of [
     [25, 15],
     [15, 25],
@@ -917,6 +944,244 @@ test("of two streams one frame starts, the clip made first paces the player", as
     assert.deepEqual(await pace(4, "a", "b"), [a, a, Math.min(a, b)]);
     player.destroy();
   }
+});
+
+// Who starts last, as Flash Player 32 has it: clips play on newest first, then the root, and what a
+// frame places starts as it is placed. An AS3 root whose own stream starts as it places a clip with
+// one is the exception: Flash starts the root's last there too, here the clip's.
+for (const [name, rate, spec] of [
+  [
+    "two clips' blocks",
+    25,
+    {
+      clips: [
+        { fps: 25, from: 30 },
+        { fps: 15, from: 30 },
+      ],
+    },
+  ],
+  [
+    "the root's and a clip's blocks",
+    25,
+    { root: { fps: 25, from: 30 }, clips: [{ fps: 15, from: 30 }] },
+  ],
+  [
+    "two clips placed",
+    15,
+    {
+      clips: [
+        { fps: 25, at: 30 },
+        { fps: 15, at: 30 },
+      ],
+    },
+  ],
+  [
+    "a clip's blocks and a clip placed",
+    15,
+    {
+      clips: [
+        { fps: 25, from: 30 },
+        { fps: 15, at: 30 },
+      ],
+    },
+  ],
+  [
+    "a clip of the first frame and one placed on the second",
+    15,
+    { clips: [{ fps: 25 }, { fps: 15, at: 2 }] },
+  ],
+] as [string, number, Omit<MovieSpec, "fps">][]) {
+  test(`of two streams a later frame starts, the last does the pacing: ${name}`, async () => {
+    const { player, pace } = await playing({ fps: 40, ...spec });
+    await pace(1);
+    assert.equal(player.playRate, rate);
+    player.destroy();
+  });
+
+  test(`and in AS3: ${name}`, { skip }, async () => {
+    const { player, clock } = await as3(false, false, true, undefined, { fps: 40, ...spec });
+    await driven(player, clock).pace(1);
+    assert.equal(player.playRate, rate);
+    player.destroy();
+  });
+}
+
+test("a clip far slower than the stream that paces the player paces it again after", async () => {
+  const { player, pace, clip } = await playing({
+    fps: 40,
+    clips: [{ fps: 5 }, { fps: 50, at: 6, until: 106 }],
+  });
+  await pace(1.2);
+  assert.deepEqual(await pace(1, "a", "b"), [50, 5, 50]);
+  while (clip("b")) {
+    await pace(1 / 60);
+  }
+
+  assert.equal(player.playRate, 5, "as soon as the other goes");
+  const [root, a] = await pace(2, "a");
+  assert.ok(root === a && root <= 6, `${root} and ${a}`);
+  player.destroy();
+});
+
+test("an AS3 clip waits for its stream at the rate of another, not at the stage's", {
+  skip,
+}, async () => {
+  const { player, clock } = await as3(false, false, true, undefined, {
+    fps: 20,
+    clips: [{ fps: 25 }, { fps: 50, at: 16 }],
+  });
+  const { pace } = driven(player, clock);
+  await pace(1);
+  const names = player.root.children.map((c) => (c as MovieClip).name ?? "");
+  assert.deepEqual(await pace(2, ...names), [50, 25, 50]);
+  player.destroy();
+});
+
+test("of an AS3 movie's stream and that of an AVM1 movie it loads, the last to start paces both", {
+  skip,
+}, async () => {
+  const { player, clock, clip } = await as3(false, true, true, undefined, {
+    fps: 20,
+    root: { fps: 50 },
+  });
+  const { pace } = driven(player, clock);
+  assert.equal(player.playRate, 25, "the loaded movie's, which started after the root's");
+  player.root.playing = false;
+  await pace(0.2);
+  player.root.playing = true;
+  await pace(0.2);
+  assert.equal(Math.round(player.playRate), 50, "the root's, started again");
+  const from = clip.currentFrame;
+  assert.deepEqual(await pace(2), [50]);
+  const frames = clip.currentFrame - from;
+  assert.ok(Math.abs(frames - 50) <= 1, `the loaded clip waits for its own: ${frames}`);
+  player.destroy();
+});
+
+test("a frame clock moves by the stream's frames from the one it starts on to the one its clip stops on", async () => {
+  const vm = new Avm1(await createCodegen(wasm), { audio: device().audio, realTime: null });
+  const source = "onEnterFrame = function () { if (_currentframe == 8) { stop(); } };";
+  const spec = { fps: 50, root: { fps: 25, from: 4 }, script: source };
+  const player = new Player(movieOf(spec), null, vm);
+  await player.start();
+  const lasted: number[] = [];
+  for (let frame = 2; frame <= 10; frame++) {
+    const from = vm.timers.now();
+    player.tick();
+    lasted.push(vm.timers.now() - from);
+  }
+
+  // Frames 2 and 3 take the stage's 20 ms, 4 to 7 the stream's 40, and 8 the stage's again.
+  assert.deepEqual(lasted, [20, 20, 40, 40, 40, 40, 20, 20, 20]);
+  player.destroy();
+});
+
+test("and in AS3, whose clock moves as the next frame begins", { skip }, async () => {
+  const spec = { fps: 50, root: { fps: 25, from: 4 } };
+  const { player, scripting } = await as3(false, false, true, undefined, spec, null);
+  const lasted: number[] = [];
+  for (let frame = 1; frame <= 9; frame++) {
+    const from = scripting.timers.now;
+    player.tick();
+    lasted.push(scripting.timers.now - from);
+    player.root.playing &&= player.root.currentFrame < 8;
+  }
+
+  assert.deepEqual(lasted, [20, 20, 20, 40, 40, 40, 40, 20, 20]);
+  player.destroy();
+});
+
+for (const [name, source] of [
+  ["stopAllSounds", "stopAllSounds();"],
+  ["the global Sound's stop", "var g = new Sound(); g.stop();"],
+]) {
+  test(`${name} in the main SWF's first frame leaves its streams, which Flash has yet to start`, async () => {
+    for (const spec of [{ root: { fps: 25 } }, { clips: [{ fps: 25 }] }]) {
+      const { clock, player, pace } = await playing({ fps: 40, ...spec, script: source });
+      assert.deepEqual(await pace(2), [25]);
+      assert.deepEqual(
+        clock.plays.map(({ playing }) => playing.ended),
+        [false],
+      );
+      player.destroy();
+      assert.ok(clock.plays[0].playing.ended, "but the player's end stops them");
+    }
+  });
+}
+
+test("stopAllSounds in the first frame stops an event sound", async () => {
+  const clock = device();
+  const vm = new Avm1(await createCodegen(wasm), clock);
+  const sound = new Uint8Array(110250).fill(128);
+  const tags = [
+    w.defineSound(1, { rate: 1, samples: 110250 }, sound),
+    w.startSound(1),
+    actions("stopAllSounds();"),
+    w.showFrame(),
+    w.end(),
+  ];
+  const size = { version: 8, width: 20, height: 20, frameRate: 25, frameCount: 1 };
+  const player = new Player(w.swf({ ...size, tags }), null, vm);
+  await player.start();
+  await settle();
+  assert.ok(clock.plays.every(({ playing }) => playing.ended));
+  player.destroy();
+});
+
+test("SoundMixer.stopAll in the main SWF's first frame leaves its streams", { skip }, async () => {
+  const compile = compiler(out);
+  for (const [name, body] of [
+    ["StopsAsMade", "SoundMixer.stopAll();"],
+    ["StopsInFrame", "addFrameScript(0, function():void { SoundMixer.stopAll(); });"],
+  ]) {
+    const abc = compile(
+      name,
+      `package {
+        import flash.display.MovieClip;
+        import flash.media.SoundMixer;
+        public dynamic class ${name} extends MovieClip {
+          public function ${name}() { ${body} }
+        }
+      }`,
+    );
+    const clock = device();
+    const scripting = new Scripting(await createCodegen(wasm), clock);
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(movieOf({ fps: 40, root: { fps: 25 }, abc, main: name }), scripting);
+    await player.start();
+    await settle();
+    assert.deepEqual(await driven(player, clock).pace(2), [25], name);
+    assert.equal(clock.plays.length, 1);
+    player.destroy();
+    assert.ok(clock.plays[0].playing.ended);
+  }
+});
+
+test("stopAllSounds in the first frame of a movie an AS3 one loads silences its stream", {
+  skip,
+}, async () => {
+  const content = movieOf({ fps: 25, clips: [{ fps: 25 }], script: "stopAllSounds();" });
+  const { player, clock, clip, scripting } = await as3(false, true, true, content);
+  player.frameRate = scripting.frameRate = 30;
+  // Its actions run in the frame after the one it comes in.
+  await driven(player, clock).pace(0.2);
+  assert.ok(clock.plays.every(({ playing }) => playing.ended));
+  assert.ok(clip.playing && clip.currentFrame > 2);
+  assert.equal(player.playRate, 30);
+  player.destroy();
+});
+
+test("stopAllSounds in a gap of a stream silences the blocks after it", async () => {
+  const { clock, player, pace } = await playing({
+    fps: 40,
+    root: { fps: 25, gap: [26, 50] },
+    script: "onEnterFrame = function () { if (_currentframe == 40) { stopAllSounds(); } };",
+  });
+  await pace(1.8);
+  assert.deepEqual(await pace(2), [40]);
+  assert.ok(player.root.currentFrame > 60);
+  assert.equal(clock.plays.length, 1);
+  player.destroy();
 });
 
 test("stopAllSounds silences a stream until its clip loops, and gives the stage its rate back", async () => {

@@ -888,6 +888,7 @@ export class Player {
     }
 
     if (scripting) {
+      scripting.opening = false;
       scripting.pacedRate = pacedRate;
       scripting.timers.beginFrame(1000 / playRate);
     }

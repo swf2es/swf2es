@@ -1,7 +1,7 @@
 // flash.media.SoundMixer: the global sound transform over every channel,
 // stopAll, and the settings Flash keeps without the player using them.
 import { avm2 } from "@swf2es/runtime";
-import { stopAllSounds } from "../../../media/sounds.js";
+import { stopMixer } from "../../../media/sounds.js";
 import type { Scripting } from "../../../scripting.js";
 import { mixerTransform, setMixerTransform } from "./Sound.js";
 
@@ -43,7 +43,7 @@ export function soundMixerNatives(s: Scripting): avm2.Natives {
     }
 
     static stopAll(): void {
-      stopAllSounds(s);
+      stopMixer(s);
     }
 
     static areSoundsInaccessible(): boolean {

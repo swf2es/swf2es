@@ -206,8 +206,11 @@ stops the timeline sounds of all under the content, event sounds too, and
 `stopAll` every one, AVM1's `stopAllSounds` and its global Sound's `stop`
 alike: a stream is silent from there on, whatever blocks its clip plays on
 to, until the clip stops, jumps or loops, `play()` alone not starting it
-(recorded in Flash Player 32). A clip's own `Sound.stop` leaves its stream
-playing there. A stream counts the time its clip advances, each frame as
+(recorded in Flash Player 32). In the main SWF's first frame, its actions, its
+frame script or its class's constructor alike, they leave the streams, which
+Flash starts as it goes on to the second: a soundtrack plays from the start
+all the same. In the first frame of a SWF another loads they do silence them.
+A clip's own `Sound.stop` leaves its stream playing there. A stream counts the time its clip advances, each frame as
 long as one of its blocks ("The frames keep to a stream", below).
 `PlayingSound.positionMs`, when supplied by the
 host, is elapsed playback from the requested start, including `atMs` and
@@ -242,7 +245,7 @@ AS3, frames a second:
 | `SoundMixer.stopAll`, `stopAllSounds` | the stage's, until the clip stops, jumps or loops and plays again |
 | a head without blocks | the stage's |
 | no sound device | the stage's |
-| two streams | the last to start; of two in one frame, the clip made first |
+| two streams | the last to start |
 
 - **The rate** is the head's samples a block, whatever the blocks hold: a head
   that says half as many plays twice as fast. Tools round it from the SWF's
@@ -251,7 +254,15 @@ AS3, frames a second:
   its own rate plays by exactly the grid it has without a stream. Flash goes
   by the rounded one: 24.07 fps for a 24 fps SWF's 229 samples at 5.5 kHz. A
   head of 0 samples with blocks stops Flash on that frame for good; here it
-  has the SWF's rate.
+  has the SWF's rate. One of a sample a block has Flash play ten frames in a
+  burst and then keep the stage's rate; here a head of over 1,000 frames a
+  second has the SWF's rate from the start.
+- **The last to start**, of those one frame starts, goes by the order clips
+  play on in: the last made first, the root last, and what a frame places as
+  it is placed. The streams of the main SWF's first frame start with its
+  second, so the clip made first is the last of them (`StreamTimeline.order`).
+  Not so here where an AS3 root's own stream starts on the frame that places a
+  clip with one: the clip's then starts after the root's, in Flash before it.
 - **Of several streams**, one slower than the pacing one has its own clip wait,
   and it alone (`TimelineSounds.waits`); one faster lags, and catches up in a
   burst once it paces the player itself. Both are Flash's.
