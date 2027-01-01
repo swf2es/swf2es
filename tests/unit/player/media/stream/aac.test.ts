@@ -36,6 +36,22 @@ test("AAC's setup data says its rate, its channels and how long a packet is", ()
   for (const bytes of [[], [0x12], [0xff, 0xff], [0, 0], [0x17, 0x80, 0, 0, 0x08]]) {
     assert.equal(format(...bytes), null, `${bytes}`);
   }
+
+  // A rate of its own as it can be, a little beyond, and absurd; then a layout that means nothing.
+  const own = (rate: number) => {
+    const bits = `00010${"1111"}${rate.toString(2).padStart(24, "0")}0001000`;
+    return (bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2));
+  };
+  for (const rate of [7350, 96_000]) {
+    assert.equal(format(...own(rate)), `mp4a.40.2 ${rate} 1 1024`);
+  }
+
+  for (const rate of [1, 7349, 96_001, 16_000_000]) {
+    assert.equal(format(...own(rate)), null, `${rate} Hz`);
+  }
+
+  assert.equal(format(0x12, 0x40), null);
+  assert.equal(format(0x12, 0x78), null);
 });
 
 /** A file of pictures and `count` packets of AAC, the n-th as loud as n in a hundred; `at` changes one. */
@@ -193,6 +209,18 @@ test("other setup data midway has the decoder set up again", async () => {
   assert.equal(kit.configured.length, 2);
 });
 
+test("the same setup data again changes nothing", async () => {
+  const kit = new LateCodecs();
+  const tags = count(0, 80).flatMap((n) => [
+    ...(n % 10 === 0 ? [aacTag(Math.round(n * PACKET), MONO, 0)] : []),
+    aacTag(Math.round(n * PACKET), [n]),
+  ]);
+  const { stage, device } = await playing(flv(tags.map(({ tag }) => tag)), kit);
+  await stage.live(2500, 10);
+  assert.deepEqual(packetsOf(device.last), count(0, 80));
+  assert.equal(kit.configured.length, 1);
+});
+
 test("a seek back has the setup data of the place it goes to", async () => {
   const kit = new LateCodecs();
   const half = Math.round(100 * PACKET);
@@ -220,7 +248,8 @@ test("where nothing decodes AAC it is silent as long, and told once", async () =
   ] as const) {
     const { stage, device } = await playing(file(60), kit);
     await stage.live(3000, 10);
-    assert.equal(device.last.samples[0].length, 60 * 1024);
+    // By the packets' times, which are whole ms.
+    assert.ok(Math.abs(lengthOf(device.last) - 60 * PACKET) < 1, `${lengthOf(device.last)}`);
     assert.ok(device.last.samples[0].every((sample) => sample === 0));
     assert.match(stage.take(), /^start full .* stop complete empty$/);
     // A seek has a decoder of its own, and no word more.
@@ -245,6 +274,40 @@ test("where nothing decodes AAC it is silent as long, and told once", async () =
   await silent.play(file(60));
   silent.pass(1020);
   assert.deepEqual([silent.stream.time.toFixed(2), silent.warnings], ["1.00", []]);
+});
+
+test("a rate that no decoder takes does not lead the time", async () => {
+  // It says 12 kHz, at which each packet would last almost four times as long.
+  const wrong = [0x14, 0x88];
+  for (const kit of [new LateCodecs({ refuses: true }), null]) {
+    const { stage } = await playing(file(200, { setup: wrong }), kit);
+    await stage.live(2000, 10);
+    assert.ok(Math.abs(stage.stream.time - 1.95) < 0.07, `${stage.stream.time}`);
+    assert.equal(stage.picture, Math.round(stage.stream.time * 10));
+    await stage.live(4000, 10);
+    assert.match(stage.take(), /stop complete empty$/);
+  }
+
+  // So where it comes midway, and what is before it is heard to its end.
+  const kit = new LateCodecs();
+  const tags = [
+    aacTag(0, MONO, 0),
+    ...count(0, 40).map((n) => aacTag(Math.round(n * PACKET), [n])),
+    aacTag(Math.round(40 * PACKET), wrong, 0),
+    ...count(0, 100).map((n) => aacTag(Math.round((40 + n) * PACKET), [n])),
+  ];
+  const { stage, device } = await playing(flv(tags.map(({ tag }) => tag)), kit);
+  while (kit.configured.length === 0) {
+    await stage.live(10, 10);
+  }
+
+  kit.refuses = true;
+  await stage.live(5000, 10);
+  const heard = packetsOf(device.last);
+  assert.deepEqual(heard.slice(0, 40), count(0, 40));
+  assert.ok(heard.slice(40).every((packet) => packet === 0));
+  assert.match(stage.take(), /stop complete empty$/);
+  assert.equal(stage.warnings.length, 1);
 });
 
 test("while the browser holds the device nothing is decoded, and it joins where the sound is", async () => {

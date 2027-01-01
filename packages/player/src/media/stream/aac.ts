@@ -1,18 +1,22 @@
 // A stream's sound in AAC, which the browser decodes, or what a host gives
 // in its place (media/codecs.ts). It answers later, so its packets are
 // decoded ahead of the time their samples are to be played.
-import type { MediaCodecs } from "../codecs.js";
+import { type MediaCodecs, sameSetup } from "../codecs.js";
 
 /** How many packets wait for the decoder: enough that it never waits to be asked again. */
 const QUEUED = 16;
 
-/** How many decoders fail one after another before the first sample, until there is no other. */
+/** How many decoders fail one after another until there is no other: with setup data that never gave a sample, and with other. */
 const MOST_REFUSALS = 3;
+const MOST_FAILURES = 50;
 
-/** AudioSpecificConfig's rates by their index. */
+/** AudioSpecificConfig's rates by their index: AAC has none above the first nor below the last. */
 const RATES = [
   96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
 ];
+
+/** Its channels by their layout's number, 0 for one it does not have. Layout 0 is told further on: two, mostly. */
+const CHANNELS = [2, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 24, 8, 0];
 
 /** Its object types that say the sound is coded at half its rate (SBR), and one channel as two (PS). */
 const SBR = 5;
@@ -45,7 +49,7 @@ export interface AacPiece {
 export const decodesAac = (codecs: MediaCodecs | null): codecs is Required<MediaCodecs> =>
   !!codecs?.AudioDecoder && !!codecs.EncodedAudioChunk;
 
-/** What `description`, an AudioSpecificConfig, says; null where it says nothing of use. */
+/** What `description`, an AudioSpecificConfig, says; null where it says nothing of use, or what no AAC is. */
 export function aacFormat(description: Uint8Array): AacFormat | null {
   let at = 0;
   const bits = (count: number): number => {
@@ -67,7 +71,7 @@ export function aacFormat(description: Uint8Array): AacFormat | null {
 
   const said = objectType();
   let rate = sampleRate();
-  const layout = bits(4);
+  const channels = CHANNELS[bits(4)];
   let type = said;
   if (said === SBR || said === PS) {
     rate = sampleRate();
@@ -75,12 +79,11 @@ export function aacFormat(description: Uint8Array): AacFormat | null {
   }
 
   const short = bits(1) === 1;
-  if (at > description.length * 8 || type === 0 || !(rate > 0)) {
+  const real = rate <= RATES[0] && rate >= RATES[RATES.length - 1] && channels > 0;
+  if (at > description.length * 8 || type === 0 || !real) {
     return null;
   }
 
-  // 7 stands for 8 channels, and 0 for a layout told further on.
-  const channels = layout === 7 ? 8 : layout || 2;
   return {
     description,
     // AAC Main and LTP are asked for as LC: the decoders take them, but know no name for them.
@@ -101,9 +104,10 @@ export class AacDecoder {
   private flushed = false;
   private complete = false;
   private failures = 0;
-  private gave = false;
-  /** Whether it is given up: all is silence. */
-  private failed = false;
+  /** What the last piece that a decoder gave samples for was coded as. */
+  private works: AacFormat | null = null;
+  /** Whether it is given up: no piece is taken any more, and those it has are silence. */
+  failed = false;
   private until = Number.NEGATIVE_INFINITY;
 
   /** `warn` hears why there is only silence. */
@@ -114,12 +118,8 @@ export class AacDecoder {
 
   /** `piece` is the next one; it is decoded once it is due (decodeUpTo). */
   append(piece: AacPiece): void {
-    if (this.failed) {
-      piece.decoded = true;
-    } else {
-      this.pieces.push(piece);
-      this.flushed = false;
-    }
+    this.pieces.push(piece);
+    this.flushed = false;
   }
 
   /** No more pieces come. */
@@ -127,17 +127,23 @@ export class AacDecoder {
     this.complete = true;
   }
 
-  /** The pieces that start before `until` are needed now or soon, those that end by `from` not any more. */
-  decodeUpTo(until: number, from: number): void {
-    const { pieces } = this;
+  /** The pieces that start before `until` are needed now or soon. */
+  decodeUpTo(until: number): void {
     this.until = until;
+    this.pump();
+  }
+
+  /** The pieces that end by `from` are not needed any more. */
+  skip(from: number): void {
+    const { pieces } = this;
     let past = this.sent;
     while (past < pieces.length && pieces[past].start + pieces[past].length <= from) {
       past++;
     }
 
-    pieces.splice(this.sent, past - this.sent);
-    this.pump();
+    if (past > this.sent) {
+      pieces.splice(this.sent, past - this.sent);
+    }
   }
 
   close(): void {
@@ -169,7 +175,8 @@ export class AacDecoder {
   private send(piece: AacPiece): void {
     this.sent++;
     try {
-      if (!this.decoder || this.configured !== piece.format) {
+      // A file may send the same setup data again and again: set up anew, the decoder would lose part of a packet.
+      if (!this.decoder || !sameFormat(piece.format, this.configured)) {
         this.configure(piece.format);
       }
 
@@ -193,12 +200,15 @@ export class AacDecoder {
     } else {
       const made: AudioDecoder = new this.codecs.AudioDecoder({
         output: (data) => {
-          if (this.decoder === made) {
+          const { decoder } = this;
+          if (decoder === made) {
             this.output(data);
           }
 
           data.close();
-          this.pump();
+          if (decoder === made) {
+            this.pump();
+          }
         },
         error: (error) => {
           if (this.decoder === made) {
@@ -206,7 +216,11 @@ export class AacDecoder {
           }
         },
       });
-      made.ondequeue = () => this.pump();
+      made.ondequeue = () => {
+        if (this.decoder === made) {
+          this.pump();
+        }
+      };
       this.decoder = made;
     }
 
@@ -238,7 +252,6 @@ export class AacDecoder {
     const { sampleRate: rate, numberOfFrames: frames } = data;
     const from = data.timestamp / 1000;
     const channels = stereo(data);
-    this.gave = true;
     this.failures = 0;
     let whole = 0;
     for (let i = 0; i < this.sent; i++) {
@@ -250,6 +263,7 @@ export class AacDecoder {
       }
 
       if (at + count > 0) {
+        this.works = piece.format;
         if (piece.pcm?.rate !== rate) {
           piece.pcm = { channels: [new Float32Array(count), new Float32Array(count)], rate };
         }
@@ -279,10 +293,11 @@ export class AacDecoder {
   /** The decoder ended at a packet, the first it gave nothing for: another goes on after it. */
   private fail(error: unknown): void {
     this.release();
-    if (!this.gave && ++this.failures >= MOST_REFUSALS) {
+    const worked = sameFormat(this.pieces[0]?.format, this.works);
+    if (++this.failures >= (worked ? MOST_FAILURES : MOST_REFUSALS)) {
       this.failed = true;
-      this.warn(error instanceof Error ? error.message : String(error));
       this.done(this.pieces.length);
+      this.warn(error instanceof Error ? error.message : String(error));
       return;
     }
 
@@ -301,6 +316,9 @@ export class AacDecoder {
     }
   }
 }
+
+const sameFormat = (a: AacFormat | undefined, b: AacFormat | null): boolean =>
+  sameSetup(a?.description ?? null, b?.description ?? null);
 
 /** The samples of `data` as two channels: of more, the front ones, with the middle one shared between them. */
 function stereo(data: AudioData): Float32Array[] {
