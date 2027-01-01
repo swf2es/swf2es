@@ -659,6 +659,29 @@ const { value, exception } = await withPage(
     }), { frames: 45, told: some });
   }
 
+  // Drawn past its bounds: a mitred corner's tip, and a shape larger than its SWF's tag says.
+  const tip = () => {
+    const d = new Drawing();
+    d.lineStyle(line(240, { color: 0xffff4040, join: 2 }));
+    d.moveTo(-20, 20);
+    d.lineTo(0, -20);
+    d.lineTo(20, 20);
+    return script(d);
+  };
+  const larger = () => {
+    const c = character([0xffb08040, -20, -20, 40, 40]);
+    c.shape.bounds = { xMin: -340, yMin: -340, xMax: 340, yMax: 340 };
+    return shape(c);
+  };
+  for (const [name, art] of [["mitre", tip], ["past-bounds", larger]]) {
+    scene(name, stage((root) => {
+      const plain = box(...Array.from({ length: 5 }, (_, i) => at(art(), i, i / 2)));
+      put(root, at(filtered(box(art()), glow({ blurX: 3, blurY: 3 })), 32, 60),
+        at(mode(box(at(filtered(box(art()), glow({ blurX: 3, blurY: 3 })), 0, 0)), "screen"), 95, 60), plain);
+      return (f) => at(plain, 40 + f / 3, 40);
+    }), { frames: 50, over: 24, told: none });
+  }
+
   // Another view of the same list clears the flags this one's numbers follow.
   scene("two-views", (view) => {
     const other = make(false, {});

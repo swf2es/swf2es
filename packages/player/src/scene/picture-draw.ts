@@ -2,6 +2,7 @@
 // object drawn alone into its cell. An exact one is drawn as the object is on the screen, a texel a
 // pixel; any other as it is but not turned, and a step of scale larger.
 import type { Matrix } from "@swf2es/format";
+import { drawnArea } from "@swf2es/render";
 import { paintBounds } from "../display/bounds.js";
 import { Container } from "../display/container.js";
 import type { DisplayObject } from "../display/displayobject.js";
@@ -17,8 +18,14 @@ const STEP = 1.2;
 /** The most texels a side of one. */
 const LARGEST = 512;
 
-/** The box being measured, in the picture's pixels. */
+/** Pixels a picture has past what its filters reach, on each side. */
+const MARGIN = 2;
+
+/** The box being measured, in the picture's pixels, and the same without what filters grow it by. */
 const box = { left: 0, top: 0, right: 0, bottom: 0 };
+const bare = { left: 0, top: 0, right: 0, bottom: 0 };
+/** What was drawn: least x and y, then greatest (drawnArea). */
+const drawn = [0, 0, 0, 0];
 
 /** The picture to be drawn, as planPicture found it. */
 export const planned = {
@@ -90,16 +97,14 @@ export function planPicture(
 
   // Shown, its filters are to reach as far as on the screen.
   p.units = scale * p.larger;
-  box.left = Number.POSITIVE_INFINITY;
-  box.top = Number.POSITIVE_INFINITY;
-  box.right = Number.NEGATIVE_INFINITY;
-  box.bottom = Number.NEGATIVE_INFINITY;
+  empty(box);
+  empty(bare);
   reach(o, p.a, p.b, p.c, p.d, p.fx, p.fy, p.units);
   if (!(box.right > box.left && box.bottom > box.top)) {
     return EMPTY;
   }
 
-  const pad = filtersPadding(o.filters, p.units) + 2;
+  const pad = filtersPadding(o.filters, p.units) + MARGIN;
   p.left = Math.floor(box.left - pad);
   p.top = Math.floor(box.top - pad);
   p.width = Math.ceil(box.right + pad) - p.left;
@@ -118,19 +123,19 @@ export function drawPlanned(view: RenderView, o: DisplayObject, cell: Cell): boo
   // Something in it still to come, or drawn by what no flag tells, would stand as it is now; and what
   // is past the last mask there is room for is drawn whole, which the stage's layer cuts to its box.
   const passing = view.passing + view.masks.past;
-  const drawn = drawAlone(
+  const done = drawAlone(
     view,
     o,
     m,
     width,
     height,
     samples,
-    (n) => drawOnBackend(view, width, height, n, id, cell.x, cell.y, false),
+    (n) => within(view, n) && drawOnBackend(view, width, height, n, id, cell.x, cell.y, false),
     1,
     units,
     planned.larger,
   );
-  return Boolean(drawn) && view.passing + view.masks.past === passing;
+  return Boolean(done) && view.passing + view.masks.past === passing;
 }
 
 /** `box` grown by what `o` draws through a b c d tx ty, its own filters left out, those in it in. */
@@ -165,10 +170,7 @@ function reach(
     const pad = child.filters.length > 0 ? filtersPadding(child.filters, units) : 0;
     const { left, top, right, bottom } = box;
     if (pad > 0) {
-      box.left = Number.POSITIVE_INFINITY;
-      box.top = Number.POSITIVE_INFINITY;
-      box.right = Number.NEGATIVE_INFINITY;
-      box.bottom = Number.NEGATIVE_INFINITY;
+      empty(box);
     }
 
     reach(
@@ -200,5 +202,33 @@ function grow(r: Rect, a: number, b: number, c: number, d: number, tx: number, t
     box.top = Math.min(box.top, py);
     box.right = Math.max(box.right, px);
     box.bottom = Math.max(box.bottom, py);
+    bare.left = Math.min(bare.left, px);
+    bare.top = Math.min(bare.top, py);
+    bare.right = Math.max(bare.right, px);
+    bare.bottom = Math.max(bare.bottom, py);
   }
+}
+
+function empty(r: typeof box): void {
+  r.left = Number.POSITIVE_INFINITY;
+  r.top = Number.POSITIVE_INFINITY;
+  r.right = Number.NEGATIVE_INFINITY;
+  r.bottom = Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * Whether what `view` is to draw, at `n` samples a side, lies within the bounds the picture was
+ * planned by. What a SWF's tag declares may be less than its shape or text, and a script's line
+ * reaches past its drawing's at a mitred corner: the stage measures what it draws, and a picture
+ * would cut it. Looked at as the picture is drawn, once for all the frames it is shown in.
+ */
+function within(view: RenderView, n: number): boolean {
+  drawnArea(view.scene, view.rows, view.geometries, 0, view.target.scale, drawn);
+  const { left, top } = planned;
+  return (
+    drawn[0] >= (bare.left - left - MARGIN) * n &&
+    drawn[1] >= (bare.top - top - MARGIN) * n &&
+    drawn[2] <= (bare.right - left + MARGIN) * n &&
+    drawn[3] <= (bare.bottom - top + MARGIN) * n
+  );
 }
