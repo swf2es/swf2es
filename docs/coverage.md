@@ -88,8 +88,8 @@ unit tests hold to what is registered.
 `pnpm corpus` plays Ruffle's test corpus (fetched by
 `tests/player/corpus/fetch-ruffle.ts`, not in the repository) in Chrome:
 its `avm1/`, `avm2/`, `timeline/`, `import_assets/` and `mixed_avm/` tests
-that have Flash's `output.txt`, less those Ruffle skips or that need audio,
-video or a default font; the input Ruffle recorded for a test is played into it
+that have Flash's `output.txt`, less those Ruffle skips or that need audio
+or a default font; the input Ruffle recorded for a test is played into it
 (`tests/player/replay.ts`). Each test's trace is compared with Flash's line by line,
 and `tests/player/corpus/baseline.json` records how far it got: the lines
 matched before the first difference, of the lines Flash traced, how many

@@ -102,6 +102,24 @@ test("bytes that are no FLV are refused, and nothing more is read of them", () =
   assert.deepEqual([empty.header, empty.refused, empty.cut], [null, false, false]);
   empty.feed(bytes(0x46, 0x4c));
   assert.deepEqual([empty.header, empty.refused, empty.cut], [null, false, true]);
+
+  // The third byte tells, in whatever pieces they come.
+  empty.feed(bytes(0x56));
+  assert.deepEqual([empty.header, empty.refused], [null, false]);
+  const text = new FlvReader();
+  text.feed(bytes(0x46, 0x4c));
+  text.feed(bytes(0x4d));
+  assert.deepEqual([text.header, text.refused], [null, true]);
+
+  // Nor is it cut short, wherever its pieces end.
+  for (const size of [1, 3, 9, 40]) {
+    const page = new FlvReader();
+    for (let at = 0; at < 40; at += size) {
+      page.feed(new Uint8Array(size).fill(0x3c));
+    }
+
+    assert.deepEqual([page.refused, page.cut], [true, false], `in pieces of ${size}`);
+  }
 });
 
 test("each number of a sound's codec has its name and its samples' own rate and channels", () => {
@@ -317,11 +335,16 @@ test("a file cut short is told, and one that ends after a tag is not cut", () =>
   const first = flvTag(SOUND, [0x2f, 1, 2, 3]);
   const file = flv([first, flvTag(SOUND, [0x2f])], flvHeader({ more: 3 }));
   const cut: number[] = [];
+  const inBody: number[] = [];
   for (let length = 0; length <= file.length; length++) {
     const reader = new FlvReader();
     reader.feed(file.subarray(0, length));
     if (reader.cut) {
       cut.push(length);
+    }
+
+    if (reader.inBody) {
+      inBody.push(length);
     }
   }
 
@@ -334,6 +357,8 @@ test("a file cut short is told, and one that ends after a tag is not cut", () =>
     ...range(17, afterFirst - 1),
     ...range(afterFirst + 5, file.length - 5),
   ]);
+  // From the end of a tag's header to its last byte but one.
+  assert.deepEqual(inBody, [...range(16 + 11, afterFirst - 1), file.length - 5]);
 
   const tag = new FlvReader("tag");
   assert.equal(tag.cut, false);

@@ -331,6 +331,7 @@ export function nodeFetchHost(network: NodeNetwork): FetchHost {
         ...(progress && {
           head: (status, head, total) => progress.open({ status, headers: head, ...moved }, total),
           data: (chunk) => progress.data(chunk),
+          piecesOnly: progress.piecesOnly,
         }),
       });
       const next = redirectOf(url, response);

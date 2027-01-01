@@ -31,6 +31,12 @@
 // things move, as a game's when a list of hundreds of rows was rebuilt on
 // each keystroke. The tick then times mostly the frame's advance walk.
 //
+// --figures N places N figures, each a clip holding 12 clips of 8 frames that
+// play on, each moving a shape every frame, none with a script: a crowd, all
+// of whose clips enter a frame each frame, with nothing to run there.
+// --acting N places N such figures more whose clips have a script on their
+// last frame, as clips with a stop() or a loop of their own do.
+//
 // --churn N places N clips whose timelines place and take off a clip and a
 // shape every frame, each listening for ADDED and REMOVED, as a game's
 // avatars do: scripts that run among the frame's advances. It prints how
@@ -48,8 +54,8 @@
 // them there already, then each from its third, whose script then runs.
 //
 //   node --expose-gc tests/player/walk-bench.ts [--rigs N] [--frames N] [--reps N]
-//     [--orphans N] [--menu K] [--old N] [--gotos N] [--playing N] [--churn N]
-//     [--list N [--moving K] [--scroll]] [--state N]
+//     [--orphans N] [--menu K] [--old N] [--gotos N] [--playing N] [--figures N]
+//     [--acting N] [--churn N] [--list N [--moving K] [--scroll]] [--state N]
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -74,6 +80,8 @@ const menu = option("menu", 0);
 const old = option("old", 0);
 const gotos = option("gotos", 0);
 const playing = option("playing", 0);
+const figures = option("figures", 0);
+const acting = option("acting", 0);
 const churn = option("churn", 0);
 const list = option("list", 0);
 const moving = option("moving", 0);
@@ -166,7 +174,18 @@ function treeSwf(): Uint8Array {
     moves.push(w.place({ depth: 1, move: true, matrix: { tx: f * 20, ty: 0 } }), w.showFrame());
   }
 
-  tags.push(w.sprite(25, 8, [...moves, w.end()]));
+  tags.push(w.sprite(25, 8, [...moves, w.end()]), w.sprite(28, 8, [...moves, w.end()]));
+  // A figure of 12 of them, and one of 12 with a script on their last frame.
+  for (const [id, part] of [
+    [29, 25],
+    [30, 28],
+  ]) {
+    const parts = Array.from({ length: 12 }, (_, i) =>
+      w.place({ depth: i + 1, character: part, matrix: { tx: 0, ty: i * 20 } }),
+    );
+    tags.push(w.sprite(id, 1, [...parts, w.showFrame(), w.end()]));
+  }
+
   // A clip whose children come and go every frame: a part, then a shape.
   tags.push(
     w.sprite(26, 2, [
@@ -207,6 +226,7 @@ function treeSwf(): Uint8Array {
       [23, "WalkRow"],
       [26, "WalkChurn"],
       [27, "WalkStep"],
+      [28, "WalkActed"],
       ...(old > 0 ? ([[40, "WalkOld"]] as [number, string][]) : []),
     ]),
   );
@@ -221,6 +241,16 @@ function treeSwf(): Uint8Array {
   for (let i = 0; i < churn; i++) {
     tags.push(
       w.place({ depth: rigs + playing + i + 1, character: 26, matrix: { tx: i * 10, ty: 500 } }),
+    );
+  }
+
+  for (let i = 0; i < figures + acting; i++) {
+    tags.push(
+      w.place({
+        depth: rigs + playing + churn + i + 1,
+        character: i < figures ? 29 : 30,
+        matrix: { tx: i * 10, ty: 200 },
+      }),
     );
   }
 
@@ -312,7 +342,7 @@ const show = (runs: number[]) =>
   `median ${median(runs).toFixed(0)} us  (${runs.map((r) => r.toFixed(0)).join(", ")})`;
 console.log(
   `${objects} objects under the stage, ${rigs} rigs, ${old} of version 9, ${playing} playing, ` +
-    `${orphans} orphan panels, ${frames} frames x ${reps}`,
+    `${figures} figures, ${acting} acting, ${orphans} orphan panels, ${frames} frames x ${reps}`,
 );
 if (gc) {
   gc();

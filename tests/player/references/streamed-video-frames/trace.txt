@@ -1,0 +1,3 @@
+covered 2 80x48
+later 8 80x48
+cleared 2 80x48

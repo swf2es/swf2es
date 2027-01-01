@@ -1,0 +1,179 @@
+playing, scripts: last, sent by a listener
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: last, sent by a listener
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: last, sent by a listener
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+playing, scripts: each, sent by a listener
+    script 2 of before on 2
+    script 2 of after on 2
+    script 3 of before on 3
+    script 3 of after on 3
+  before from 4
+    script 6 of before on 6
+    script 4 of after on 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: each, sent by a listener
+    script 2 of before on 2
+    script 2 of after on 2
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: each, sent by a listener
+    script 2 of before on 2
+    script 2 of after on 2
+    script 3 of before on 3
+    script 3 of after on 3
+  before from 4
+    script 3 of before on 3
+    script 4 of after on 4
+  before to 6
+  after from 4
+    script 3 of after on 3
+  after to 6
+  a frame later
+playing, scripts: none, sent by a listener
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: none, sent by a listener
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: none, sent by a listener
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+playing, its last's script new, scripts: none, sent by a listener
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, its last's script new, scripts: none, sent by a listener
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+playing, another goto to 6 instead, scripts: last, sent by a listener
+  before from 4
+    script 6 of before on 6
+  before to 6
+  after from 4
+    script 6 of after on 6
+  after to 6
+  a frame later
+playing, scripts: last, sent by a script
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: last, sent by a script
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: last, sent by a script
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+playing, scripts: each, sent by a script
+    script 2 of before on 2
+    script 2 of after on 2
+    script 3 of before on 3
+    script 3 of after on 3
+    script 4 of before on 4
+  before from 4
+    script 4 of after on 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: each, sent by a script
+    script 2 of before on 2
+    script 2 of after on 2
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: each, sent by a script
+    script 2 of before on 2
+    script 2 of after on 2
+    script 3 of before on 3
+    script 3 of after on 3
+    script 4 of before on 4
+  before from 4
+    script 3 of before on 3
+    script 4 of after on 4
+  before to 6
+  after from 4
+    script 3 of after on 3
+  after to 6
+  a frame later
+playing, scripts: none, sent by a script
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, scripts: none, sent by a script
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+sent to 3 just before, scripts: none, sent by a script
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+playing, its last's script new, scripts: none, sent by a script
+  before from 4
+  before to 6
+  after from 4
+  after to 6
+  a frame later
+stopped, its last's script new, scripts: none, sent by a script
+  before from 2
+  before to 6
+  after from 2
+  after to 6
+  a frame later
+playing, another goto to 6 instead, scripts: last, sent by a script
+  before from 4
+    script 6 of before on 6
+  before to 6
+  after from 4
+    script 6 of after on 6
+  after to 6
+  a frame later

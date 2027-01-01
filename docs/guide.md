@@ -126,8 +126,8 @@ without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
 workers, `jpegxr-worker.js` for one that loads large JPEG XR images, the
-video decoders for one with video in its timeline, and Stage3D's backend
-once a SWF asks for a context.
+video decoders for one with video in its timeline or that plays an FLV
+file's, and Stage3D's backend once a SWF asks for a context.
 
 ### Content-Security-Policy
 
@@ -982,8 +982,9 @@ Map `@swf2es/native/image` as well if the page sets
 [`imageDecoding: "first-use"`](#large-images). Nothing else in a browser
 loads it; where it does not load, images are decoded as a SWF loads, and
 the console says so. Map `@swf2es/native/video` for SWFs that have video in
-their timeline, which stay without it otherwise, as the console says too:
-the player loads it with the first of them alone (292 KB, 103 KB compressed).
+their timeline or play it from FLV files, which stay without it otherwise, as
+the console says too: the player loads it with the first of them alone
+(292 KB, 103 KB compressed).
 
 ## Workers
 

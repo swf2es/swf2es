@@ -58,12 +58,15 @@ export function loadDecoders(): Promise<void> {
     .then(() => {
       loaded = true;
       if (!decoders) {
-        console.warn("swf2es: @swf2es/native/video did not load: embedded video is not shown");
+        console.warn("swf2es: @swf2es/native/video did not load: video is not shown");
       }
     });
 
   return loading;
 }
+
+/** The decoders, once loaded; null before, and where they cannot be. */
+export const videoDecoders = (): Decoders | null => decoders;
 
 /** One decoder, and the picture of the video it plays for. */
 interface Playback {

@@ -33,3 +33,15 @@ ffmpeg -loglevel error -y -i tone22n.wav -c:a nellymoser -f flv tone22.flv
 # each FLV audio tag's payload after its first byte, back to back: tone22.nelly
 ffmpeg -loglevel error -y -i tone22.flv -f s16le -acodec pcm_s16le tone22-nelly.pcm
 ```
+
+`beeps.mp3` is three seconds of silence but for a quarter second of a
+440 Hz sine at the end of each, at 22.05 kHz mono and 16 kbit/s, no frame
+of it reading another's bits: decoded, it is loud from 0.8 to 1.1 s, 1.8
+to 2.1 s and 2.8 to 3.05 s. FFmpeg 7.1.5 made it with:
+
+```sh
+ffmpeg -loglevel error -y \
+  -f lavfi -i "sine=frequency=440:sample_rate=22050:duration=3" \
+  -af "volume='if(lt(mod(t,1),0.75),0,2)':eval=frame" \
+  -c:a libmp3lame -b:a 16k -reservoir 0 -write_xing 0 -id3v2_version 0 beeps.mp3
+```

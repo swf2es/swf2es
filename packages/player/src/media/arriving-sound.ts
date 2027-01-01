@@ -8,13 +8,23 @@ import type { AudioHost, DecodedSound, PlayingSound, SoundMix, StreamingSound } 
 import { CaptureResampler } from "./capture-resampler.js";
 import { EXTRACT_RATE, Mp3Stream } from "./extract.js";
 import type { ArrivingMp3 } from "./mp3.js";
-import type { SoundHost } from "./sounds.js";
+import type { Arriving, SoundHost } from "./sounds.js";
 
-/** How far ahead of the clock the device is fed, in ms: a page busy for less is not heard. */
-const LEAD = 2000;
+/** How far ahead of what is heard the device is fed, in ms: a page busy for less is not heard. */
+export const LEAD = 2000;
 
 /** The least the device is given at a time, in ms, but for the sound's end: not a buffer a frame. */
-const STEP = 250;
+export const STEP = 250;
+
+/** Makes the device's samples of a sound's at `rate`, a channel each, one run of them after another. */
+export function toDevice(rate: number): (pcm: Float32Array[]) => Float32Array[] {
+  if (rate === EXTRACT_RATE) {
+    return (pcm) => pcm;
+  }
+
+  const resamplers = [0, 1].map(() => new CaptureResampler(rate, EXTRACT_RATE));
+  return (pcm) => pcm.map((channel, i) => resamplers[i].push(channel));
+}
 
 /** Whether MP3 frames can be decoded here, undefined until that is known. */
 let decoder: boolean | undefined;
@@ -26,7 +36,7 @@ export function prepareArriving(): void {
   });
 }
 
-export class ArrivingSound implements PlayingSound {
+export class ArrivingSound implements Arriving {
   /** Where it was, in ms into the sound, when the clock read `since`; or where it waits, for null. */
   private from: number;
   private since: number | null = null;
@@ -37,8 +47,8 @@ export class ArrivingSound implements PlayingSound {
   private stream: StreamingSound | null = null;
   /** Let go of once it is over: Chrome has room for some hundred of their memories. */
   private frames: Mp3Stream | null = null;
-  /** One a channel, for a sound at another rate than the device takes; null until it is fed. */
-  private resamplers: CaptureResampler[] | null = null;
+  /** Null until the device is fed. */
+  private converted: ((pcm: Float32Array[]) => Float32Array[]) | null = null;
   /** The sound's samples the device was given. */
   private fed = 0;
   /** Whether the device failed it: it goes on by the clock, unheard. */
@@ -179,18 +189,15 @@ export class ArrivingSound implements PlayingSound {
     const { rate, samplesPerFrame, whole, complete } = this.source;
     const total = (whole.length / 2) * samplesPerFrame;
     const played = Math.floor((at * rate) / 1000);
-    if (this.resamplers === null || this.fed < played) {
+    if (this.converted === null || this.fed < played) {
       // Its start, or the device fell behind the clock: on from where the sound is.
-      this.resamplers =
-        rate === EXTRACT_RATE ? [] : [0, 1].map(() => new CaptureResampler(rate, EXTRACT_RATE));
+      this.converted = toDevice(rate);
       this.fed = played;
     }
 
     const target = Math.min(total, played + Math.ceil((LEAD * rate) / 1000));
     if (target > this.fed && (target === total || target - this.fed >= (STEP * rate) / 1000)) {
-      const pcm = this.decode(this.fed, target);
-      const resamplers = this.resamplers;
-      this.stream.append(resamplers.length === 0 ? pcm : pcm.map((c, i) => resamplers[i].push(c)));
+      this.stream.append(this.converted(this.decode(this.fed, target)));
       this.fed = target;
     }
 

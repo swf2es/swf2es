@@ -594,6 +594,12 @@ export interface FetchRequest {
  * body told as come at once.
  */
 export interface FetchProgress {
+  /**
+   * Whether the pieces are all the asker wants of the body, which may be
+   * long: the host may then keep none of it, and give a result whose bytes
+   * are empty for a body it told of. One that does not know it gives all.
+   */
+  readonly piecesOnly?: boolean;
   open(head: Omit<FetchResult, "bytes">, total: number): void;
   data(chunk: Uint8Array): void;
 }

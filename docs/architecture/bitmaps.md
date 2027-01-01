@@ -1001,8 +1001,8 @@ and decodes them through jxrlib's decoder.
 A DefineVideoStream's pictures are VideoFrame tags of the SWF's own
 timeline, and a placed Video shows the one its place's `ratio` names, in
 AS3 and AVM1 alike. Sorenson H.263 (codec 2), VP6 (4) and VP6 with alpha
-(5) are decoded; a stream of another codec shows nothing. FLV files,
-`NetStream` and `StageVideo` are not played.
+(5) are decoded; a stream of another codec shows nothing. FLV files are
+[NetStream's](#netstream); `StageVideo` is not played.
 
 **Reading.** `readLibrary` keeps each stream's frames by number as it reads
 the SWF (`VideoCharacter.frames`), wherever their tags are. Flash has those
@@ -1088,15 +1088,18 @@ its own nearest texel, so that a texel's edges are coloured a pixel off;
 here a picture is sampled whole. With alpha, and in the last column of a VP6
 picture without, Flash limits luma to 16 to 235 and chroma to 16 to 240
 before it converts them, which the decoders do not: some dark pixels of a
-video with alpha are up to 12 of 255 brighter there. AVM1's `attachVideo` with a `NetStream`
-empties a stream's Video in Flash and does nothing here.
+video with alpha are up to 12 of 255 brighter there.
+
+A camera or a [NetStream](#netstream) attached to a stream's Video covers the
+frame that is on with its first picture, and is covered by the next frame
+until its own next picture.
 
 ## FLV files
 
 `FlvReader` (`packages/format/src/flv.ts`) reads an FLV as it comes from the
-network, in pieces of any size. Nothing plays one yet: `NetStream` is to
-([roadmap.md](../roadmap.md)), and an MP4 reader is to give it the same
-packets, whose types are therefore in a file of their own (`packets.ts`).
+network, in pieces of any size, for [NetStream](#netstream) to play. An MP4
+reader is to give the same packets ([roadmap.md](../roadmap.md)), whose types
+are therefore in a file of their own (`packets.ts`).
 
 - **Packets** are frames of video, pieces of sound and script data, in the
   file's order, each with its time in ms and its place in the file. A frame's
@@ -1123,6 +1126,120 @@ packets, whose types are therefore in a file of their own (`packets.ts`).
   packet says whether it is a key frame, when it is due and where it starts,
   of which the player can make one. A reader may start at any tag, without
   the file's header, as `appendBytes` goes on after a seek.
+
+## NetStream
+
+A `NetStream` on a `NetConnection` connected to `null` plays an FLV file into
+a `Video`. The core (`packages/player/src/media/stream/`) knows neither
+virtual machine: it tells events by name and script data as AMF0, and
+`playerglobal/flash/net/NetStream.ts` makes AS3's objects of them,
+`avm1/streams.ts` ActionScript 1's and 2's. It does as Flash Player 32 does,
+measured with its projector. What follows is AS3's where it names events;
+[avm1.md](../avm1.md#streams) has what differs there.
+
+**Two machines** go side by side over the packets the download keeps:
+
+- *The reader* takes them ahead of the time played: `bufferTime` at once to
+  start, then 150 ms of the file for each 20 ms that go by, until 2.35 s are
+  ahead, or more with a longer `bufferTime`. It tells `Buffer.Flush` at the
+  file's end.
+- *Playback* has the time. It calls what script data is due, shows the picture
+  due, and tells `Buffer.Full`, `Buffer.Empty` and `Play.Stop`.
+
+The player looks at its streams between its frames, so events come there,
+never inside a script but for the four that Flash tells in the call:
+`Pause.Notify`, `Unpause.Notify`, `SeekStart.Notify` and `Seek.Failed`. A
+picture shows with the SWF's next frame and asks for none itself. A SWF
+without a NetStream pays nothing, and a stream that rests is not looked at.
+
+**The clock** is the sound's, where the file has any: it is played end to end,
+whatever its tags' times say, and the time is that of the piece being heard, as
+Flash has it, so sound that starts late or has a hole makes the time jump.
+While no device plays it (the browser holds sound back until a click, or there
+is none) the player's clock moves the sound's place on, and the device joins at
+that place; one that is opening is waited for until the browser is known to
+hold it, about a second. Without sound, the player's clock is the stream's. With
+`realTime: null`, as in tests, it always is, and a run repeats exactly. The
+time never goes back but for a seek.
+
+**Sound** goes through the mixer as any that arrives
+([services](services.md)): one of the 32 channels, `soundTransform`,
+`SoundMixer`'s and `stopAll`. MP3, ADPCM, Nellymoser and PCM are decoded, a part
+of a tag at a time and no further ahead than the device needs, as one tag may
+hold minutes of sound.
+
+**Pictures** are Sorenson H.263 and VP6, by embedded video's decoders, one
+decoded picture at a time. Late playback decodes the pictures it passes over,
+as the next builds on them, but no more than some 40 ms of work a look: the
+rest comes with the next, the last picture staying meanwhile. A codec that is
+not decoded (H.264, AAC, Screen Video, Speex) is played as Flash plays one it
+does not know, time and events without its pictures or sound, and named once on
+the console. So is a file that does not play, with why, as other loads are.
+
+**Seeks** go to the key frame at or after the time asked, in what has come:
+past that is `Seek.InvalidTime`, as no part of a file is asked for by itself.
+The file is kept as it came, so seeking back loads nothing. Without pictures, a
+seek goes to the sound at that time.
+
+**A stream ends** with the player, with a SWF that `unloadAndStop` stops, or once
+its `NetStream` object is collected: its download, sound and decoder stop, as
+with `close()` and `dispose()`. As in Flash, a `Video` it is attached to keeps
+it, on the stage or not; its listeners, its `client` and its `NetConnection` do
+not. So a stream nothing refers to falls silent when the browser collects
+garbage, which it does in its own time, and those of a SWF that was unloaded or
+replaced do with that SWF. One that still listens for `ENTER_FRAME` lives on,
+and so do its streams, here as in Flash.
+
+What Flash does that is easy to miss:
+
+- A file whole by the first look tells `Play.Start`, `Buffer.Full` and then
+  calls `onMetaData`; for one still coming `onMetaData` is before `Buffer.Full`.
+- `bufferTime` is 0.1 s at least, and a file shorter than it plays at its end.
+- A file cut inside a tag's body ends with `Buffer.Empty` and nothing more; one
+  cut elsewhere ends as a whole one.
+- Script data's handlers are `client`'s, the stream itself by default. One that
+  is missing or throws gives an `asyncError`. Some names are never called, nor
+  missed, whatever their case: `play`, `pause`, `seek`, `close`, `send`,
+  `onStatus` and others (`NEVER_CALLED`, `script-tag.ts`), so a file cannot stop
+  the stream it plays in. `resume` and `dispose` are called.
+- An unheard `netStatus` of level "error" is an uncaught error, as an
+  ErrorEvent is. Only a dynamic object's `level` counts, not one a class
+  declares.
+- The picture shown is the one nearest to the time, so up to half a picture
+  early.
+- `clear()` leaves the Video empty until the next picture. `close()` and the
+  end leave the last picture. Up to SWF 14 so do `attachNetStream(null)`,
+  another stream that shows nothing yet and `play()` of another file; from SWF
+  15 on they leave the Video empty. The version is the root SWF's, but an AVM1
+  movie's own inside an AS3 one (`keepsPicture`, `pictures.ts`).
+- `videoWidth` of a Video that no stream is attached to is that of the last
+  picture it showed.
+
+What differs from Flash, on purpose or as not worth its cost:
+
+- `seek(0)` in the handler of `Play.Stop`, a usual way to loop, always plays
+  the file again. In Flash it at times gets stuck.
+- `BitmapData.draw` always draws a stream's picture, as it draws an image from
+  any host. Flash throws SecurityError 2122 for one from another host without
+  its leave, and 2123 for a Video whose stream is closed or has played nothing.
+- Several streams' events at one look come in the order the streams were
+  started, where Flash's come in the reverse of the order they were made.
+- Where Flash itself varies from run to run or file to file, such as whether
+  `onPlayStatus` comes before `Play.Stop`, there is one order here.
+- With slow data and the least `bufferTime`, the pairs of `Buffer.Empty` and
+  `Buffer.Full` are not as many as Flash's. Nor is there its extra pair for
+  pictures whose first is seconds late or no key frame, or its extra
+  `Buffer.Empty` for sound of an unknown codec.
+- Tags with times below 0 are played, where Flash ends at once.
+- In a page that is hidden a timer plays the frames (`playback.ts` of
+  `@swf2es/web`), and a browser slows that to one a second: a stream's time and
+  sound go on, but its events come that seldom.
+- `appendBytes`, `play2`, `step`, `inBufferSeek`, publishing and peers are not
+  supported yet, and say so. `play(null)` stops the stream.
+
+Three of Ruffle's corpus tests are left to fail, as Flash Player 11 and 32 do
+otherwise than they expect: `avm1/netstream_play_flv`, and
+`netstream_seek_flv` for both machines.
 
 ## Pixel Bender
 

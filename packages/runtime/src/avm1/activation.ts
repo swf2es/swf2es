@@ -56,6 +56,8 @@ export class Activation implements LazyLocals {
   receiver: Value = undefined;
   /** What of `arguments` and `super` its activation object has yet to make (PENDING_ bits). */
   pending = 0;
+  /** Whether a function or a `with` made in it keeps its activation object (holders.ts, keepLocals). */
+  kept = false;
   /** The movie's four global registers. */
   readonly g: Value[];
   /** What its Withs and Trys hold while control stays in their bodies (control.ts), the latest last. */

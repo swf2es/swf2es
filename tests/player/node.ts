@@ -201,6 +201,8 @@ const TIMEOUT = 60_000;
  */
 function caseFetch(job: CaseJob): FetchHost {
   return async (request, _signal, progress) => {
+    // No server answers within the call.
+    await null;
     const url = new URL(request.url);
     let name: string | null = null;
     try {

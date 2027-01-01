@@ -159,7 +159,8 @@ the median of a whole tick, and of a lone `runFrameScripts` that finds
 nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
 
     node --expose-gc tests/player/walk-bench.ts [--orphans N] [--menu K] [--old N]
-      [--playing N] [--churn N] [--list N [--moving K] [--scroll]] [--state N]
+      [--playing N] [--figures N] [--acting N] [--churn N]
+      [--list N [--moving K] [--scroll]] [--state N]
 
 - `--orphans N`: N hidden panels kept off the list, each held by an
   event listener, as content keeps hidden panels;
@@ -169,6 +170,9 @@ nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
   frame scripts lists;
 - `--playing N`: N clips that play on beside the still rigs, so the tick
   times mostly the advance walk;
+- `--figures N`: a crowd: N clips of 12 that play on, none with a script,
+  so that every frame each of them enters a frame with nothing to run;
+- `--acting N`: N more, whose clips have a script on their last frame;
 - `--churn N`: N clips whose timelines place and remove children every
   frame, listening for ADDED and REMOVED;
 - `--list N`: a still pointer over a scrolled list of N rows of text
@@ -1320,6 +1324,24 @@ The same week, `bench.ts --text 600` (#984) went from 1,804 to 604
 uniform calls a frame, and decoding a 1,200 × 900 JPEG on a canvas in
 memory rather than on the GPU (#980) from 8.4 to 4.9 ms on Intel and from
 500 to 7.5 ms on SwiftShader.
+
+### Clips without scripts, 2026-12-31
+
+`walk-bench.ts` on 50 rigs, before clips on a frame without a script were
+left out of the rounds of frame scripts (5fef37f30) and after, ten runs of
+each in turns, medians in µs:
+
+| Scene | Before | After |
+|---|---|---|
+| `--figures 300`, twelve playing clips each, none with a script, tick | 1,073 | 942 |
+| `--acting 300`, a script on the last frame of each clip, tick | 1,378 | 1,177 |
+| `--gotos 50 --figures 100`, the 50 gotos | 90 | 80 |
+| the same, tick | 412 | 360 |
+| `--orphans 300 --menu 50`, the menu built | 2,301 | 2,322 |
+| `--orphans 300`, tick | 102 | 102 |
+| `--state 300`, the state shown with its clips there already | 205 | 199 |
+| the same, their scripts run | 1,434 | 1,396 |
+| `--rigs 400` alone, tick | 420 | 419 |
 
 ### Against Flash
 

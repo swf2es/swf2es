@@ -79,11 +79,26 @@ export function landGoto(s: Scripting, clip: MovieClip, frame: number): void {
  * Flash does, from a listener, a frame script once it returns, or anyone:
  * FRAME_CONSTRUCTED, the frame scripts due on the whole display list, the
  * goto's frame's among them, and EXIT_FRAME (`goto-cycle`). What the goto
- * placed it made alive already. Version 9 runs none (`goto-children`).
+ * placed it made alive already. A clip long off the list, where a script
+ * holds it still, has its frame's run too (`stopped-orphans`). Version 9
+ * runs none (`goto-children`).
  */
 export function gotoCycle(s: Scripting, clip: MovieClip): void {
-  if ((clip.library.version ?? 10) >= 10 && s.stage) {
+  if ((clip.library.version ?? 10) < 10 || !s.stage) {
+    return;
+  }
+
+  if (!s.lifecycle.stopped(clip)) {
     cycle(s);
+    return;
+  }
+
+  // On none of the lists a round walks, it is visited after them.
+  s.unstated.push(clip);
+  try {
+    cycle(s);
+  } finally {
+    s.unstated.pop();
   }
 }
 

@@ -22,8 +22,9 @@ import { loadVarsClass } from "./globals/LoadVars.js";
 import { localConnectionClass } from "./globals/LocalConnection.js";
 import { movieClipClass } from "./globals/MovieClip.js";
 import { movieClipLoaderClass } from "./globals/MovieClipLoader.js";
-import { cameraClass, microphoneClass, netStreamClass, videoClass } from "./globals/media.js";
+import { cameraClass, microphoneClass, videoClass } from "./globals/media.js";
 import { netConnectionClass } from "./globals/NetConnection.js";
+import { netStreamClass } from "./globals/NetStream.js";
 import { selectionObject } from "./globals/Selection.js";
 import { sharedObjectClass } from "./globals/SharedObject.js";
 import { soundClass } from "./globals/Sound.js";
@@ -108,7 +109,7 @@ export class Builtins {
     g.define("LoadVars", loadVarsClass(realm, movie), avm1.DONT_ENUM);
     g.define("XMLSocket", xmlSocketClass(realm, movie, this.xml), avm1.DONT_ENUM);
     g.define("NetConnection", netConnectionClass(this, movie, movie.remoting), avm1.DONT_ENUM);
-    g.define("NetStream", netStreamClass(realm, movie.remoting), avm1.DONT_ENUM);
+    g.define("NetStream", netStreamClass(this, movie), avm1.DONT_ENUM);
     g.define("Camera", cameraClass(realm, capture), avm1.DONT_ENUM);
     g.define("Microphone", microphoneClass(realm, capture), avm1.DONT_ENUM);
     this.filterFaces = this.flashClasses();
@@ -122,7 +123,7 @@ export class Builtins {
     const menus = contextMenuClasses(realm);
     g.define("ContextMenu", menus.ContextMenu, avm1.DONT_ENUM);
     g.define("ContextMenuItem", menus.ContextMenuItem, avm1.DONT_ENUM);
-    this.video = videoClass(realm, capture);
+    this.video = videoClass(realm, movie.streams);
     g.define("Video", this.video.constr, avm1.DONT_ENUM);
     g.define("Accessibility", accessibilityObject(realm), avm1.DONT_ENUM);
     const { platform, screen, sandboxType } = movie;

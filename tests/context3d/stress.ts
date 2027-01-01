@@ -43,10 +43,21 @@ interface Sample {
   heap: Heap;
 }
 
+const bytes = ({ usedSize, backingStorageSize }: Heap): number => usedSize + backingStorageSize;
+
 const samples: Sample[] = [];
 await withPage(
   "runSwf",
   async (evaluate, send) => {
+    /** The heap once the page is idle and all that can be is collected. */
+    const collectedHeap = async (): Promise<Heap> => {
+      const idle = await evaluate(
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      );
+      assert.equal(idle.exception, null, JSON.stringify(idle));
+      await send("HeapProfiler.collectGarbage");
+      return send<Heap>("Runtime.getHeapUsage");
+    };
     const begin = await evaluate(
       'import("/repo/tests/context3d/stress-page.ts").then(m => m.begin())',
     );
@@ -60,12 +71,7 @@ await withPage(
         continue;
       }
 
-      const idle = await evaluate(
-        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-      );
-      assert.equal(idle.exception, null, JSON.stringify(idle));
-      await send("HeapProfiler.collectGarbage");
-      const heap = await send<Heap>("Runtime.getHeapUsage");
+      let heap = await collectedHeap();
       const result = await evaluate<Status>(
         'import("/repo/tests/context3d/stress-page.ts").then(m => m.collected())',
       );
@@ -82,26 +88,28 @@ await withPage(
         {},
         "retired AS/player/backend/surface objects remain reachable",
       );
-      samples.push({ heap, status });
-      writeFileSync(`${out}stress-results.json`, JSON.stringify(samples, null, 2));
-      const baseline = samples[0];
+      const baseline = samples[0] ?? { heap, status };
       // A retained scene holds over a MiB of pixel/staging data. Allow small JIT/cache
       // growth, but fail well before even one such scene per repeated load could hide.
-      const growth =
-        heap.usedSize +
-        heap.backingStorageSize -
-        baseline.heap.usedSize -
-        baseline.heap.backingStorageSize;
+      const most = bytes(baseline.heap) + 512 * 1024 + (n - warm) * 32 * 1024;
+      if (bytes(heap) > most) {
+        // What one more collection frees was not retained.
+        console.log(`context3d stress: ${n} loads, ${bytes(heap) - most} bytes too many, again`);
+        heap = await collectedHeap();
+      }
+
+      samples.push({ heap, status });
+      writeFileSync(`${out}stress-results.json`, JSON.stringify(samples, null, 2));
       assert.ok(
-        growth <= 512 * 1024 + (n - warm) * 32 * 1024,
-        `retained heap grew ${growth} bytes after ${n} loads`,
+        bytes(heap) <= most,
+        `retained heap grew ${bytes(heap) - bytes(baseline.heap)} bytes after ${n} loads`,
       );
       assert.ok(
         status.codegen.memory <= Math.max(baseline.status.codegen.memory, 32 * 1024 * 1024),
         "Context3D loads grew codegen's high-water mark",
       );
       console.log(
-        `context3d stress: ${n} loads, ${status.made} surfaces released, ${status.checks} pixels checked, ${((heap.usedSize + heap.backingStorageSize) / 1048576).toFixed(2)} MiB JS/buffers, ${(status.codegen.memory / 1048576).toFixed(0)} MiB codegen`,
+        `context3d stress: ${n} loads, ${status.made} surfaces released, ${status.checks} pixels checked, ${(bytes(heap) / 1048576).toFixed(2)} MiB JS/buffers, ${(status.codegen.memory / 1048576).toFixed(0)} MiB codegen`,
       );
     }
   },

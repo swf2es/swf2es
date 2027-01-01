@@ -1,0 +1,154 @@
+2: | | enter2{ swapK1:2 } K1w2 gone{ stopK1:2>99 S5a1 S4a3 @5 } | | enter4{ nextK1 S5a2 S6a1 K1stop offS2 } | S5a3 S6a2 | S6a3 S5a1
+3: S4a1 | | S4a2 gone{ stopS2:2>1 S4a3 @1 } | | enter4{ intoK1 E2150 intoK3 swapS2:1 } S2w1 s1.1{ K3stop takeK1:4 nextS2 } S5a1 S4a1 S6a1 | S4a2 S6a2 | S5a3 S4a3 S6a3
+6: K1a1 | | enter2{ stopK1:2>1 K1a1 S2a2 @1 swapK3:2 } K3w2 | | | S2a2 |
+7: K3a5 | | S5a3 s4.3{ swapS5:3 offS5 giveK3n } S6a1 S5w3 | K3n2 S6a2 | enter4{ onS5 } S6a3 | S6a1 | S6a2 K3a5
+8: gone{ intoS3 giveK1:2 } K1g2 K4a3 S5a1 | | enter2{ stopK1:3>4 K4a4 s3.4{ giveS3n S6stop } S7a1 @4 } | enter3{ intoK4 stopS6:1>1 constructed3{ playK1:4>99 S5a3 S3n1 K4a5 @5 } @1 } | K4a1 | K1g2 K4a2 | S3n1 K4a3
+25: made3{ S2play new } S2a1 S7a1 K6a5 S8a1 | | enter2{ playS2:2>1 S2a1 S9a1 K6a1 @1 nextS5 playK1:4>99 @5 } | constructed3{ playK1:1>4 @4 nextS4 } | K1a5 | K1a1 S13a1 S14a1 | K6a5 S14a2
+36: K1a1 | | K1a2 | K1a3 | enter4{ S5stop takeS4:1 } K1a4 K3a4 s2.4{ intoS6 stopS4:1>99 @3 } | K1a5 | K1a1 S8a1
+40: K1a1 K3a1 | | K1a2 K3a2 gone{ S4play } | constructed3{ giveK1:3 intoK3 E2150 giveK3n } K1g3 K3a3 | K1a4 K3n4 | K1a5 K3a5 | K1a1 K3a1 S8a1
+42: K1a1 S2a1 K3a1 | | K3a2 | enter3{ stopS4:1>3 K3a3 s2.3{ nextS4 S4a3 takeS2:1 } @3 takeS2:1 } | K3a4 S5a1 | K3a5 | K3a1 S6a1
+43: S4a1 | | enter2{ stopS2:1>2 S2a2 S4a2 @2 } gone{ giveK1n onK1 onS4 } | enter3{ nextS2 K1n3 S4a3 s3.3{ stopK3:3>1 @1 } takeK3:1 giveK1:3 } K1g3 | K1a4 S6a1 S4a1 | K1a5 S6a2 S4a2 | S6a3 S7a1 S4a3
+46: | | K3a2 | enter3{ offS4 playS4:3>1 K3a3 exit3{ intoK1 E2150 new stopS4:1>2 S5a1 @2 } @2 K1stop } | enter4{ stopK3:4>4 K3a4 @4 } | |
+47: K1a1 K3a3 S4a1 | | enter2{ onK3 stopK3:4>3 K3a3 S4a2 K1a2 @3 } | K1a3 | S4a1 K1a4 S5a1 | S4a2 K1a5 | K1a1 S6a1
+48: S2a1 s1.1{ swapS2:1 } S4a1 S2w1 | | S2a2 S4a2 | S2a3 S4a3 | enter4{ stopK1:1>1 S2w1 S4a1 @1 } | S4a2 S2a2 | S2a3 S6a1
+50: K1a1 S2a1 | | | | enter4{ giveK3:1 nextS2 S2a2 K3g1 } | |
+59: gone{ giveS2n intoS2 } K1a3 S2a1 K3a1 | | S2n2 | enter3{ giveS5n nextS4 constructed3{ offS5 } S2a3 } | K1a1 S2a1 S6a1 K3a4 | S2n2 S6a2 | K1a3 S2a3 S6a3 K3a1 S8a1
+63: made3{ onS2 } S2a1 K1a3 | | K1a4 | K1a5 exit3{ stopS3:1>2 @2 stopS2:1>1 @1 stopK1:5>1 K1a1 @1 } | enter4{ intoK1 E2150 S2stop giveS3:2 } S3g2 S8a1 | S8a2 | S8a3 S9a1
+64: K1a1 | | enter2{ onS2 new takeS6:1 } K5a1 S2a2 | S2a3 exit3{ stopK3:1>2 @2 stopS6:1>99 @3 new } | K7a1 S8a1 | K7a2 S2a2 | K7a3 S2a3
+69: | S5a2 | gone{ onK1 stopK3:2>2 @2 } | enter3{ new giveK1:3 } constructed3{ onS5 } K6a1 K1g3 | S5a2 | |
+73: K1a1 S4a1 | | K1a2 | K1a3 K3a3 exit3{ playK3:3>99 S5a1 @5 stopK3:5>4 K3a4 @4 takeS4:1 } | enter4{ takeK1:4 } S7a1 | K1a5 | K1a1 S8a1
+74: K3a1 S4a1 | | enter2{ offS4 } gone{ giveS2n } | exit3{ intoS2 intoS2 } | enter4{ swapK3:1 new new } S2n1 K3w1 K5a1 S6a1 | | K5a2 S10a1
+75: K3a1 | | enter2{ takeS2:2 } | exit3{ nextS2 giveK3:1 intoS2 } | K3g1 | | S6a1
+76: gone{ offS2 takeK1:2 stopS2:1>99 @3 } S3a1 S5a1 | S3a2 | S3a3 S7a1 | enter3{ stopS5:1>1 S3a1 exit3{ S6play playS2:3>3 @3 } @1 giveK4n } | K4n3 | | S10a1
+81: S4a1 | | enter2{ offK1 nextK3 S4a2 takeS2:2 } | S4a3 exit3{ offS4 swapK1:3 } | S4a1 | S4a2 | S4a3 S7a1
+83: S2a1 | | | constructed3{ offK3 stopK1:3>1 S2a3 exit3{ giveS4n giveS4:3 } @1 stopS2:3>2 S4g3 @2 } | enter4{ takeK1:1 takeS2:2 } S4n1 | | S5a3
+84: made3{ nextS2 S2a2 } | | enter2{ nextK1 K1a5 } | | enter4{ S3stop } S6a1 | | S6a3 S7a1
+89: S3a1 S6a1 | S3a2 | enter2{ takeS6:1 } S3a3 K4a5 | constructed3{ new } S3a1 S10a1 S7a1 exit3{ takeS3:1 stopS6:1>1 @1 } | S7a2 K4a2 | S10a2 S7a3 | S10a3 S7a1
+102: K1a1 S2a1 s1.1{ stopK1:1>1 K3a1 S4a1 @1 stopK1:1>1 @1 } | | S2a2 K3a2 S4a2 gone{ nextS4 } | S2a3 K3a3 | S2a1 K3a4 S6a1 | S2a2 K3a5 S6a2 | S6a3 S2a3 K3a1 S7a1
+107: K1a1 K3a1 | | K1a2 K3a2 | enter3{ giveS2:3 } K1a3 S2g3 K3a3 s2.3{ takeK1:3 playK1:3>5 K1a5 @5 } | S5a2 K1a1 S6a1 K3a4 S7a1 | K1a2 S6a2 K3a5 | S6a3 K3a1 S8a1
+132: made3{ S2stop stopS2:1>99 K1a2 @3 } | | K1a3 | enter3{ new } K1a4 | K1a5 S8a1 | K1a1 S8a2 | S8a3 K1a2
+134: S4a1 | | enter2{ giveK1:2 } K1g2 S4a2 | enter3{ stopS4:3>2 S4a2 exit3{ giveS2:3 } @2 } S2g3 | S5a1 | S5a2 | S5a3 S7a1
+135: K3a2 | | K3a3 | enter3{ giveS2:3 } S2g3 | | | K3a2
+139: K1a1 | | K1a2 | K1a3 exit3{ K1stop offK1 } | | | S6a1
+141: S4a1 | | | enter3{ giveK3n } S4a3 | enter4{ stopK1:4>4 K3n4 S4a1 @4 S2stop offK1 } | |
+145: S2a1 S4a1 | | S2a2 S4a2 | S2a3 S4a3 | enter4{ playK1:1>2 K1a2 s0.2{ giveK3:4 } S2a1 S4a1 K3g4 @2 stopS4:1>1 @1 swapK1:2 } K1w2 | S2a2 | S2a3 S6a1
+151: gone{ stopK1:1>2 K1a2 S2a1 @2 } S5a1 | S5a2 s4.2{ new } | S5a3 | enter3{ stopK3:2>4 S2a3 S7a2 S8a1 S6a2 @4 K1stop } | S2a1 S7a3 | | S2a3 S7a2 S6a2
+153: K1a1 | | enter2{ stopK1:1>1 S2a2 @1 swapS2:2 playK1:1>2 S2w2 @2 } | | enter4{ onK3 } K1a4 | S2w2 K1a5 | S7a1 K1a1 S8a1
+156: S2a1 K3a1 S4a1 | | S2a2 K3a2 S4a2 | enter3{ stopK1:3>3 S2a3 K3a3 S4a3 @3 new stopK5:1>3 K5a3 @3 } | enter4{ K1stop } S2a1 K3a4 S4a1 | S4a2 S2a2 K3a5 | S2a3 K3a1
+157: S2a1 K3a1 | | enter2{ onS4 } S2a2 K3a2 gone{ giveK3n giveS2n S4stop } | constructed3{ giveS2:3 stopK1:3>1 S2g3 K3n3 @1 } | S2a1 K3a4 S5a1 | S2a2 K3a5 S5a2 | S5a3 S2g3 K3a1 S6a1
+161: K1a1 | | S2a2 | S2a3 | enter4{ offK1 playK1:1>1 @1 giveK1:1 } K1g1 | K1a2 s0.2{ giveK1:2 offK3 giveK1:2 } S2a2 K1g2 K1g2 | K1a3 S2a3
+166: K1a2 | gone{ stopK4:2>2 S2a2 @2 giveK1n } | K1n3 | K1a4 s0.4{ nextS5 } | K1a5 | K1a1 S7a1 | K1a2 S7a2
+170: S2a1 K3a1 | | enter2{ new K1stop } S5a1 | | S5a2 S2a1 | | S5a1
+172: K1a1 | | K1a2 | constructed3{ onS4 takeK1:3 swapK1:3 } K1w3 | K1a4 | K1a5 | K1a1
+173: K1a1 K3a1 S4a1 s3.1{ offK1 intoK1 giveS2n } | | enter2{ swapS4:2 swapK1:1 offK3 } S4w2 K1w1 | enter3{ stopS2:1>3 constructed3{ swapK1:1 } K1w1 S2a3 @3 stopS2:3>2 S2n2 @2 playK1:1>5 K1a5 S5a1 @5 } | enter4{ giveS4n K1play } S5a2 S4a1 K1w1 | S4n2 |
+181: K1a1 | | gone{ giveK1:1 K1stop } | K1g1 S4a3 | S6a1 | S6a2 |
+183: K1a1 S2a1 S4a1 | | enter2{ stopS4:2>3 S4a3 @3 stopK3:2>4 @4 K1stop } | constructed3{ nextK1 K1play } | | K1a4 | K1a5
+184: S2a1 s1.1{ onK1 } K3a1 | | K1a2 K3a2 | constructed3{ takeK1:3 K1stop intoK1 E2150 } K3a3 exit3{ offK3 playS5:1>1 @1 } | K3a4 | K3a5 | K3a1
+191: K1a1 S2a1 K3a1 | | K1a2 K3a2 s2.2{ stopS4:2>1 @1 } | enter3{ onS4 } K1a3 K3a3 | enter4{ S2play } K1a4 S5a1 K3a4 S6a1 | K1a5 K3a5 | S5a3 s4.3{ takeS2:2 } K1a1 S7a1 K3a1 S8a1
+197: S2a1 K3a1 | | enter2{ giveS2:2 stopK1:2>99 gone{ nextS4 S2g2 intoS2 takeS4:3 } S5a1 @5 giveK1n } | S5a2 S2a3 exit3{ playS4:3>2 @2 } | S5a3 S2a1 | S5a1 S2g2 | S5a2 S2a3
+201: gone{ stopK1:2>3 S2a1 @3 } made3{ stopK1:5>1 @1 } K5a1 S6a1 | | K5a2 S6a2 | enter3{ nextS6 constructed3{ playS4:1>1 S6a3 @1 } nextK5 K5a4 S7a1 offS6 } | | S7a3 | S7a1
+204: S2a1 K3a1 | | enter2{ stopS2:2>99 K3a2 @3 takeS2:3 } gone{ giveK1:1 } | enter3{ new onS4 onS4 } K1g1 exit3{ offS6 S2play } | S2a1 K3a4 S7a1 | S7a2 | S7a3 K3a1
+208: K3a1 | | enter2{ swapK1:2 takeK1:2 } | K3a3 | enter4{ stopS2:1>3 S6a1 K3a4 S7a1 @3 } | S6a2 K3a5 S7a2 | S6a3 S7a3 K3a1
+209: S4a1 s3.1{ intoS4 onS4 } | | S4a2 s3.2{ swapK1:2 offK1 } K1w2 | enter3{ nextS4 constructed3{ giveS2n } S4a3 } | S2n1 S6a1 | |
+211: K1a1 S2a1 s1.1{ stopS2:1>1 @1 new intoK5 } S6a1 K3a1 S4a1 | | K1a2 K5a2 K3a2 | enter3{ takeS6:1 intoS6 } K1a3 K3a3 S4a3 | K1a4 s0.4{ swapK1:4 giveS4:1 S4stop } K5a4 S7a1 S8a1 K3a4 S4g1 S9a1 K1w4 S4g1 | K1a5 K5a5 S8a2 | S8a3 K1a1 S10a1 S11a1 K3a1
+212: K1a1 K3a1 | | enter2{ K3stop onS2 } K1a2 gone{ K1stop takeK1:2 nextS2 } | K1a3 | | |
+214: S4a1 S5a1 | | K3a5 | S5a1 K3a1 exit3{ new swapS2:3 } | enter4{ takeK3:2 takeS4:1 } | | S10a1 S7a3
+215: S4a1 | | S4a2 | enter3{ S4play swapK1:4 } K1w4 | S4a1 | S4a2 |
+220: K1a1 S2a1 K3a2 | | K1a2 S2a2 K3a3 | enter3{ intoK1 stopS2:3>2 K3a4 S2a2 @2 stopS4:3>3 @3 } | K3a5 s2.5{ takeK3:5 } S5a2 S6a1 | K3a1 | K3a2 K1a1 S8a1
+225: K1a1 | | K1a2 | | S5a1 K3a4 S6a1 | K1a5 S5a2 K3a5 | S5a3 s4.3{ offS6 } K1a1 S8a1
+226: S2a1 | | enter2{ intoS4 giveK1:2 } K1g2 | enter3{ onS2 } | enter4{ stopK3:1>1 @1 takeS4:1 stopK3:1>3 @3 } | K1a5 |
+227: K3a1 S4a1 | | enter2{ intoS2 stopS2:2>1 @1 } | K1a3 exit3{ nextS4 S4a2 } | enter4{ S2play new } K1a4 S6a1 S5a1 | S6a2 | S7a1 S5a2
+231: K3a1 | | enter2{ onS2 new } K3a2 gone{ stopK1:2>5 @5 } | enter3{ S6stop nextK1 K3a3 stopS5:1>3 @3 } | K3a4 S7a1 | K3a5 S7a2 | S7a3 K3a1
+232: K3a1 | | S2a2 K3a2 | enter3{ stopS4:3>1 S2a3 s1.3{ playK1:1>1 K3a3 @1 stopK3:3>3 @3 } @1 stopS2:3>3 @3 } | enter4{ takeK1:2 giveK1n swapK1:2 } K1w2 | K1n3 | K1a4
+236: | | | exit3{ playK3:3>1 @1 } | | | S6a1
+237: | | | | S5a1 S6a1 | S5a2 | S5a3
+238: K3a1 | | enter2{ stopS2:1>3 S2a3 K3a2 @3 giveK3:2 } K3g2 | K3a3 | enter4{ giveK1:4 new swapS2:3 } K1g4 S2w3 K3a4 | K3a5 | K3a1
+242: K1a1 K3a1 | | K1a2 K3a2 | enter3{ onS2 nextK3 constructed3{ giveS2:1 } K1a3 S2g1 } | K1a4 S6a1 | K1a5 S6a2 | S6a3 K1a1
+244: S2a1 | | enter2{ takeS4:2 swapS2:2 } S2w2 gone{ new new swapK1:2 } | S2a3 s1.3{ K1stop onS4 nextK5 S6a1 S7a1 } | S2a1 | S7a2 S2w2 | S7a3 S2a3
+245: S4a1 | | enter2{ K1play } S4a2 gone{ K3stop } | S4a3 | S4a1 | S4a2 | S6a1 S4a3
+246: K1a1 K3a1 S4a1 | | K1a2 S2a2 S4a2 | constructed3{ stopK3:1>3 K1a3 S2a3 S4a3 s3.3{ S4stop offS2 playK1:3>1 K1a1 S5a1 exit3{ giveK1:1 nextS2 K1g1 } @1 } @3 takeK1:1 } | enter4{ swapS4:3 intoS2 giveK1:2 } K1g2 S4w3 | K1a3 | K1a4
+254: S2a1 K3a1 S4a1 | | enter2{ offS4 takeS4:2 } K1a2 S2a2 | S4a3 K1a3 S2a3 exit3{ offS4 nextK1 } | S4a1 S2a1 | S2a2 | S4a3 S2a3
+256: K3a1 | | S2a2 gone{ giveS4n } | K3a3 exit3{ playK1:1>4 @4 giveK1n onS4 } | S4n1 K1n5 | S7a1 K3a5 | S7a2 K3a1
+259: S2a1 K3a1 | | enter2{ onS2 stopS4:2>1 S2a2 @1 } | enter3{ giveK1:3 giveS2n } S2a3 K1g3 | S2n1 | S2a2 | S2a3 S6a1
+261: S2a1 K3a2 | | enter2{ stopK3:3>1 S2a2 K3a1 @1 K1stop stopK3:1>5 S5a1 @5 } | enter3{ takeK3:5 } S2a3 S5a2 | S2a1 S5a3 | S2a2 S5a1 | S2a3 S5a2
+270: K1a1 s0.1{ onK3 } S4a1 | | K1a2 s0.2{ intoS2 stopK1:2>4 @2 stopS2:2>2 @2 } K1a4 | enter3{ swapK1:4 stopS4:1>3 S4a3 K1w4 exit3{ intoS5 } @3 takeS5:2 } | | |
+279: K1a1 s0.1{ nextK3 intoS2 S2play } | | K1a2 s0.2{ offS2 } | S2a3 K1a3 exit3{ offK3 playS2:3>99 @3 } | K1a4 S5a1 | K1a5 S5a2 | S5a3 S2a3 K1a1
+282: | | enter2{ new } | | | K3a5 | S7a3
+286: K3a1 S4a1 | | S4a2 gone{ stopK3:1>1 S4a3 @1 stopS4:3>1 S4a1 @1 } | exit3{ takeS2:1 playK1:3>5 K1a5 S5a1 @5 S4play } | S5a2 S6a1 S4a2 | S4a3 | S4a1
+291: S6a1 | | enter2{ intoS3 } S7a1 S6a2 | S7a2 S6a3 | S6a1 | S7a1 S6a2 | S7a2 S6a3
+305: gone{ intoK3 stopS4:1>1 K1a1 @1 } | | K1a2 | K1a3 S7a2 | K1a4 s0.4{ playK1:4>99 @4 S4stop offK1 } S7a3 S8a1 | S8a2 K1a1 | S7a2 K1a2
+307: K1a1 S2a1 | | K1a2 S2a2 s1.2{ stopS2:2>1 @2 new playS4:2>2 @2 } S2a1 | K1a3 | enter4{ K6stop S5stop stopK1:4>1 K1a1 @1 } | |
+309: K3a1 | | K3a2 | K3a3 | K3a4 S6a1 | S5a2 K3a5 S6a2 | S6a3 S7a1 K3a1
+315: | | enter2{ takeS2:2 } | | S5a1 | | S6a1
+317: S4a1 | | S4a2 gone{ offK1 nextK3 playS2:2>2 @2 } | S2a3 exit3{ stopS4:3>3 @3 giveS2n } | S2n1 | S5a2 | S6a1
+319: K1a1 K3a1 | | K3a2 | constructed3{ nextK3 K3a4 } | | |
+321: K3a1 | | K3a2 | K3a3 exit3{ offS2 stopS2:3>1 @1 intoK1 } | enter4{ swapS4:1 } K3a4 S4w1 | K3a5 S5a2 | K3a1 S6a1
+325: gone{ offK1 offS2 } | | enter2{ intoS4 } S5a1 | enter3{ onK1 } | S6a1 | S6a2 | S6a3
+326: K3a1 S4a1 s3.1{ onK1 nextS2 } | | enter2{ takeS4:1 } | | | K1a5 | S7a1
+329: K1a1 S2a1 | | enter2{ playK1:1>99 S5a1 S6a1 @5 onS4 } | S5a2 K1a1 K3a5 S6a2 | S6a3 K1a2 S8a1 | K1a3 | S9a1
+331: gone{ swapK1:2 S2stop } S6a1 | | | S7a1 S6a3 | enter4{ new takeS2:1 giveS2n } K1w2 S7a2 S6a1 | S7a3 | S7a1
+334: K1a1 K3a1 S4a1 | | K1a2 S4a2 s3.2{ new } gone{ takeS4:3 stopK5:1>2 @2 } | constructed3{ nextK3 K1a3 onS2 } | enter4{ swapS4:1 } S6a2 S4w1 | S6a3 K1a5 S4a2 | K1a1 S8a1
+336: K1a1 S2a1 | | enter2{ takeS2:2 stopK1:2>2 K1a2 @2 stopS2:2>3 S2a3 s1.3{ stopS2:3>2 @3 giveK3:2 stopS4:2>1 K3g2 @1 } @2 } | exit3{ onS2 stopS2:2>3 S2a3 @3 } | S5a1 | | S5a3
+341: K1a1 | | K1a2 K3a3 | K1a3 | K1a4 K3a5 s2.5{ giveS4:1 takeS2:1 } S4g1 | K1a5 K3a1 | K1a1 S8a1
+342: K1a2 gone{ giveS2n intoS2 stopK1:2>4 K1a4 S4a1 @4 } S6a1 | S6a2 | S6a3 S2n2 S7a1 | | | S2n2 S8a1 | S8a2
+347: S4a1 | | gone{ giveK1n } | K1n3 exit3{ intoS2 } | S7a1 | |
+349: K1a1 S2a1 K3a1 S4a1 | | enter2{ stopK1:1>99 K3a2 S4a2 @5 giveS4:2 } S4g2 | K3a3 S4a3 | enter4{ swapS4:1 offS5 giveK3:4 } K3g4 S4w1 | S4g2 K3a5 | K3a1
+353: S4a1 s3.1{ offK3 K1stop } | | S2a2 gone{ giveK3n intoS4 giveK1n } | constructed3{ S2play stopS4:1>1 K3n3 @1 intoK3 } | | S2a2 |
+354: S2a1 | | S2a2 | S2a3 S4a3 | S2a1 S5a1 s4.1{ onS2 } | S2a2 S5a2 | S5a3 S2a3 S4a3
+355: gone{ intoS2 } made3{ stopS2:1>3 @3 swapS2:3 nextK1 S2w3 } S5a1 | | S5a2 | constructed3{ takeS3:1 } S5a3 exit3{ playK4:1>1 @1 intoS5 giveK1n } | S5a1 | K4a3 S5a2 | K4a4 S5a3
+360: | | enter2{ S2stop swapS2:2 } S2w2 | constructed3{ intoK3 } K1a3 | | |
+365: K3a1 | | K3a2 | K1a3 K3a3 s2.3{ giveS2n playK1:3>1 @1 S2stop } | enter4{ stopS2:3>1 S2n1 s1.1{ nextK1 K1a3 K3a4 S5a1 stopS5:1>1 @1 intoS4 } @1 } | K3a5 | K3a1 S6a1
+369: made3{ takeS3:1 swapS2:1 } S2w1 | | enter2{ stopK1:5>1 S6a1 @1 } | | S7a1 | |
+370: K3a1 | | | constructed3{ K3play stopS4:3>99 exit3{ giveK1n swapK1:3 } @3 new } K1w3 | K1n4 S6a1 K3a2 | S6a2 K3a3 | S6a3
+376: | | gone{ giveS2n } | enter3{ swapS2:3 } S2w3 | enter4{ intoK3 } S6a1 | S6a2 | S6a3
+378: S4a1 | | S4a2 gone{ stopK3:2>4 K3a4 s2.4{ offK3 stopK1:2>1 S4a3 S5a1 @1 } @4 } | exit3{ intoK1 offK1 } | enter4{ stopS2:1>99 S4a1 S5a2 @3 nextK1 } | S4a2 S5a3 | S4a3 S5a1
+382: K3a1 | | gone{ giveS2:3 offS4 } | S2g3 | S5a1 | S5a2 | S5a3 S6a1
+383: S2a1 s1.1{ intoK3 E2150 K3play } S4a1 | | enter2{ offS4 intoS4 } S2a2 | S2a3 | S2a1 S5a1 | S2a2 |
+384: S2a1 s1.1{ giveK1n } K3a1 S4a1 | | enter2{ giveK1:2 } K1g2 S2a2 | S2a3 | S2a1 S4a1 | S2a2 | S6a1
+386: K1a1 | | enter2{ takeS2:2 giveS4:2 } S4g2 | constructed3{ giveS2:3 } S2g3 S4a3 | enter4{ takeK1:1 new } S5a1 | S4g2 K3a5 | S5a2 S2g3
+388: K1a4 s0.4{ offS3 takeS2:1 giveS3:1 } S3g1 s2.1{ playK1:4>2 K1a2 @2 stopS3:1>3 @1 } | | K4a2 | K1a4 | enter4{ new giveK4:4 } K4g4 S9a1 K7a1 S8a1 | K1a1 | K1a2
+390: S4a1 | | enter2{ offS4 stopK1:4>1 S4a2 @1 } | S4a3 | S4a1 | S4a2 | S4a3
+391: S2a1 | | S2a2 | S2a3 | S2a1 S7a1 | S2a2 | S9a1
+392: S2a1 | | S2a2 s1.2{ K1stop } | S6a1 | enter4{ swapS6:2 giveK1:4 new } K1g4 s0.4{ stopK1:4>2 @4 nextK3 S2a1 S6w2 } | S2a2 S6a3 | S6a1
+393: K1a1 s0.1{ stopS2:1>3 @3 } | | K1a2 | enter3{ giveS4n } | K1a4 S5a1 S4n1 s3.1{ giveS5:1 new } S5g1 | K1a5 S5a2 | S5a3 K1a1 S8a1
+394: K1a1 S4a1 | | S4a2 | K3a3 s2.3{ nextK3 } K3a4 S4a3 S5a1 exit3{ stopS4:3>1 S4a1 @1 nextK1 K1a2 } | enter4{ stopS4:1>2 S4a2 S5a2 s4.2{ swapK3:4 new } K3w4 @2 nextS4 S4a3 } | S5a3 | S5a1
+398: | | enter2{ stopS4:2>1 @1 onS2 } | | enter4{ takeK1:4 } | | S7a1
+399: S2a1 | | S2a2 | enter3{ stopS5:2>2 constructed3{ nextS6 S2a3 S6a2 exit3{ giveS2n offS6 S2stop } K1play giveS2:3 } S2g3 @2 } | | |
+400: | | gone{ stopK1:1>4 @4 giveS5:3 } | exit3{ stopS2:3>2 @2 stopK3:3>5 @5 } | enter4{ giveS4n } S6a2 S7a2 | S5g3 |
+405: K1a1 S2a1 K3a1 | | K1a2 S2a2 | K1a3 S2a3 | enter4{ stopS2:1>2 K1a4 S2a2 @2 new onS5 } | K1a5 | K1a1 S7a1
+406: | | S5a1 | S5a2 | S5a3 S6a1 S7a1 | S6a2 | S6a3
+410: K1a1 | | K1a2 | enter3{ giveK1n giveS4:3 } constructed3{ new new giveS2:3 } K7a1 S8a1 K1a3 s0.3{ nextS5 S2g3 S4g3 stopS5:2>2 @2 K3stop } | enter4{ swapS2:1 offS5 } K1n4 S2w1 | K7a2 S8a2 K1a5 | K7a3 S8a3 K1a1 S4g3
+419: S3a1 K4a1 | S3a2 | K4a2 | enter3{ takeK1:3 stopS3:1>99 constructed3{ K1play new } exit3{ stopS3:3>2 S3a2 @2 giveK1n giveS2:1 } @2 } S2g1 s1.1{ giveS6:1 } S6g1 | K1n4 S7a1 K4a4 | | K4a1 S10a1
+420: K3a3 | | K3a4 S5a1 | K3a5 S5a2 | enter4{ stopK3:1>3 S5a3 K3a3 @3 onS6 } | |
+424: K3a3 | | K3a4 S4a2 S5a1 | K3a5 exit3{ new nextS4 S6a1 } | enter4{ playS2:1>3 K3a1 @3 S6stop playK1:1>2 @2 } | K3a2 | K1a4 K3a3
+426: K1a1 K3a1 | | K3a2 | K3a3 exit3{ takeS2:3 } | enter4{ nextK1 K3a4 } | K3a5 | K3a1
+428: S2a1 S4a1 | | enter2{ stopS2:1>99 S4a2 @3 } gone{ giveK1n stopS4:3>3 S4a3 @3 } | K1n3 | enter4{ new onK5 } S7a1 | |
+431: K1a1 S4a1 | | enter2{ giveK1n K1stop playS2:2>99 @3 } gone{ stopS2:3>99 @3 nextK3 } | | enter4{ onK1 offS4 offS4 } | |
+433: K1a1 K3a1 S4a1 | | K3a2 S4a2 gone{ playK1:1>4 K1a4 S4a3 @4 } | enter3{ nextK1 K1a5 K3a3 new playK3:3>1 K3a1 @1 } | K3a2 S4a1 | K3a3 S4a2 | K3a4 S4a3 S8a1
+434: | | | constructed3{ swapK1:3 } K1w3 exit3{ takeK3:3 giveS2n } | K1a4 S2n1 S6a1 | K1a5 | S7a1
+438: K3a4 S4a1 S5a1 s4.1{ stopK1:2>3 @3 intoS2 } | S5a2 | K3a5 S5a3 | S5a1 K3a1 s2.1{ S4stop playS6:1>1 @1 } | K3a2 | K3a3 | K3a4
+439: K1a1 S2a1 K3a1 | | enter2{ stopS2:2>3 K1a2 S2a3 @3 } gone{ K3play } | K1a3 | K1a4 K3a4 S6a1 | K1a5 S6a2 | S6a3 K1a1 S7a1 K3a1 S8a1
+443: K3a1 | | enter2{ stopS2:2>99 K3a2 @3 stopK1:2>5 @5 S5stop } | K3a3 | K3a4 s2.4{ K1play } | S7a1 K3a5 | K3a1
+446: K1a1 K3a1 | | gone{ onK1 } | | | K1a5 | K1a1
+447: S2a1 K1a5 S3a1 K4a1 | S3a2 | enter2{ takeK4:2 stopS5:2>1 S3a3 s2.3{ stopS5:1>99 K1a1 @3 onS5 } @3 } | K1a2 K4a3 | K1a3 s0.3{ giveS3:3 } K4a4 S3g3 | K1a4 S8a1 | K1a5 S8a2 K4a1 S9a1
+450: S3a1 | S3a2 | S3a3 S6a1 | S3a1 exit3{ intoK1 E2150 stopS3:1>3 S3a3 @3 } | enter4{ takeK1:1 } | |
+455: K1a1 | | | exit3{ stopS5:1>1 @1 swapK1:1 } | enter4{ stopS4:1>3 K1w1 S6a1 @3 } | S6a2 | S6a3 S7a1
+457: made3{ playK1:5>5 S3a1 @5 } S5a1 S6a1 | S3a2 | S6a3 S3a3 S7a1 | enter3{ new } | enter4{ nextS6 intoK1 E2150 offS3 } | S10a1 | S9a3 S10a2
+462: gone{ offS2 } S6a1 | | K1a2 S6a2 | enter3{ S4stop new takeS4:1 } S6a3 K1a3 K5a5 | enter4{ playS3:2>2 K1a4 K5a1 @2 takeS2:1 } | K1a5 S8a2 | S8a3
+464: S4a1 | | S4a2 | constructed3{ takeS2:3 intoK3 } S4a3 exit3{ intoS2 stopS2:3>3 @3 } | S4a1 | S4a2 |
+465: | | gone{ new nextK1 S4a3 S5a1 stopK3:2>2 @2 } | exit3{ K1stop } | | S5a2 | S5a3 S4a3
+466: gone{ onS2 } | | | constructed3{ offK1 playK3:3>5 S6a1 @5 } | S6a2 | |
+467: | | | enter3{ stopS2:3>3 @3 stopS6:1>2 @2 playS2:3>2 @2 } | | |
+470: K1a1 K3a1 S4a1 | | enter2{ stopS2:2>2 K3a2 s2.2{ swapK3:2 nextS2 K3w2 offS2 } @3 } | K1a3 K3a3 exit3{ new new takeK3:3 } | S5a1 S8a1 K6a1 | S5a2 K3a5 | S8a3 S5a3 K1a1 S10a1 K3a1 S11a1
+471: S5a1 | S5a2 | K3a5 S5a3 | enter3{ intoS2 } S5a1 K3a1 | | |
+473: K3a1 | | K3a2 gone{ nextK3 K3a3 giveS4n new } | | S4n1 | |
+474: K1a1 | | K1a2 | K1a3 | K1a4 S5a1 | K1a5 S5a2 | S5a3 s4.3{ K1stop giveK1:1 } S6a3 K1g1 S7a1 S8a1 K1g1
+481: K1a1 S4a1 | | enter2{ swapK1:2 playK1:2>1 K1a1 @1 nextS4 S4a2 } | constructed3{ takeK1:2 } exit3{ nextS4 S4a3 onS4 } | K1a3 | K1a4 | K1a5 S7a1
+485: | | enter2{ takeS3:3 } K1a3 | enter3{ nextS5 S6a1 K4a3 } | enter4{ K4play stopK1:5>2 S6a2 S8a1 @2 } | K4a5 s3.5{ offS5 new K1play } | K1a3
+490: K1a1 K3a1 S4a1 | | enter2{ giveK3:2 nextS2 K3g2 stopK1:2>4 @4 } | K3a3 exit3{ takeS6:1 offS4 new } | enter4{ K3stop stopK3:4>1 K3a1 S8a1 @1 } | | S8a3
+491: S2a1 S4a1 | | enter2{ stopK3:2>1 S4a2 @1 } | enter3{ takeS4:3 giveK1n } constructed3{ onS2 } | enter4{ giveK3n new } S4a1 S2a1 K5a1 | S4a2 |
+493: K1a1 S2a1 | | S2a2 S4a2 | S2a3 | S2a1 | S2a2 S4a2 | S2a3
+496: S4a1 | | enter2{ K1stop } K1a2 S4a2 | constructed3{ K1stop } S4a3 | S4a1 | S4a2 |
+497: K1a1 | | | constructed3{ giveS5n } S5a1 | enter4{ onK3 nextS5 } | S6a1 |
+498: | gone{ K3stop onS2 } | | constructed3{ nextK3 K1a3 exit3{ nextK3 } playS5:1>1 @1 } | K1a4 S5a2 | |
+499: S4a1 | | | enter3{ stopS4:3>2 constructed3{ takeS2:3 } exit3{ offS2 new stopS4:2>2 K5a1 @2 } @2 K1play } | | K5a2 K3a5 | K5a3 K1a4

@@ -44,6 +44,7 @@ export class Removals {
     // Code running on a clip in it returns after the call that removed it.
     movie.rt.shared.removals++;
     movie.bindings.unloaded(d);
+    movie.streams.unloaded(d);
     if (d instanceof MovieClip && (d === movie.root || movie.contents.of(d) !== undefined)) {
       movie.capture.unload(movie.swfOf(d));
     }
@@ -133,6 +134,7 @@ export class Removals {
   /** `d` leaving the display list: the paths references to it and to what is in it keep. */
   markPaths(d: DisplayObject): void {
     this.movie.capture.removed(d);
+    this.movie.streams.removed(d);
     this.keepPath(d);
     if (d instanceof MovieClip || d instanceof ButtonObject) {
       for (let i = 0; i < d.children.length; i++) {

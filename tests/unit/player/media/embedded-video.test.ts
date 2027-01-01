@@ -7,6 +7,7 @@ import {
   embeddedVideo,
   needsDecoders,
 } from "../../../../packages/player/dist/media/embedded-video.js";
+import { VideoSource } from "../../../../packages/player/dist/media/video.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Videos } from "../../../../packages/player/dist/scene/videos.js";
 import { Textures } from "../../../../packages/render/dist/index.js";
@@ -313,6 +314,48 @@ test("a stream that keeps trapping the module is given up, and shows what it had
   tick(player, 5);
   assert.equal(lit(video), 2);
   assert.equal(decoded.length, 0);
+  player.destroy();
+});
+
+test("a stream covers a video's own frame with its first picture, until the frame after or its next", async () => {
+  const player = await playing(LIT);
+  const [video] = videosOf(player);
+  const source = new VideoSource();
+  const picture = { width: 16, height: 16, pixels: new Uint8Array(16 * 16 * 4) };
+  const what = () => (video.picture === null ? "none" : lit(video) === 0 ? "stream" : "own");
+  const size = () => `${video.pictureSize.width}x${video.pictureSize.height}`;
+  assert.deepEqual([what(), size()], ["own", "80x48"]);
+
+  video.play(source, false);
+  assert.deepEqual([what(), size()], ["own", "0x0"]);
+  source.publish(picture);
+  assert.deepEqual([what(), size()], ["stream", "16x16"]);
+  tick(player);
+  assert.deepEqual([what(), size()], ["own", "16x16"]);
+  source.publish(picture);
+  assert.equal(what(), "stream");
+
+  // Taken off, it leaves nothing till the next frame, and one that showed nothing the video's own.
+  video.play(null, false);
+  assert.deepEqual([what(), size()], ["none", "16x16"]);
+  tick(player);
+  assert.deepEqual([what(), size()], ["own", "80x48"]);
+  video.play(new VideoSource(), false);
+  video.play(null, false);
+  assert.equal(what(), "own");
+
+  // Where the last picture is kept, it is a copy: the stream may play on elsewhere.
+  source.publish(picture);
+  video.play(source, true);
+  video.play(null, true);
+  assert.deepEqual([what(), size(), source.views.size], ["stream", "16x16", 0]);
+  source.publish(null);
+  picture.pixels.fill(255);
+  assert.equal(what(), "stream");
+  video.play(new VideoSource(), true);
+  assert.deepEqual([what(), size()], ["stream", "0x0"]);
+  tick(player);
+  assert.equal(what(), "own");
   player.destroy();
 });
 

@@ -19,6 +19,9 @@ const SOUND = 8;
 const VIDEO = 9;
 const SCRIPT = 18;
 
+/** "FLV", which a file starts with. */
+const SIGNATURE = [0x46, 0x4c, 0x56];
+
 /** The bytes of the file's header, of a tag's, and of the size before each tag, of the tag before it. */
 const FILE_HEADER = 9;
 const TAG_HEADER = 11;
@@ -149,6 +152,11 @@ export class FlvReader {
     return this.tag !== null || this.skip > 0 || this.filled > whole;
   }
 
+  /** Whether they end inside a tag's body: Flash ends a file cut in a tag's header as a whole one, and not one cut there. */
+  get inBody(): boolean {
+    return this.tag !== null;
+  }
+
   /**
    * The tags whole with `piece`, in the file's order. Their bytes are the
    * caller's to keep: the reader never writes to them again. They may be
@@ -181,6 +189,16 @@ export class FlvReader {
     const end = Math.min(piece.length, at + size - this.filled);
     this.head.set(piece.subarray(at, end), this.filled);
     this.filled += end - at;
+    // Told by the first three bytes, as Flash does: of a file of a few there may be no more.
+    if (this.start === "header" && this.filled >= SIGNATURE.length) {
+      this.refused = SIGNATURE.some((byte, i) => byte !== this.head[i]);
+      if (this.refused) {
+        // Nothing is being read, so nothing is cut short, wherever the piece ends.
+        this.filled = 0;
+        return piece.length;
+      }
+    }
+
     if (this.filled === size) {
       this.filled = 0;
       if (this.start === "header") {
@@ -195,11 +213,6 @@ export class FlvReader {
 
   private startFile(): void {
     const { head, view } = this;
-    if (String.fromCharCode(head[0], head[1], head[2]) !== "FLV") {
-      this.refused = true;
-      return;
-    }
-
     this.header = { version: head[3], sound: (head[4] & 4) !== 0, video: (head[4] & 1) !== 0 };
     this.skip = Math.max(0, view.getUint32(5) - FILE_HEADER);
     this.start = "tag";

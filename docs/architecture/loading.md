@@ -281,7 +281,9 @@ take a third argument, a `FetchProgress`, and tell it the response's head
 body was decoded from another length) and then each piece of the body
 (`data`); `responseBytes` reads a fetch `Response` that way, and the web
 element's, the test pages' and the desktop app's fetches do (the desktop
-app's main process sends the pieces over IPC). The loads cut each piece
+app's main process sends the pieces over IPC). One that takes a body by
+its pieces alone, as a `NetStream` does its file, says so (`piecesOnly`),
+and the result's bytes are then empty, so that a long file is held once. The loads cut each piece
 into reads of at most 8 KB (`piecesOf`, `pieces.ts`), each told in the
 frame after it comes, in the order it came, so that a response that stays
 open, as a server pushing messages keeps one, is heard as each comes: a

@@ -1997,9 +1997,10 @@ Player 32). A Sound that a script stored and that is in no property any
 more, each set to something else or deleted, hears no `onSoundComplete`:
 Flash counts references and has freed it, so that a movie that keeps its
 Sounds by name may replace one as it plays, its handler not stopping the
-new one. The runtime notes for a Sound alone which properties it was
-stored in (`trackHolders`), and one whose holder is itself out of reach,
-which Flash frees too, is still told. Other
+new one. The runtime notes for a Sound and a NetConnection alone what they
+were stored in (`holders.ts`; ["Streams"](#streams) tells what counts), and
+one whose holder is itself out of reach, which Flash frees too, is still told.
+Other
 sounds play on and complete (adl): the parent's Sound on the clip a load
 fills, through the load, a failed one, the unload and the clip's removal;
 one on a clip of a movie's own that it removes, or that unloadMovie
@@ -3002,19 +3003,17 @@ device classes return null from `get()` and list no names, as in adl
 without devices. `isActive` is false, and the IME is disabled in
 the `UNKNOWN` mode with each function failing.
 
-A stream plays nothing,
-and its buffer properties read undefined. One made on a connection
-that `connect` took and that has not failed (local, remoting, RTMP before
-its failure, or any other), without `new` too, gives its prototype
-enumerable getters of a stream's state from SWF 6, which a
-stream made on such a connection reads as one that found nothing to play:
-numbers 0 but its buffer's time, which `setBufferTime` sets, audio codec
-128, video codec 2048 and `checkPolicyFile` false; a stream made without
-one reads them undefined. A SWF 5 main movie does not see those a SWF 6
+A stream made on a connection
+that `connect` took and that has not failed (local, RTMP before its
+failure, or any other but remoting's), without `new` too, gives its prototype
+enumerable getters of a stream's state from SWF 6. One that has played
+nothing reads 0 for every number, audio codec 128, video codec 2048 and
+`checkPolicyFile` false; a stream made without such a connection reads
+them undefined. A SWF 5 main movie does not see those a SWF 6
 movie it loads adds, even with their flags cleared, as Flash keeps a
-NetStream for each (`global_swf6_7_8`, under "Known gaps"). Flash keeps the getters for the player, past
-the movie (`netstream.as` runs alone in adl for that). `play` tells
-nothing, where Flash tells a missing file's `NetStream.Play.StreamNotFound`.
+NetStream for each (`global_swf6_7_8`, under "Known gaps"). Flash keeps
+the getters for the player, past the movie (`netstream.as` runs alone in
+adl for that). What a stream plays is under [Streams](#streams).
 `Accessibility`'s functions are read-only. `TextRenderer` keeps
 `displayMode` and `maxLevel` as Flash checks them, though text is drawn
 the same whatever they are. `tests/player/avm1/devices.as` holds them to
@@ -3023,6 +3022,100 @@ adl. With a [capture host](camera-microphone.md#avm1-capture), a placed
 plays a microphone through the clip. Both devices report permission changes
 and activity through AS2 callbacks. A SWF 5 also sees `LocalConnection`,
 without its functions, and no `TextField.prototype`.
+
+### Streams
+
+A `NetStream` on `connect(null)`'s connection plays FLV files, by the core
+that AS3's plays them with ([bitmaps.md](architecture/bitmaps.md#netstream):
+the clock, codecs, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is
+what ActionScript 1 and 2 have of their own, as Flash Player 32's projector
+does it.
+
+**Events** call the stream's own methods: `onStatus`, and one by the name of
+each script tag in the file (`onMetaData`, `onCuePoint` or any other), with
+its values read by the version and the builtins of the SWF that made the
+stream. The names AS3 never calls are not called here either. An error
+(`level` "error") with no function for it on the stream goes to its
+connection's `onStatus`, then to `System.onStatus`; any other status unheard
+is dropped. There is no `onPlayStatus`, `SeekStart`, `Pause` or `Unpause`, and
+`Buffer.Flush` comes a second time before `Play.Stop`.
+
+They come between frames and before a frame's clips play, never inside a
+script but for `Seek.Failed`. What is due at one look is told first, then the
+timers due fire, then the actions a handler queued run, a goto's for one. A
+page that reads or calls the movie in between causes none of it.
+
+**What the methods take.** `play` a primitive string alone. `pause` true or
+false, and any other value toggles. `seek` and `setBufferTime` turn theirs
+into a number as their SWF's version does: `undefined` and null fail to seek
+from SWF 7 and are 0 in SWF 6. A buffer's time that is no number is
+4294967.295, one under 0.1 is 0.1.
+
+**Sound** plays under the root of the movie: `Sound(_root)` and the global
+`Sound` change it. `clip.attachAudio(stream)` moves it to that clip, whose
+volume and pan, and its parents', then count, as for a sound attached to it.
+A clip has one stream and a stream one clip. Any primitive takes it off;
+the clip's removal, unload or `loadMovie` does too, and the stream plays on
+under the root.
+
+**Pictures**: `Video.attachVideo(stream)`. The last one stays until another
+comes or `clear()` is called: when the stream closes, is taken off or plays
+another file. An embedded video's frame stays under a stream until its first
+picture, and a later frame of its own covers the stream until its next. From
+SWF 15 on Flash keeps no picture of a stream taken off, in AVM1 and in AS3.
+
+**Life.** A stream plays while a script has its object, or while its
+connection lets it:
+
+- Only scripts' references count. A `Video` or a clip does not keep a stream,
+  as AS3's Video does. One that nothing has ends when the browser collects
+  garbage.
+- Flash counts the references to a `NetConnection`, and with the last one its
+  streams are closed. So a stream in `_global` stops as the clip whose
+  variable had its connection is unloaded. Here the properties that hold a
+  connection are followed (`holders.ts` in the runtime, which `Sound` uses
+  too): set to something else, deleted, or gone with their clip.
+- A function's variables and parameters hold a connection only once the
+  function made another function, or ran a `with`: Flash then keeps them all,
+  for good. What it has in a register is never held. A function
+  holds the `this` of the one it was made in too, if DefineFunction made that,
+  as up to SWF 6.
+- `setInterval`'s and `setTimeout`'s arguments hold one until the timer is
+  over, `watch`'s user data until the name is watched with another, even once
+  unwatched.
+- One in a cycle or an array that lives on keeps its streams playing past the
+  clip's unload, in Flash and here.
+- A stream that played nothing as its connection went, or was closed, can still
+  play.
+- `close()` of the connection leaves its streams playing.
+- A movie whose own script ran too long has its actions disabled, but its
+  streams play on. An AS3 Loader's `unloadAndStop`, an AS3 script that ran too
+  long and the player's `destroy` end them.
+
+What differs from Flash:
+
+- A connection that was never stored, only had in a local variable of a
+  function, is gone in Flash as the function returns, and its stream with it.
+  Here it plays on, as that cannot be told from a function still running.
+- Where Flash closes a stream at once because what held its connection is itself
+  gone, it plays on here for as long as a script has the stream: a connection
+  in a plain object that only the unloaded clip had, one in the variables of a
+  function whose inner function never left it, and one passed to a function
+  that reads its `arguments`. So it does once more than 64 properties hold its
+  connection at a time, as those are not followed any further.
+- Two kinds of stream are cut here that play on in Flash. The connections are
+  looked at four times a second, so where one is let go of as its stream plays,
+  and a later frame has that play another file before the next look, the look
+  stops the new file. And a function that runs a `with` on the connection after
+  the stream was made keeps it for good in Flash.
+- Streams go by the real clock, the timers by the time the host gives
+  `advance`. If the host stops calling it, a stream's `time` jumps ahead as it
+  goes on, and an interval fires once.
+- A Video whose stream is taken off as it plays shows the picture it had. Flash
+  shows the next one, which it has decoded already.
+
+`tests/player/avm1/streams.as` (SWF 6 to 9) and the cases
+`avm1-streamed-video-frames` and `streamed-video-frames` are held to adl.
 
 ## Testing against Flash
 
@@ -3142,8 +3235,9 @@ AVM1, so nothing is expected from it.
   Flash (adl), and here all the `initialize` events first.
 - **Classes and natives.** `System` has no `showSettings`,
   `privateBytes` or `Product`, and `useCodepage` changes
-  nothing. `Accessibility` is a stub. `NetStream` playback and publishing
-  to a media server are missing. ASnative's display,
+  nothing. `Accessibility` is a stub. A
+  `NetStream` plays FLV files alone ([Streams](#streams)); media servers
+  are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
   `ASconstructor` is left out. A class a script puts in place of
   `_global.TextField`, `Button` or `MovieClip` gives a placed object its

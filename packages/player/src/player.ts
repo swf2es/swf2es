@@ -743,6 +743,7 @@ export class Player {
     if (n === 0) {
       this.owed = rest;
       if (ahead <= 0) {
+        this.scripting?.lookAtStreams();
         timers?.betweenFrames(frame);
         // An AVM1 SWF's setInterval timers too.
         this.scripting?.avm1Movies.lookAtTimers();
@@ -852,6 +853,12 @@ export class Player {
     }
 
     const scripting = this.scripting;
+    // Between the frame before and this one: a handler of theirs may end the movie.
+    scripting?.lookAtStreams();
+    if (this.stopped) {
+      return;
+    }
+
     scripting?.timers.beginFrame(1000 / this.frameRate);
     this.advances.run(
       this.stage,

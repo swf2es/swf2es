@@ -204,6 +204,43 @@ function clipsOf(
 const named = (depth: number, character: number, name: string) =>
   w.place({ depth, character, name });
 
+/** A clip in the over state of a button in a clip, and that clip in one of another's (StoppedStates.as). */
+function stoppedStates(abc: Uint8Array): Uint8Array {
+  const button = (id: number, over: number) =>
+    w.button2Records(id, [
+      { states: 0b0010, character: over },
+      { states: 0b1000, character: 7 },
+    ]);
+  const holder = (id: number, held: number) =>
+    w.sprite(id, 1, [w.place({ depth: 1, character: held }), w.showFrame(), w.end()]);
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 4, [w.showFrame(), w.showFrame(), w.showFrame(), w.showFrame(), w.end()]),
+      w.sprite(7, 1, [w.showFrame(), w.end()]),
+      button(2, 1),
+      holder(3, 2),
+      button(4, 3),
+      holder(5, 4),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Kid"],
+        [3, "Holder"],
+        [5, "Outer"],
+        [7, "Last"],
+      ]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 /** Clips with tags after their last ShowFrame, without, and of no ShowFrame, on a root's second frame (PastLastFrame.as). */
 function pastLastFrame(abc: Uint8Array, version: number): Uint8Array {
   const shown = (count: number) =>
@@ -2899,6 +2936,169 @@ export const timelineCases: PlayerCase[] = [
       root: true,
     }),
   ),
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `past-unscripted-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, null, [[]]],
+            [2, "Kid", [[named(1, 1, "part")], [], [], [], [], []]],
+            [3, "Actor", [[named(1, 1, "part")], []]],
+          ],
+          [[]],
+          version,
+        ),
+      script: "PastUnscripted",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos, which version 9 has none of.
+      frames: version === 9 ? 160 : 260,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  {
+    name: "stopped-orphans",
+    swf: (abc) =>
+      clipsOf(
+        abc,
+        [
+          [1, null, [[]]],
+          [2, "Kid", [[named(1, 1, "part")], [], [], []]],
+          [3, "Actor", [[named(1, 1, "part")], []]],
+        ],
+        [[]],
+      ),
+    script: "StoppedOrphans",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos.
+    frames: 220,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `goto-passes-due-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, "Part", [[]]],
+            [
+              2,
+              "Kid",
+              [
+                [named(1, 1, "first"), named(2, 1, "second")],
+                [named(3, 1, "third")],
+                [],
+                [],
+                [w.remove(1)],
+                [w.remove(2)],
+                [],
+                [],
+              ],
+            ],
+            [3, null, [[], []]],
+            [4, "Actor", [[], []]],
+          ],
+          [[named(1, 3, "other")]],
+          version,
+        ),
+      script: "GotoPassesDue",
+      frames: version === 9 ? 900 : 1400,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  ...[10, 30].map(
+    (version): PlayerCase => ({
+      name: `own-script-again-${version}`,
+      swf: (abc) => clipsOf(abc, [[1, "Kid", [[], [], [], []]]], [[]], version),
+      script: "OwnScriptAgain",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos.
+      frames: 70,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `still-due-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, "Part", [[]]],
+            [
+              2,
+              "Kid",
+              [[named(1, 1, "part")], [named(2, 1, "second")], [], [], [w.remove(1)], [], [], []],
+            ],
+            [3, null, [[], []]],
+            [4, "Actor", [[], []]],
+          ],
+          [[named(1, 3, "other")]],
+          version,
+        ),
+      script: "StillDue",
+      frames: version === 9 ? 800 : 1300,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `random-scripts-${version}`,
+      swf: (abc) =>
+        clipsOf(
+          abc,
+          [
+            [1, "Part", [[]]],
+            [2, "Sub", [[], [], []]],
+            [
+              3,
+              "Kid",
+              [
+                [named(1, 1, "part"), named(2, 2, "sub")],
+                [],
+                [w.remove(1)],
+                [named(3, 2, "late")],
+                [w.remove(2)],
+              ],
+            ],
+          ],
+          [[]],
+          version,
+        ),
+      script: "RandomScripts",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos, which version 9 has none of.
+      frames: version === 9 ? 300 : 2500,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  {
+    name: "stopped-states",
+    swf: stoppedStates,
+    script: "StoppedStates",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos.
+    frames: 280,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
   {
     name: "goto-twice-9",
     swf: (abc) =>

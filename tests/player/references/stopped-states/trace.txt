@@ -1,0 +1,89 @@
+tick 3
+  one in its button's overState from 2
+    script of one in its button's overState on 3
+  to 3
+  one in its button's downState from 2
+    script of one in its button's downState on 3
+  to 3
+  one in its button's hitTestState from 2
+    script of one in its button's hitTestState on 3
+  to 3
+  one in a state of a state from 2
+    script of one in a state of a state on 3
+  to 3
+  one in a state of two, one listed from 2
+    script of one in a state of two, one listed on 3
+  to 3
+  one in a state of two from 2
+    script of one in a state of two on 3
+  to 3
+  one in a state of a symbol's from 2
+    script of one in a state of a symbol's on 3
+  to 3
+  one in a state of a state of a symbol's from 2
+    script of one in a state of a state of a symbol's on 3
+  to 3
+tick 140
+  one in its button's overState from 3
+    script of the last on the list
+    script of one in its button's overState on 4
+  to 4
+  one in its button's downState from 3
+    script of the last on the list
+    script of one in its button's downState on 4
+  to 4
+  one in its button's hitTestState from 3
+    script of the last on the list
+    script of one in its button's hitTestState on 4
+  to 4
+  one in a state of a state from 3
+    script of the last on the list
+    script of one in a state of a state on 4
+  to 4
+  one in a state of two, one listed from 3
+    script of one in a state of two, one listed on 4
+  to 4
+  one in a state of two from 3
+    script of the last on the list
+    script of one in a state of two on 4
+  to 4
+  one in a state of a symbol's from 3
+    script of the last on the list
+    script of one in a state of a symbol's on 4
+  to 4
+  one in a state of a state of a symbol's from 3
+    script of the last on the list
+    script of one in a state of a state of a symbol's on 4
+  to 4
+tick 141
+  one in its button's overState from 4
+    script of the last on the list
+    script of one in its button's overState on 1
+  to 1
+  one in its button's downState from 4
+    script of the last on the list
+    script of one in its button's downState on 1
+  to 1
+  one in its button's hitTestState from 4
+    script of the last on the list
+    script of one in its button's hitTestState on 1
+  to 1
+  one in a state of a state from 4
+    script of the last on the list
+    script of one in a state of a state on 1
+  to 1
+  one in a state of two, one listed from 4
+    script of one in a state of two, one listed on 1
+  to 1
+  one in a state of two from 4
+    script of the last on the list
+    script of one in a state of two on 1
+  to 1
+  one in a state of a symbol's from 4
+    script of the last on the list
+    script of one in a state of a symbol's on 1
+  to 1
+  one in a state of a state of a symbol's from 4
+    script of the last on the list
+    script of one in a state of a state of a symbol's on 1
+  to 1
