@@ -21,6 +21,8 @@ import {
   NO_WHOLE,
   NORMAL,
   RADIAL_FILL,
+  RECOLOURS,
+  RECOLOURS_CLOSE,
   SCREEN,
   SHADED,
   SMOOTH,
@@ -28,6 +30,7 @@ import {
   WHOLE_SMOOTH,
 } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
+import { holdsShape } from "../display/bitmap-edges.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { settleGradients } from "../display/collapsed-gradients.js";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
@@ -341,6 +344,7 @@ function walkDrawn(
     : view.stageQuality === "LOW"
       ? WHOLE_ALIASED
       : WHOLE_SMOOTH;
+  const recolours = filtering?.recolours && bitmap === null ? recolouredAs(view, o) : 0;
   let layerRow = -1;
   let layer = -1;
   let blendedFrom = 0;
@@ -445,6 +449,7 @@ function walkDrawn(
             filterMask,
             filterMaskPlace,
             wrapped,
+            recolours,
           )
         : null;
     if (output?.reused) {
@@ -1038,9 +1043,9 @@ function walkDrawn(
     );
     // Its bitmap of as many whole pixels as the object is wide may cut it, as on the stage by stage
     // pixels; by a picture's, where those are others, it would cut what the stage does not.
-    const solid =
-      fitted.solid && (view.picturing === 0 || view.filterUnits === 1 || fitted.padding > 0);
-    view.scene.padLayer(layer, fitted.padding, solid, fitted.cover, box);
+    const asShown = view.picturing === 0 || view.filterUnits === 1;
+    const solid = fitted.solid && (asShown || fitted.padding > 0);
+    view.scene.padLayer(layer, fitted.padding, solid, fitted.cover, box, recolours);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -1081,6 +1086,19 @@ function walkDrawn(
       pictures.within--;
     }
   }
+}
+
+/**
+ * How the layer of `o` covers it where its filters only colour it again (SceneList.recolours), in
+ * any blend mode. A picture of it, at other pixels than it is shown at, would be cut where
+ * the stage is not.
+ */
+function recolouredAs(view: RenderView, o: DisplayObject): number {
+  if (view.drawRoot !== null || (view.picturing !== 0 && view.filterUnits !== 1)) {
+    return 0;
+  }
+
+  return holdsShape(o) ? RECOLOURS : RECOLOURS_CLOSE;
 }
 
 /**

@@ -73,6 +73,11 @@ export interface FilterPlan {
    */
   solid: boolean;
   /**
+   * Whether they only colour the object again, as a tint does, and so
+   * neither pad it nor draw where nothing is (SceneList.recolours).
+   */
+  recolours: boolean;
+  /**
    * Whether they were planned for a draw into a bitmap, and whether a plan
    * for the stage would differ from one for a draw: the filters' rects
    * grow the object otherwise on the stage (filterGrowth's `onScreen`),
@@ -245,19 +250,22 @@ export function planFilters(
 
   const whole = planned.some((p) => p.kind === SHADER);
   const solid = planned.every((p) => p.padding === p.wanted && evenGrowth(p.kind, p.record));
-  // Past the rectangle the layer is cut to (filteredRect).
+  const recolours =
+    !drawing && planned.every((p) => p.kind === COLOR_MATRIX) && !needsBitmapEdges(records);
+  // Past the rectangle the layer is cut to (filteredRect), which where they recolour is the bitmap.
   // The solid and whole rectangles of whole stage pixels; the other one's to the target's pixel,
   // which the box reaches past by a part of a stage pixel where the target has several to one.
-  const right = whole
-    ? edges.whole[0] * pixel
-    : solid
-      ? edges.solid[0] * pixel
-      : edges.edge[0] * units;
-  const bottom = whole
-    ? edges.whole[1] * pixel
-    : solid
-      ? edges.solid[1] * pixel
-      : edges.edge[1] * units;
+  const past = [0, 1].map((axis) =>
+    recolours
+      ? 0
+      : whole
+        ? edges.whole[axis] * pixel
+        : solid
+          ? edges.solid[axis] * pixel
+          : edges.edge[axis] * units,
+  );
+  const [right, bottom] = past;
+  differsInDraws ||= recolours && (edges.solid[0] > 0 || edges.solid[1] > 0);
   const grown = [0, 0, right, bottom];
   const other = [0, 0, right, bottom];
   for (const p of planned) {
@@ -285,6 +293,7 @@ export function planFilters(
     wanted: planned.map((p) => p.wanted),
     whole,
     solid,
+    recolours,
     drawing,
     differsInDraws,
     edges,

@@ -355,8 +355,8 @@ void main(void) {
 }`;
 
 /**
- * A colour matrix over uBox, the object grown by the filters before it, as
- * pixels.zig's colorMatrix maps a bitmap of it, in the same whole numbers
+ * A colour matrix over uBox, the object grown by the filters before it, in
+ * the input's pixels, as pixels.zig's colorMatrix maps a bitmap of it, in the same whole numbers
  * (uMatrix, color-matrix.ts): the pixels of a row in fours from uBox's
  * left edge, the ones past the last four with their colour divided out to
  * whole bytes, the others keeping seven bits more where one of a pair is
@@ -371,7 +371,6 @@ export const MATRIX = `in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform highp vec4 uInputPixel;
-uniform highp vec4 uInputSize;
 uniform vec4 uBox;
 uniform ivec4 uMatrix[7];
 uniform vec4 uFloats[5];
@@ -387,12 +386,12 @@ float byFloats(vec4 c, vec4 by, float offset) {
   return v > 0.0 && v < 2147483648.0 ? min(v, 255.0) : 0.0;
 }
 void main(void) {
-  vec2 p = floor(vTextureCoord * uInputSize.xy) + 0.5;
+  vec2 p = floor(vTextureCoord * uInputPixel.xy) + 0.5;
   if (any(lessThan(p, uBox.xy)) || any(greaterThanEqual(p, uBox.zw))) {
     finalColor = vec4(0.0);
     return;
   }
-  vec2 at = (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw;
+  vec2 at = p * uInputPixel.zw;
   ivec4 b = bytesAt(at);
   int mode = uMatrix[6].x;
   if (mode == 2) {
@@ -403,7 +402,7 @@ void main(void) {
   bool single = mode == 1 || column >= (uMatrix[6].z & ~3);
   int other = b.a;
   if (!single) {
-    other = bytesAt(at + vec2((column & 1) == 0 ? uInputSize.z : -uInputSize.z, 0.0)).a;
+    other = bytesAt(at + vec2((column & 1) == 0 ? uInputPixel.z : -uInputPixel.z, 0.0)).a;
   }
   if ((b.a | other) == 0) {
     finalColor = vec4(uMatrix[5]) / 255.0;

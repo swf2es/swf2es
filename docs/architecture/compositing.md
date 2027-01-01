@@ -443,9 +443,23 @@ larger, and a convolution's matrix stays one of screen pixels, a 3 by 3
 reaching one of them at any zoom, so its effect is thinner the larger the
 stage. Run once a stage pixel, they showed blocks of one (the
 `enlarged-filters` case). The pixel a Shape's bitmap has past its right
-and bottom edges is one of the screen's too, which the gradient filters
-and the displacement map take so; a convolution's box, a colour matrix's
-and a `ShaderFilter`'s bitmap still take one of the stage's. Each chain keeps the units to a stage pixel
+and bottom edges is one of the screen's too, which the gradient filters,
+the displacement map and the colour matrix take so; a convolution's box
+and a `ShaderFilter`'s bitmap still take one of the stage's. A colour
+matrix that leaves clear pixels clear, as a tint does, is the one filter
+whose bitmap shows where it ends, as nothing pads it: it cuts the
+object. Flash Player 32's starts on the screen pixel an eighth past the
+object's left edge lies on, and is as wide as the object, rounded up, or
+as the object and 3/8 of a pixel where it is a Shape or holds one
+(`holdsShape`), in every blend mode. That fits some 1,600 squares of
+broken sizes at broken places, shown at 1 to 2.5 times their size: as
+Shapes, in Sprites, drawn by Sprites themselves and as Bitmaps
+(`SceneList.recolours`, `filteredRect`, the `filter-tint-places` case).
+Cut by stage pixels, a tinted object lost its last column and row on a
+display at 125 % or 150 %. Two things are left: a Bitmap at its own size
+between pixels, which Flash moves to whole ones
+before it filters it, and the edges of medium and low quality, which
+differ without a filter too. Each chain keeps the units to a stage pixel
 it was made for and is scaled again when they change, though its object
 was off the list then; its padding is the reach in those units. A blur
 drawn outside the object reaches as far as the bitmap adl draws it into
