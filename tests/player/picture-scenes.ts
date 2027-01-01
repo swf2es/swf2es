@@ -769,6 +769,37 @@ const { value, exception } = await withPage(
     return built;
   }, { frames: 60, over: 48, options: { checked: false } });
 
+  // A part shown on one view's stage, changed and given to another's that has drawn as many frames:
+  // beside one that is as it was.
+  for (const checked of [true, false]) {
+    scene("moved-view" + (checked ? "-checked" : ""), (view) => {
+      const keep = view.pictures !== null;
+      const other = make(keep, { checked });
+      const away = box();
+      const was = shape(FOUR);
+      const is = character([0xff00ff00, -12, -12, 24, 24]);
+      const inner = box(was);
+      const part = filtered(box(inner), glow());
+      put(away, at(part, 30, 30));
+      return stage((root) => {
+        put(root, at(filtered(box(box(shape(FOUR))), glow()), 90, 40));
+        return (f) => {
+          at(was, f % 2, 0);
+          other.render(away);
+          if (f === 40) {
+            inner.removeChild(was);
+            put(inner, shape(is));
+            away.removeChild(part);
+            put(root, part);
+          }
+          if (f === 59) {
+            other.destroy();
+          }
+        };
+      })(view);
+    }, { frames: 60, options: { checked }, told: some });
+  }
+
   // Drawn again at the display's resolution, a bitmap in a part too.
   scene("display-bitmap", stage((root, view) => {
     const s = new BitmapStore(50, 50, true, 0);

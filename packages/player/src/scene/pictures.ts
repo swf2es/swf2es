@@ -142,6 +142,12 @@ const MADE = 0;
 const ORIGIN = 4;
 const SHOWN = 6;
 
+/**
+ * The walks of all views that keep pictures, each its own number. Two views' frames may count alike,
+ * and a part given from one's stage to the other's would be taken to have been read there already.
+ */
+let walks = 0;
+
 export class Pictures {
   private readonly buckets: (Picture | null)[] = new Array(BUCKETS).fill(null);
   private readonly pages: PicturePages;
@@ -156,6 +162,9 @@ export class Pictures {
   private unused: Picture[] = [];
   private unusedAt = -1;
   private generation = -1;
+  /** This frame's walk, and the one before. */
+  private walk = 0;
+  private walkBefore = 0;
   /** Whether another view walked the list since, clearing flags its numbers follow (Inside.at). */
   private anew = false;
   /** What pictures may be drawn for yet: see MAKE_COST. */
@@ -202,6 +211,8 @@ export class Pictures {
     this.shown = 0;
     this.asked = 0;
     this.waiting.length = 0;
+    this.walkBefore = this.walk;
+    this.walk = ++walks;
     this.anew = this.generation !== this.view.keptGeneration;
     if (this.anew) {
       this.generation = this.view.keptGeneration;
@@ -218,7 +229,7 @@ export class Pictures {
     const { view, key } = this;
     const frame = view.frames;
     const kept = o.inside as Inside | null;
-    const n = insideOf(o, frame, kept !== null && this.known(kept));
+    const n = insideOf(o, this.walk, kept !== null && this.known(kept));
     const holds = n.holds | beyond(o) | keyOf(n, o.filters, key);
     if ((holds & UNTOLD) !== 0 || (view.displayBitmaps !== null && followed(view, o))) {
       return null;
@@ -373,7 +384,7 @@ export class Pictures {
 
     n.stood = n.stoodAt === frame - 1 ? n.stood + 1 : 0;
     n.stoodAt = frame;
-    if (n.stood < PLAIN_FRAMES || insideOf(o, frame, this.known(n)).leaves < PLAIN_LEAVES) {
+    if (n.stood < PLAIN_FRAMES || insideOf(o, this.walk, this.known(n)).leaves < PLAIN_LEAVES) {
       return null;
     }
 
@@ -382,7 +393,7 @@ export class Pictures {
 
   /** Whether the flags tell all that changed in what `n` is of since it was made. */
   private known(n: Inside): boolean {
-    return n.at === this.view.frames - 1 && !this.anew;
+    return n.at === this.walkBefore && !this.anew;
   }
 
   /** Whether a key was seen before, noted as seen now, and how many frames ago, into `asked`. */

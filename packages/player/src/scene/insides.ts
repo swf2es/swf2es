@@ -46,7 +46,7 @@ export class Inside {
   a = 0;
   b = 0;
   holds = 0;
-  /** The frame it was last known right in; -1 where its flags may have been cleared unseen. */
+  /** The walk it was last known right in (Pictures.begin); -1 where its flags may have been cleared unseen. */
   at = -1;
   /** The last change seen of what it draws itself, where that is known by its object alone (changes). */
   version = 0;
@@ -399,22 +399,22 @@ function drawn(o: DisplayObject, n: Inside): number {
 }
 
 /**
- * The number of what is in `o` as of `frame`, the frame being drawn. `known` says that every object
- * above it up to one looked at last frame was then too, so that the flags tell all that changed.
+ * The number of what is in `o` as of `walk`, the one being made. `known` says that every object
+ * above it up to one looked at in the walk before was then too, so that the flags tell all that changed.
  */
-export function insideOf(o: DisplayObject, frame: number, known: boolean): Inside {
+export function insideOf(o: DisplayObject, walk: number, known: boolean): Inside {
   let n = o.inside as Inside | null;
   if (n === null) {
     n = new Inside();
     o.inside = n;
     known = false;
-  } else if (n.at === frame) {
+  } else if (n.at === walk) {
     return n;
   } else if (n.at < 0) {
     known = false;
   }
 
-  n.at = frame;
+  n.at = walk;
   const children = o instanceof Container ? o : null;
   if (known && (o.dirty & ~TRANSFORM) === 0 && !children?.descendantsDirty) {
     return n;
@@ -442,7 +442,7 @@ export function insideOf(o: DisplayObject, frame: number, known: boolean): Insid
         continue;
       }
 
-      const c = insideOf(child, frame, each);
+      const c = insideOf(child, walk, each);
       holds |= c.holds | beyond(child);
       leaves += c.leaves;
       if (child.clipDepth > 0 && (c.holds & HIDES) !== 0) {
