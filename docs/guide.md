@@ -205,10 +205,57 @@ first player loads:
 
 ### Serve the modules
 
-The packages are ES modules, so serve them with a bundler or an import map
+The packages are ES modules, so serve them with a [bundler](#use-a-bundler) or an import map
 for `@swf2es/*` (`tests/player/serve.ts` has one), the renderer's
 `@swf2es/player/scene`, `@swf2es/render/cpu`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
 and `@swf2es/context3d/device` among them.
+
+### Use a bundler
+
+webpack 5, Rspack and Vite, both its build and its dev server, take the
+package as it is:
+
+```js
+import "@swf2es/web"; // defines <swf2es-player>
+```
+
+`codegen.wasm` and the Web Workers' scripts become files of the build that
+the player finds by itself. The page loads the workers' only for a SWF that
+needs them. A production build may say that a file is over its size limit:
+ActionScript's libraries are in it.
+
+Workers that share memory need a cross-origin isolated page
+([Workers](#workers)). Vite's dev server sends the two headers with:
+
+```js title="vite.config.js"
+export default {
+  server: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "credentialless",
+    },
+  },
+};
+```
+
+A browser starts a worker only on a script of the page's own origin. If
+the build's files are served from another, as with webpack's
+`output.publicPath` or Vite's `base` set to a CDN, give the workers'
+scripts by URL, such as the browser build's of the same version as the
+package. The player can start those from any origin:
+
+```js
+import { configure } from "@swf2es/web";
+
+configure({
+  workerUrl: "https://unpkg.com/swf2es@0.1.79/dist/worker.js",
+  jpegXrWorkerUrl: "https://unpkg.com/swf2es@0.1.79/dist/jpegxr-worker.js",
+});
+```
+
+A bundler that does not follow `new URL("…", import.meta.url)` needs those
+two and `codegen`, the URL of a copy of
+`node_modules/@swf2es/codegen/dist/codegen.wasm`.
 
 ### Compiled module cache
 
@@ -973,7 +1020,8 @@ map, from wherever the package is served (a CDN's needs CORS, and under a
 Content-Security-Policy, `worker-src` with the CDN's origin and `blob:`:
 the worker starts on a `blob:` script of the page's that imports the
 script, and a module worker's imports are held to `worker-src` too);
-`configure({ workerUrl })` names another script, such as a bundler's.
+a [bundler](#use-a-bundler) makes a file of its own of it, and
+`configure({ workerUrl })` names another script.
 Sharing memory between workers (a shareable ByteArray, Mutex, Condition)
 needs a cross-origin isolated page: serve it with
 `Cross-Origin-Opener-Policy: same-origin` and
@@ -989,8 +1037,8 @@ plays on, two at most in a page, started with the first such image and gone
 ten seconds after the last. The image comes in the frame after it is
 decoded, as in Flash under `ImageDecodingPolicy.ON_LOAD`. The worker's script
 is found and started as a Flash Worker's is, so the same import map and
-`worker-src` allow both; `configure({ jpegXrWorkerUrl })` names another
-script, such as a bundler's.
+`worker-src` allow both, and a bundler makes a file of its own of it too;
+`configure({ jpegXrWorkerUrl })` names another script.
 
 Where the worker does not start, the images still load: the page's own thread
 decodes them, the SWF waiting meanwhile, and the console says so.

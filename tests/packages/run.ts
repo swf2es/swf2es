@@ -9,7 +9,8 @@
 // ships. The browser build, swf2es, has the
 // files a CDN serves, and installs alone with nothing else. The desktop
 // app's tarball is checked too, but not installed: it needs Electron, which
-// is not theirs to give. Run after `pnpm build`; it builds nothing.
+// is not theirs to give. Last, a page that imports @swf2es/web plays in the
+// bundlers (bundlers.ts). Run after `pnpm build`; it builds nothing of ours.
 //
 //   node tests/packages/run.ts
 import assert from "node:assert/strict";
@@ -32,6 +33,7 @@ import { promisify } from "node:util";
 import { PUBLIC_PACKAGES, spdx } from "../../tools/notices.ts";
 import * as w from "../swf-writer.ts";
 import { abc, tables, u30 } from "../unit/codegen/abc-builder.ts";
+import { bundlerTests } from "./bundlers.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -286,35 +288,43 @@ test("the installed player and the browser build say the version they were packe
   assert.match(menus[0], whole);
 });
 
-test("every source map of the installed packages finds its sources", () => {
-  const missing: string[] = [];
+/** The source maps under `dir`: how many, and each file that names one, or a source, that is not there. */
+function sourceMaps(dir: string): { maps: number; dangling: string[] } {
+  const dangling: string[] = [];
   let maps = 0;
-  for (const p of packed) {
-    const dir = installed(p.name);
-    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-      if (!file.endsWith(".map")) {
-        continue;
+  for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    const at = dirname(join(dir, file));
+    if (/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) {
+      const named = /^\/\/# sourceMappingURL=(\S+)/m.exec(
+        readFileSync(join(dir, file), "utf8"),
+      )?.[1];
+      if (named && !existsSync(join(at, named))) {
+        dangling.push(`${file}: ${named}`);
       }
-
+    } else if (file.endsWith(".map")) {
       maps++;
       const map = JSON.parse(readFileSync(join(dir, file), "utf8"));
       for (const [i, source] of (map.sources as string[]).entries()) {
-        const path = resolve(dirname(join(dir, file)), map.sourceRoot ?? "", source);
         // The browser build's maps hold their sources, the modules it bundled.
-        if (typeof map.sourcesContent?.[i] === "string") {
-          continue;
-        }
-
-        // native leaves out its binaries' base64, which dist holds again.
-        if (!existsSync(path) && !(p.name === "native" && path.endsWith("/binary.ts"))) {
-          missing.push(`${p.pkg.name}/${file}: ${source}`);
+        const held = typeof map.sourcesContent?.[i] === "string";
+        if (!held && !existsSync(resolve(at, map.sourceRoot ?? "", source))) {
+          dangling.push(`${file}: ${source}`);
         }
       }
     }
   }
 
-  assert.deepEqual(missing.slice(0, 10), []);
-  assert.ok(maps > 0);
+  return { maps, dangling };
+}
+
+// A bundler that reads dependencies' source maps, as webpack's source-map-loader, warns of each.
+test("no file of the installed packages names a source map, nor a map a source, that is not there", () => {
+  const found = packed.map((p) => ({ name: p.pkg.name, ...sourceMaps(installed(p.name)) }));
+  assert.deepEqual(
+    found.flatMap(({ name, dangling }) => dangling.map((line) => `${name}/${line}`)),
+    [],
+  );
+  assert.ok(found.some(({ maps }) => maps > 0));
 });
 
 test("the scripts of the web's workers are packed with all they import", () => {
@@ -472,3 +482,5 @@ test("swf2es has the files a CDN serves, and installs alone with nothing else", 
   const modules = readdirSync(join(alone, "node_modules")).filter((n) => !n.startsWith("."));
   assert.deepEqual(modules, ["swf2es"]);
 });
+
+bundlerTests(project, helloSwf);

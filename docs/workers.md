@@ -178,7 +178,10 @@ map, so `webWorkerHost`'s default script is the package's `dist/thread/`,
 which `build-thread.ts` writes after tsc: `web-worker.js` and every
 module it imports, from the packages under it too, with their bare
 specifiers made relative paths inside the tree, which therefore loads
-wherever the package is served. A script from another origin, as a
+wherever the package is served. webpack, Rspack and Vite bundle that
+script with what it imports, as `start-worker.ts`'s `ownScript` has it
+written in the one form they look for (`tests/packages/bundlers.ts` plays
+a page of each). A script from another origin, as a
 CDN's, which a browser refuses to start a worker on, starts through a
 `blob:` script of the page's that imports it (see
 [The embeddings](#the-embeddings)). The player tests' page still gives
@@ -193,8 +196,8 @@ without a worker host has `Worker.isSupported` false, and
 had workers on: `configure({ workers: false })` turns them off for the
 page, and an element's `workers` attribute, `"false"` or `"true"`, for
 its own SWFs over the configuration (docs/architecture/web.md, "Workers
-in the page"). `configure({ workerUrl })` names another script, a
-bundler's. A player's host starts Web Workers ahead only for a SWF
+in the page"). `configure({ workerUrl })` names another script. A
+player's host starts Web Workers ahead only for a SWF
 whose ABCs name `WorkerDomain`, which may block on one at once, and the
 element awaits them, ten seconds at most, before the SWF's first frame;
 other SWFs start none until they ask. The page's workers started ahead go ten seconds

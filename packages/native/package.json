@@ -63,6 +63,7 @@
   "files": [
     "dist",
     "!dist/**/.tsbuildinfo",
+    "!dist/**/binary.*.map",
     "src/**/*.ts",
     "!src/**/binary.ts",
     "LICENSE.third-party"

@@ -179,7 +179,9 @@ Wasm scratch, including for context restoration.
 `libraries`, the URLs of a builtin.abc and a playerglobal.abc to load in
 place of those swf2es ships (`builtinLibrary` and `playerglobalLibrary`),
 either optional; `codegen`, codegen.wasm's URL, by
-default what the import map gives `@swf2es/codegen/codegen.wasm`;
+default what the import map gives `@swf2es/codegen/codegen.wasm` or, in a
+bundle, which has no import map, the bundler's copy of it, which
+`@swf2es/codegen/url` has it make;
 `socketProxy`, a function from a socket's host and port to a WebSocket
 relay's URL or a list of them as Ruffle's, a socket without one refused
 with #2031; `secureSocketProxy`, the same for SecureSocket, its relays the
@@ -453,8 +455,9 @@ packages under it, with each bare specifier made a relative path inside
 the tree. The tree resolves wherever the package is served, under a
 page's import map, from a CDN or from the desktop app as it serves the
 packages, at the cost of its 3.9 MB loaded again by
-the workers; `webWorkerHost` finds it beside its own module.
-`workerUrl` names another script, a bundler's. A browser starts a
+the workers; `webWorkerHost` finds it beside its own module, and webpack,
+Rspack and Vite find it there too and bundle it.
+`workerUrl` names another script. A browser starts a
 worker only on a script of the page's origin, so one from another origin
 starts through a `blob:` script of the page's that imports it, and hands
 it what was posted meanwhile. So does every script for a page in a

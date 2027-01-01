@@ -26,7 +26,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./codegen.wasm": "./dist/codegen.wasm"
+    "./codegen.wasm": "./dist/codegen.wasm",
+    "./url": {
+      "types": "./dist/url.d.ts",
+      "default": "./dist/url.js"
+    }
   },
   "files": [
     "dist",
