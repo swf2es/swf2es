@@ -20,7 +20,7 @@
 import type { WorkerHost } from "@swf2es/player";
 import type { RasterThreadHost } from "@swf2es/player/cpu";
 import type { ThreadStart } from "@swf2es/player/worker";
-import { startWorker } from "./start-worker.js";
+import { ownScript, scriptAt, type WorkerScript } from "./start-worker.js";
 
 export { type WebJpegXrOptions, webJpegXrDecode } from "./jpegxr.js";
 
@@ -31,10 +31,10 @@ export interface WebWorkerHostOptions {
    * The worker script: by default this package's dist/thread/, which
    * holds web-worker.js and the modules it imports with their bare
    * specifiers made relative (build-thread.ts), so that it loads wherever
-   * the package is served, as a worker sees no import map. One from
-   * another origin, as a CDN's, starts through a module of the page's own
-   * that imports it, which a Content-Security-Policy must allow as a
-   * worker's `blob:` source.
+   * the package is served, as a worker sees no import map; in a bundle, the
+   * file the bundler made of it. One from another origin, as a CDN's,
+   * starts through a module of the page's own that imports it, which a
+   * Content-Security-Policy must allow as a worker's `blob:` source.
    */
   url?: string | URL;
   /**
@@ -77,7 +77,7 @@ interface Spare {
  */
 const STOPPED_GRACE = 8000;
 
-/** The workers started ahead, by script URL. */
+/** The workers started ahead, by their script's key. */
 const pools = new Map<string, Spare[]>();
 
 /** How many hosts not yet released use each pool, and the timer that lets an unused one go. */
@@ -86,8 +86,7 @@ const users = new Map<string, { count: number; idle: ReturnType<typeof setTimeou
 /** How long a pool no player uses keeps its workers, for the next player a page makes. */
 const IDLE = 10_000;
 
-function use(url: string | URL): void {
-  const key = String(url);
+function use({ key }: WorkerScript): void {
   const u = users.get(key) ?? { count: 0, idle: null };
   if (u.idle !== null) {
     clearTimeout(u.idle);
@@ -98,8 +97,7 @@ function use(url: string | URL): void {
   users.set(key, u);
 }
 
-function release(url: string | URL): void {
-  const key = String(url);
+function release({ key }: WorkerScript): void {
   const u = users.get(key);
   if (!u || --u.count > 0) {
     return;
@@ -116,26 +114,25 @@ function release(url: string | URL): void {
   }, IDLE);
 }
 
-function spawn(url: string | URL): Worker {
-  const worker = startWorker(url);
+function spawn(script: WorkerScript): Worker {
+  const worker = script.start();
   // Answered with "ready" once the page's messages reach the worker.
   worker.postMessage({ type: "ping" });
   return worker;
 }
 
-/** Keep `count` workers started ahead for `url`; where the page cannot start one, fewer. */
-function fill(url: string | URL, count: number): Spare[] {
-  const key = String(url);
-  let pool = pools.get(key);
+/** Keep `count` workers started ahead on `script`; where the page cannot start one, fewer. */
+function fill(script: WorkerScript, count: number): Spare[] {
+  let pool = pools.get(script.key);
   if (!pool) {
     pool = [];
-    pools.set(key, pool);
+    pools.set(script.key, pool);
   }
 
   while (pool.length < count) {
     let worker: Worker;
     try {
-      worker = spawn(url);
+      worker = spawn(script);
     } catch {
       // A policy that forbids the script: start() reports it.
       break;
@@ -182,28 +179,34 @@ function take(pool: Spare[]): Spare | undefined {
   return pool.splice(at, 1)[0];
 }
 
+const WORKER = ownScript(
+  "./thread/player-hosts/web-worker.js",
+  () =>
+    new Worker(new URL("./thread/player-hosts/web-worker.js", import.meta.url), { type: "module" }),
+);
+
 /** Background workers on module Web Workers. */
 export function webWorkerHost(options: WebWorkerHostOptions): WebWorkerHost {
-  const url = options.url ?? new URL("./thread/player-hosts/web-worker.js", import.meta.url);
+  const script = options.url === undefined ? WORKER : scriptAt(options.url);
   const cores = (globalThis as { navigator?: { hardwareConcurrency?: number } }).navigator
     ?.hardwareConcurrency;
   const spares = options.spares ?? Math.min(4, Math.max(2, cores ?? 2));
-  use(url);
-  const pool = fill(url, spares);
+  use(script);
+  const pool = fill(script, spares);
   let released = false;
   return {
     ready: Promise.all(pool.map((s) => s.settled)).then(() => {}),
     release() {
       if (!released) {
         released = true;
-        release(url);
+        release(script);
       }
     },
     start(init, receive, failed) {
-      const spare = take(fill(url, spares));
-      const worker = spare?.worker ?? spawn(url);
+      const spare = take(fill(script, spares));
+      const worker = spare?.worker ?? spawn(script);
       // One in its place, loaded once the page's thread is free.
-      fill(url, spares);
+      fill(script, spares);
       // Taken before it loaded, it still settles the ready of the host that started it ahead.
       worker.onmessage = (event) => {
         // A worker taken before it loaded says so first.
@@ -246,6 +249,14 @@ export interface WebRasterThreadsOptions {
   minSamples?: number;
 }
 
+const RASTER_THREAD = ownScript(
+  "./thread/player-hosts/web-raster-thread.js",
+  () =>
+    new Worker(new URL("./thread/player-hosts/web-raster-thread.js", import.meta.url), {
+      type: "module",
+    }),
+);
+
 /**
  * Module Web Workers the CPU drawer draws a large draw's bands on, besides
  * the page's thread (cpuDrawer's `threads`). They share memory with it,
@@ -253,7 +264,7 @@ export interface WebRasterThreadsOptions {
  * starts, and the drawer draws on the page's thread alone, the same pixels.
  */
 export function webRasterThreads(options: WebRasterThreadsOptions = {}): RasterThreadHost {
-  const url = options.url ?? new URL("./thread/player-hosts/web-raster-thread.js", import.meta.url);
+  const script = options.url === undefined ? RASTER_THREAD : scriptAt(options.url);
   const cores = (globalThis as { navigator?: { hardwareConcurrency?: number } }).navigator
     ?.hardwareConcurrency;
   const threads = options.threads ?? Math.min(Math.max((cores ?? 1) - 1, 0), RASTER_THREADS);
@@ -261,7 +272,7 @@ export function webRasterThreads(options: WebRasterThreadsOptions = {}): RasterT
     threads,
     minSamples: options.minSamples,
     start(receive, failed) {
-      const worker = startWorker(url);
+      const worker = script.start();
       worker.onmessage = (event) => receive(event.data);
       worker.onerror = (event) => {
         event.preventDefault();

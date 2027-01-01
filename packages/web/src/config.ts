@@ -197,8 +197,10 @@ export interface Configuration {
    * The Web Workers' script: by default @swf2es/player-hosts'
    * dist/thread/player-hosts/web-worker.js beside the module the page
    * loaded @swf2es/player-hosts/workers from, which resolves its imports
-   * without the page's import map. One of another origin, as a CDN's,
-   * starts through a `blob:` module that imports it.
+   * without the page's import map, or the file a bundler made of it. One of
+   * another origin, as a CDN's, starts through a `blob:` module that
+   * imports it; a bundler's file cannot, so a page whose bundle is on
+   * another origin gives one here.
    */
   workerUrl?: string | URL;
   /**

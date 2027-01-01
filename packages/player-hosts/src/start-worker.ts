@@ -1,5 +1,48 @@
 // A module Web Worker started on a script of any origin, for the hosts whose
-// threads are Web Workers (workers.ts, jpegxr.ts).
+// threads are Web Workers (workers.ts, jpegxr.ts): one a page names, or this
+// package's own, which a bundler bundles and a page without one gets as it is.
+
+/** A script Web Workers run. */
+export interface WorkerScript {
+  /** What tells it from others: its URL, or this package's path of its own. */
+  key: string;
+  start(): Worker;
+}
+
+/** The script at a URL a page gives. */
+export function scriptAt(url: string | URL): WorkerScript {
+  return { key: String(url), start: () => startWorker(url) };
+}
+
+/**
+ * This package's script at `path` from here. `start` starts a worker on it
+ * in one expression, `new Worker(new URL("…", import.meta.url), { type:
+ * "module" })`, the one form in which webpack, Rspack and Vite find a
+ * worker's script and bundle it with what it imports: of the URL alone they
+ * make a copy of that one file, whose imports are then not there. Where this
+ * module itself came from another origin, as the packages do from a CDN, the
+ * browser refuses that, and the script starts by its URL.
+ */
+export function ownScript(path: string, start: () => Worker): WorkerScript {
+  return {
+    key: path,
+    start() {
+      // Undefined in webpack's and Rspack's bundles, which warn of a call on import.meta. Not
+      // import.meta.url, which they make the path this file had on the machine that bundled it.
+      const resolve = import.meta.resolve;
+      const url = resolve?.(path);
+      return url === undefined || isOwn(url) ? start() : startWorker(url);
+    },
+  };
+}
+
+/** Whether `href` is of the page's own origin, which a page in a sandboxed frame has none of. */
+function isOwn(href: string): boolean {
+  const { origin } = globalThis;
+  return (
+    origin !== "null" && [`${origin}/`, `blob:${origin}/`].some((start) => href.startsWith(start))
+  );
+}
 
 /** The page's own scripts that import a worker script from another origin, by its URL. */
 const importers = new Map<string, string>();
@@ -14,11 +57,9 @@ const importers = new Map<string, string>();
  */
 export function startWorker(url: string | URL): Worker {
   const { href } = new URL(url, globalThis.location?.href);
-  const { origin } = globalThis;
   // Asked rather than tried: Firefox does not throw for another origin's, and fails later as for
   // a script that is not there.
-  const own = [`${origin}/`, `blob:${origin}/`].some((start) => href.startsWith(start));
-  if (own && origin !== "null") {
+  if (isOwn(href)) {
     return new Worker(href, { type: "module" });
   }
 

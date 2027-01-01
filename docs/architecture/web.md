@@ -455,8 +455,9 @@ packages under it, with each bare specifier made a relative path inside
 the tree. The tree resolves wherever the package is served, under a
 page's import map, from a CDN or from the desktop app as it serves the
 packages, at the cost of its 3.9 MB loaded again by
-the workers; `webWorkerHost` finds it beside its own module.
-`workerUrl` names another script, a bundler's. A browser starts a
+the workers; `webWorkerHost` finds it beside its own module, and webpack,
+Rspack and Vite find it there too and bundle it.
+`workerUrl` names another script. A browser starts a
 worker only on a script of the page's origin, so one from another origin
 starts through a `blob:` script of the page's that imports it, and hands
 it what was posted meanwhile. So does every script for a page in a

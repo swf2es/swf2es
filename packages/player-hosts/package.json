@@ -23,6 +23,11 @@
     "./dist/capture-worklet.js",
     "./dist/node-raster-thread.js",
     "./dist/node-worker.js",
+    "./dist/thread/codegen/**/*.js",
+    "./dist/thread/player/**/*.js",
+    "./dist/thread/player-hosts/**/*.js",
+    "./dist/thread/render/**/*.js",
+    "./dist/thread/runtime/**/*.js",
     "./dist/web-jpegxr-thread.js",
     "./dist/web-raster-thread.js",
     "./dist/web-worker.js"

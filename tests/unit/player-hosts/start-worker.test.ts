@@ -1,11 +1,12 @@
 // How a page starts a worker script of its own origin and of another's (start-worker.ts); that
-// the browsers run what it starts is in tests/web/cdn.ts.
+// the browsers run what it starts is in tests/web/cdn.ts, and that bundlers find the package's own
+// scripts in tests/packages/bundlers.ts.
 import assert from "node:assert/strict";
 import { resolveObjectURL } from "node:buffer";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { compileFunction, constants } from "node:vm";
-import { startWorker } from "../../../packages/player-hosts/dist/start-worker.js";
+import { ownScript, startWorker } from "../../../packages/player-hosts/dist/start-worker.js";
 
 interface Made {
   url: string;
@@ -61,6 +62,28 @@ test("one of another origin, or for a page of none, is imported by a script of t
     // One for each script, however many workers start on it.
     assert.deepEqual(start(url, page, origin), first);
   }
+});
+
+test("the package's own script starts as written, but by its URL where it is of another origin", async () => {
+  const path = "./thread/player-hosts/web-worker.js";
+  const script = ownScript(path, () => {
+    made = { url: "as written", type: "module" };
+    return {} as Worker;
+  });
+  const at = new URL("../../../packages/player-hosts/dist/", import.meta.url);
+
+  // The tests' own modules are of this origin, as a page's served beside it are of the page's.
+  Object.assign(globalThis, { location: at, origin: "file://" });
+  script.start();
+  assert.deepEqual(made, { url: "as written", type: "module" });
+
+  Object.assign(globalThis, {
+    location: { href: "https://page.test/" },
+    origin: "https://page.test",
+  });
+  script.start();
+  const source = await (resolveObjectURL(made.url) as Blob).text();
+  assert.ok(source.includes(`import("${new URL(path, at)}")`), source);
 });
 
 test("a module gets what was posted while it loaded, once and in order", async () => {
