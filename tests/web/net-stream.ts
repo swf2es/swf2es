@@ -4,16 +4,19 @@
 // sound back until a click, played on without it, the sound then heard at
 // its place. So in AS3, and played to its end in ActionScript 2; in Flash's
 // own codecs, and in H.264 and AAC, which the browser decodes, in an FLV and
-// in MP4s with their index first and last; with a page that has no
-// WebCodecs, and the colours it makes of H.264.
+// in MP4s with their index first and last, and one whose frames come a while
+// after its index; with a page that has no WebCodecs, and the colours it makes
+// of H.264.
 //
 //   node tests/web/net-stream.ts
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { flashAssembler, script } from "../avm1-script.ts";
 import { flv, flvTag } from "../flv-writer.ts";
-import { aacTags, h264Tags, type Yuv } from "../h264-writer.ts";
+import { aacTags, greyOf, h264Tags, type Yuv } from "../h264-writer.ts";
 import { mp4, soundTrack, videoTrack } from "../mp4-writer.ts";
 import { bare } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
@@ -100,7 +103,7 @@ const as2 = w.swf({
            shown.draw(_root);
            trace("frame " + stream.time + " " + (shown.getPixel(8, 8) & 255));
          };
-         stream.play("/streams/" + _root.file);`,
+         stream.play(_root.file);`,
         8,
       )(flashAssembler())
         .end()
@@ -266,6 +269,12 @@ const codes = [
   "Play.Stop",
   "Buffer.Empty",
 ];
+/** ActionScript 2 is told of the end's flush too; an MP4's index told the pictures' size before. */
+const toldOf = (file: string, avm1: boolean): string[] =>
+  codes.flatMap((code) => {
+    const known = file.endsWith(".mp4") && code === "Video.DimensionChange";
+    return known ? [] : avm1 && code === "Buffer.Flush" ? [code, code] : [code];
+  });
 for (const [name, swf, file] of [
   ["AS3", as3, "step.flv"],
   ["ActionScript 2", as2, "step.flv"],
@@ -275,18 +284,13 @@ for (const [name, swf, file] of [
   ["ActionScript 2", as2, "last.mp4"],
 ] as const) {
   const run = await playing("no-user-gesture-required", async (evaluate) => {
-    await answer(evaluate, start(swf, file));
+    await answer(evaluate, start(swf, `/streams/${file}`));
     return until(evaluate, "the stream's end", ended);
   });
   const stopped = run.statuses.findIndex(([code]) => code === "Play.Stop");
-  // ActionScript 2 is told of the end's flush too; an MP4's index told the pictures' size before.
   assert.deepEqual(
     run.statuses.map(([code]) => code),
-    codes.flatMap((code) => {
-      const flush = swf === as2 && code === "Buffer.Flush";
-      const known = file.endsWith(".mp4") && code === "Video.DimensionChange";
-      return known ? [] : flush ? [code, code] : [code];
-    }),
+    toldOf(file, swf === as2),
   );
   assert.deepEqual([run.events, run.said], [[], []]);
   inStep(run);
@@ -296,8 +300,53 @@ for (const [name, swf, file] of [
   console.log(`ok NetStream: ${name} plays ${file} to its end, time and pictures as it is heard`);
 }
 
+// An MP4 as a slow server sends it: its index, and a while later a key frame of half a megabyte
+// and the rest. In a page as busy as this all of it is there before the stream is looked at.
+const large = { width: 640, height: 480 };
+const sent = mp4([
+  videoTrack(
+    h264Tags({
+      ...{ ...large, count: LENGTH / PICTURE, frame: PICTURE },
+      // Of the other pictures only the middle, which the script looks at.
+      paint: (n, column, row) =>
+        n % 10 === 0 || (Math.abs(column - 20) < 4 && Math.abs(row - 15) < 4) ? greyOf(n) : null,
+    }),
+    large,
+  ),
+  soundTrack(aacTags(aac), { rate: 22050 }),
+]);
+const index = Buffer.from(sent).indexOf("mdat") + 4;
+const server = createServer((_, response) => {
+  response.writeHead(200, {
+    "content-type": "video/mp4",
+    "content-length": sent.length,
+    "access-control-allow-origin": "*",
+  });
+  response.write(sent.subarray(0, index));
+  setTimeout(() => response.end(sent.subarray(index)), 120);
+});
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const { port } = server.address() as AddressInfo;
+const late = await playing("no-user-gesture-required", async (evaluate) => {
+  await answer(
+    evaluate,
+    `const next = requestAnimationFrame.bind(globalThis);
+     globalThis.requestAnimationFrame = (run) => setTimeout(next, 200, run);`,
+  );
+  await answer(evaluate, start(as2, `http://127.0.0.1:${port}/large.mp4`));
+  return until(evaluate, "the end of a file whose frames come late", ended);
+});
+server.close();
+assert.deepEqual(
+  late.statuses.map(([code]) => code),
+  toldOf("large.mp4", true),
+);
+assert.deepEqual(late.said, []);
+inStep(late);
+console.log("ok NetStream: an MP4 plays whose frames come a while after its index");
+
 const held = await playing("document-user-activation-required", async (evaluate, send) => {
-  const [left, top] = await answer<[number, number]>(evaluate, start(as3, "step.flv"));
+  const [left, top] = await answer<[number, number]>(evaluate, start(as3, "/streams/step.flv"));
   const blocked = await until(evaluate, "the sound held", (r) =>
     r.frames.some(([, time]) => time > 1.2),
   );
@@ -322,7 +371,7 @@ console.log("ok NetStream: sound the browser holds joins at its place once a cli
 const WEBCODECS = ["VideoDecoder", "EncodedVideoChunk", "AudioDecoder", "EncodedAudioChunk"];
 for (const file of ["step", "h264"]) {
   const run = await playing("no-user-gesture-required", async (evaluate) => {
-    await answer(evaluate, start(as3, `${file}.flv`, WEBCODECS));
+    await answer(evaluate, start(as3, `/streams/${file}.flv`, WEBCODECS));
     return until(evaluate, "the stream's end", ended);
   });
   if (file === "step") {

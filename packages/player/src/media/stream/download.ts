@@ -35,7 +35,7 @@ export class Download {
   private failed = false;
   private readonly aborting = new AbortController();
 
-  /** `came` hears of each piece, once the feed has it. */
+  /** `came` hears of each piece and of the end, once the feed has it. */
   constructor(
     readonly url: string,
     private readonly came: () => void,
@@ -160,6 +160,7 @@ export class Download {
       }
 
       this.feed?.finish(broken);
+      this.came();
     }
   }
 }

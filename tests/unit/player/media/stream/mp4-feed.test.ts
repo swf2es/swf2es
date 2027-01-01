@@ -14,7 +14,7 @@ import {
   XMP,
 } from "../../../../mp4-writer.ts";
 import { LateCodecs, setupOf } from "./late-codecs.ts";
-import { type Answer, Stage } from "./stage.ts";
+import { type Answer, Stage, settled } from "./stage.ts";
 
 // What Flash Player 32 does with the same kinds of MP4 files (measured with its projector), where
 // that is not what it does with an FLV. The orders are its; the times are told by this stage's
@@ -45,8 +45,13 @@ const stageOf = (kit: LateCodecs | null = new LateCodecs(), live = false) =>
   new Stage({ codecs: kit?.codecs ?? null, live });
 
 /** A stage that plays a file of `tracks`, all of it at hand. */
-async function playing(tracks: Track[], layout?: Layout, stage = stageOf()): Promise<Stage> {
-  await stage.play(mp4(tracks, layout));
+async function playing(
+  tracks: Track[],
+  layout?: Layout,
+  stage = stageOf(),
+  file = mp4(tracks, layout),
+): Promise<Stage> {
+  await stage.play(file);
   return stage;
 }
 
@@ -104,12 +109,42 @@ test("all starts with the index, before any frame has come", async () => {
   assert.equal(await heard(stage, 100), "start onMetaData");
   assert.deepEqual([stage.stream.videoCodec, stage.stream.source.width], [7, 16]);
   answer.data(file.slice(start, start + 4));
-  assert.equal(await heard(stage, 60), "full");
+  assert.equal(await heard(stage, 40), "full");
   // Two pictures of 30: it runs dry, until more come.
   assert.equal(await heard(stage, 200), "empty");
   answer.data(file.slice(start + 4, start + 20));
   assert.equal(await heard(stage, 40), "full");
   assert.equal(stage.awake, true);
+});
+
+test("frames that come after the index, and before the first look, are decoded", async () => {
+  const file = mp4([pictures(12, { key: 6 }), sound(1100)]);
+  const ends = "start full onMetaData flush stop complete empty";
+  const index = Buffer.from(file).lastIndexOf("mdat") + 4;
+  for (const held of [0, 3, 20]) {
+    // The index alone, or a few bytes of the frames with it.
+    for (const more of [0, 1, 2, 9]) {
+      const kit = new LateCodecs({ held });
+      const { stage, answer } = asking(stageOf(kit, true));
+      answer.open(file.length);
+      answer.data(file.slice(0, index + more));
+      await settled(20);
+      answer.data(file.slice(index + more));
+      await settled(20);
+      await answer.end();
+      assert.equal(await heard(stage, 2000), ends, `${more} bytes with the index, ${held} kept`);
+      assert.deepEqual([stage.picture, kit.open, kit.frames], [11, 0, 0]);
+    }
+  }
+});
+
+test("an index that goes on to the file's end is known once that came, and its pictures are shown", async () => {
+  const file = mp4([pictures(5)], { index: "last" });
+  const at = Buffer.from(file).lastIndexOf("moov") - 4;
+  file.fill(0, at, at + 4);
+  const stage = await playing([], {}, stageOf(new LateCodecs(), true), file);
+  assert.equal(await heard(stage, 800), "start full onMetaData flush stop complete full empty");
+  assert.equal(stage.picture, 4);
 });
 
 test("an index after the frames is waited for, and all plays from there on", async () => {
@@ -264,7 +299,7 @@ test("a seek goes to a part that has not come, and waits for it", async () => {
   assert.equal(await heard(stage, 500), "SeekStart.Notify Seek.Notify");
   assert.deepEqual([stage.stream.time, stage.stream.bufferLength], [3, 0]);
   answer.data(file.slice(half));
-  assert.match(await heard(stage, 60), /^(Seek.Complete full|full Seek.Complete)$/);
+  assert.match(await heard(stage, 40), /^(Seek.Complete full|full Seek.Complete)$/);
   assert.equal(stage.picture, 30);
 
   // And one that a cut file lacks ends there.

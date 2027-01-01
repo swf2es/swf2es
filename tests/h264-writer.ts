@@ -247,7 +247,7 @@ export interface H264File extends Partial<H264Format> {
 }
 
 /** The grey of the n-th picture, as numbered()'s (stream-media.ts). */
-const greyOf = (n: number): Yuv => [16 + (n % 100) * 2, 128, 128];
+export const greyOf = (n: number): Yuv => [16 + (n % 100) * 2, 128, 128];
 
 /** An FLV's tags of `count` pictures in the order they are decoded, setup data first. */
 export function h264Tags(file: H264File): { time: number; tag: Uint8Array }[] {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { flv } from "../../../../flv-writer.ts";
+import { avc1, mp4 } from "../../../../mp4-writer.ts";
 import {
   numbered,
   numberOf,
@@ -51,6 +52,15 @@ const sound = (length: number): Tag[] =>
 /** The tags in the order a file has them: by time, those given first first. */
 const file = (...tags: Tag[]): Uint8Array =>
   flv([...tags].sort((a, b) => a.time - b.time).map(({ tag }) => tag));
+
+/** Numbers from 0 to 1, the same each time for a `seed`. */
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return (state >>> 8) / 0x800000;
+  };
+}
 
 /** The pictures shown as `ms` go by, each with the stream's time it came at. */
 async function shownBy(stage: Stage, ms: number, how: "step" | "live" = "step", every = 20) {
@@ -634,6 +644,100 @@ test("a file that is cut or comes slowly shows what a decoder can give of it", a
   await answer.end();
   await stage.live(1500);
   assert.equal(stage.picture, 8, "the last whole one, though Flash waits for the rest");
+});
+
+test("a decoder gets what comes after it ran out of frames, though nobody has looked yet", async () => {
+  const tags = [setup(), meta, ...pictures(12, { key: 6 })];
+  const bytes = file(...tags);
+  // Where each tag ends.
+  let at = flv([]).length;
+  const ends = [...tags]
+    .sort((a, b) => a.time - b.time)
+    .map(({ tag }) => {
+      at += tag.length + 4;
+      return at;
+    });
+  assert.equal(at, bytes.length);
+  // One that gives each frame at once, one that keeps some, and one that keeps more than there are.
+  for (const held of [0, 3, 20]) {
+    for (const end of ends.slice(0, 8)) {
+      const kit = new LateCodecs({ held });
+      const stage = new Stage({ codecs: kit.codecs, live: true });
+      stage.stream.play("http://example.test/a.flv");
+      const [answer] = stage.answers;
+      answer.open(bytes.length);
+      answer.data(bytes.slice(0, end));
+      await settled(20);
+      answer.data(bytes.slice(end));
+      await settled(20);
+      await answer.end();
+      await settled(20);
+      await stage.live(2000);
+      assert.equal(
+        stage.take(),
+        "start full onMetaData Video.DimensionChange flush stop complete full empty",
+        `${end} bytes first, ${held} kept`,
+      );
+      assert.deepEqual([stage.picture, stage.stream.time], [11, 1.1]);
+      assert.deepEqual([kit.open, kit.frames], [0, 0]);
+    }
+  }
+});
+
+test("a file plays to its end however its pieces come between the looks", async () => {
+  const frames = (count: number, key: number) => pictures(count, { key }).map(({ tag }) => tag);
+  for (let seed = 1; seed <= 300; seed++) {
+    const random = seeded(seed);
+    const below = (n: number) => Math.floor(random() * n);
+    const count = 1 + below(12);
+    const tags = frames(count, 1 + below(8));
+    const bytes =
+      seed % 2 === 0
+        ? flv([setup().tag, meta.tag, ...tags])
+        : mp4([
+            {
+              scale: 1000,
+              entries: [avc1(setupOf())],
+              samples: tags.map((tag) => ({
+                data: tag.slice(16, 18),
+                length: FRAME,
+                key: tag[11] === 0x17,
+              })),
+            },
+          ]);
+    const held = [0, 1, 3, 20][below(4)];
+    const kit = new LateCodecs({ held });
+    const stage = new Stage({ codecs: kit.codecs, live: true });
+    stage.stream.play("http://example.test/file");
+    const [answer] = stage.answers;
+    answer.open(bytes.length);
+    const waits = async () => {
+      switch (below(4)) {
+        case 0:
+          stage.pass(20);
+          break;
+        case 1:
+          await stage.live(20 * (1 + below(6)));
+          break;
+        case 2:
+          await settled(1 + below(20));
+          break;
+      }
+    };
+    for (let at = 0; at < bytes.length; ) {
+      const end = below(3) === 0 ? bytes.length : at + 1 + below(bytes.length - at);
+      answer.data(bytes.slice(at, end));
+      at = end;
+      await waits();
+    }
+
+    await answer.end();
+    await waits();
+    await stage.live(count * FRAME + 1000);
+    assert.match(stage.take(), /^start .*stop complete/, `seed ${seed}`);
+    assert.deepEqual([stage.picture, stage.awake], [count - 1, false], `seed ${seed}`);
+    assert.deepEqual([kit.open, kit.frames], [0, 0], `seed ${seed}`);
+  }
 });
 
 test("a player stepped by hand shows the same each time, however late its decoder is", async () => {

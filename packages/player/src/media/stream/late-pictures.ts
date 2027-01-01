@@ -220,6 +220,11 @@ export class LatePictures {
     }
   }
 
+  /** The feed has more, or has ended. */
+  more(): void {
+    this.pump();
+  }
+
   /** The reader has read all before `index`. */
   append(index: number): void {
     if (this.failed) {

@@ -106,6 +106,11 @@ export class Pictures {
     this.late.start(0, false);
   }
 
+  /** More of the feed came, or its end: a decoder that ran out of it goes on, whether anyone looks or not. */
+  more(): void {
+    this.late?.more();
+  }
+
   /** Whether the last look ended before the picture due. */
   get behind(): boolean {
     return this.short || !!this.late?.behind;

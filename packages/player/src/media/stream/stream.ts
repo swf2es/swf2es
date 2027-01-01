@@ -559,7 +559,7 @@ export class NetStream {
     this.sound = null;
   }
 
-  /** A piece of `download` came: what its codecs need is loaded before it is played. */
+  /** A piece of `download` came, or its end: what its codecs need is loaded before it is played. */
   private came(download: Download): void {
     const { feed } = download;
     if (!feed) {
@@ -601,6 +601,9 @@ export class NetStream {
         prepare(prepareMp3());
       }
     }
+
+    // Not at the next look: that one waits for the first picture, and asks for nothing.
+    this.pictures.more();
   }
 
   private gap(codec: string, result: string): void {
