@@ -623,6 +623,20 @@ const { value, exception } = await withPage(
     }), { frames: 50, options: { resolution }, told: none });
   }
 
+  // Filters round a part that filters and blends read what of it lies past the stage's side.
+  for (const name of ["lighten", "screen"]) {
+    scene("over-the-side-" + name, stage((root) => {
+      const pale = box(shape(character([0xffe0e0ff, 0, 0, 40, 30])));
+      const part = mode(filtered(pale, glow({ blurX: 12, blurY: 12 })), name);
+      const below = shape(character([0xff203040, 0, 0, 60, 60]));
+      const moving = script(draw([0xff20c020, 0, 0, 5, 5]));
+      const around = glow({ blurX: 20, blurY: 20, color: 0xff2020, strength: 3 });
+      const blur = { ...filterDefaults("blur"), blurX: 8, blurY: 8 };
+      put(root, filtered(box(at(below, 30, 95), at(part, 40, 124), moving), around, blur));
+      return (f) => at(moving, 10 + (f % 9), 20);
+    }), { frames: 45, told: some });
+  }
+
   // Another view of the same list clears the flags this one's numbers follow.
   scene("two-views", (view) => {
     const other = make(false, {});

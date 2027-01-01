@@ -24,6 +24,7 @@ import { BitmapObject } from "../display/bitmapobject.js";
 import { Container } from "../display/container.js";
 import { type DisplayObject, TRANSFORM } from "../display/displayobject.js";
 import type { DisplayBitmaps } from "./display-bitmaps.js";
+import { filtersPadding } from "./filters.js";
 import { syncHidden } from "./hidden.js";
 import { told } from "./inside-check.js";
 import {
@@ -109,6 +110,8 @@ export interface Picture {
   empty: boolean;
   /** The frame none was had in, or -1. */
   refusedAt: number;
+  /** How far its filters reach past what they run on, in the target's pixels. */
+  readonly padding: number;
   usedAt: number;
   /** The most frames between two it was shown in, or seen in before it was drawn. */
   gap: number;
@@ -523,6 +526,7 @@ export class Pictures {
       index: -1,
       geometry: null,
       told: view.checked ? told(o) : null,
+      padding: filtersPadding(o.filters, view.target.scale),
     };
     const bucket = a & (BUCKETS - 1);
     p.next = this.buckets[bucket];

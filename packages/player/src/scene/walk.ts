@@ -1109,7 +1109,10 @@ function drawPicture(
   ) {
     scene.draw(geometry, row, mode, texture, sampler);
   } else {
-    scene.layerBegin(-1, -1, NO_WHOLE, false, !filtered && !cached(o));
+    // In a layer, which filters may run on and read past the target's sides, as far past them as its
+    // own filters reach.
+    const padding = filtered && scene.inLayer ? p.padding / view.resolution : -1;
+    scene.layerBegin(padding, -1, NO_WHOLE, false, !filtered && !cached(o));
     scene.draw(geometry, row, NORMAL, texture, sampler);
     scene.layerEnd(mode, -1);
   }
@@ -1136,10 +1139,10 @@ function walkKept(
     o.blendsWithin === 0 &&
     !view.drawRoot &&
     !view.inAlphaMask &&
+    !pictures.inBox &&
     (color === null || (color.aMul === 1 && color.aAdd === 0))
       ? pictures.findStanding(o, view.places, at)
       : null;
-    !pictures.inBox &&
   if (picture === null) {
     walkChildren(view, o, color, false, first, rowsFirst);
   } else {
