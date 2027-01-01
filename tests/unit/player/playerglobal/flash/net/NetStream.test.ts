@@ -227,6 +227,11 @@ after(14, function():void { SoundMixer.stopAll(); log("stopped", ns.time > 0); }
 after(20, function():void { ns.pause(); ns.resume(); log("again"); });
 after(24, function():void { ns.close(); });`,
   Child: `var ns:NetStream = open(["onMetaData"]); ns.play("long.flv"); addEventListener("enterFrame", function(e:Event):void { if (frame % 10 == 0) { trace("child", ns.time); } });`,
+  Ends: `var nc:NetConnection = new NetConnection(); nc.connect(null);
+var ns:NetStream = new NetStream(nc); hook(ns); ns.play("both.flv");
+after(12, function():void { ns.pause(); ns.resume(); ns.seek(0); });`,
+  LoadsOld: `var loader:Loader = new Loader(); loader.load(new URLRequest("ends10.swf")); addChild(loader);`,
+  LoadsNew: `var loader:Loader = new Loader(); loader.load(new URLRequest("ends32.swf")); addChild(loader);`,
   Parent: `var loader:Loader = new Loader(); loader.load(new URLRequest("child.swf")); addChild(loader);
 after(22, function():void { trace("unload"); loader.unloadAndStop(); });`,
   // The listener and the client live on, with all they know; the stream is known to nobody but a Video.
@@ -351,8 +356,13 @@ async function run(
       requests.push(request.url);
 
       const file = request.url.split("/").at(-1) as string;
-      const swf = /^(.)(.*)\.swf$/.exec(file);
-      const bytes = swf ? swfs.get(swf[1].toUpperCase() + swf[2]) : FILES[file];
+      // A number at the end is the version it is to have.
+      const swf = /^(.)(.*?)(\d*)\.swf$/.exec(file);
+      const bytes = swf ? swfs.get(swf[1].toUpperCase() + swf[2])?.slice() : FILES[file];
+      if (bytes && swf?.[3]) {
+        bytes[3] = Number(swf[3]);
+      }
+
       return { bytes: bytes ?? new Uint8Array(0), status: bytes ? 200 : 404, headers: [] };
     },
   });
@@ -522,6 +532,28 @@ test("without a listener an asyncError is an uncaught error, and so is a status 
       "Error #2044: Unhandled NetStatusEvent:. level=error, code=NetStream.Play.StreamNotFound",
     ].sort(),
   );
+});
+
+test("an older SWF is told less of a stream, and misses no onPlayStatus: the root's version counts", {
+  skip,
+}, async () => {
+  // The client is the stream itself, which has neither onMetaData nor onPlayStatus.
+  const told = async (name: string, version: number): Promise<string[]> => {
+    const { lines, uncaught } = await run(name, 80, null, null, version);
+    assert.deepEqual(uncaught, []);
+    return bare(lines)
+      .filter((line) => !/onMetaData|^Buffer.Full/.test(line))
+      .map((line) => line.replace(/^asyncError .* (on\w+)\. .*/, "asyncError $1"));
+  };
+  const sought = ["Play.Start", "Buffer.Flush", "Seek.Notify", "Seek.Complete", "Buffer.Flush"];
+  const old = [...sought, "Buffer.Flush", "Play.Stop", "Buffer.Empty"];
+  assert.deepEqual(await told("Ends", 10), old);
+  assert.deepEqual(await told("LoadsNew", 10), old);
+  assert.deepEqual(await told("Ends", 11), [...sought, "Play.Stop", "Buffer.Empty"]);
+  sought.splice(2, 0, "Pause.Notify", "Unpause.Notify", "SeekStart.Notify");
+  const all = [...sought, "Play.Stop", "asyncError onPlayStatus", "Buffer.Empty"];
+  assert.deepEqual(await told("Ends", 12), all);
+  assert.deepEqual(await told("LoadsOld", 32), all);
 });
 
 test("what a stream refuses, and what it says before it plays", { skip }, async () => {
