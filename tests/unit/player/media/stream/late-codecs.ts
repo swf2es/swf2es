@@ -202,6 +202,10 @@ export class LateCodecs {
       }
 
       flush() {
+        if (this.state !== "configured") {
+          return Promise.reject(new DOMException("not configured", "InvalidStateError"));
+        }
+
         this.keyed = false;
         return new Promise<void>((ok, no) => {
           this.flushes.push(no);

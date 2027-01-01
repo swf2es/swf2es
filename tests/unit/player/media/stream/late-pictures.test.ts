@@ -448,6 +448,7 @@ test("a packet that is cut gets to no decoder, and only its picture is missing",
   stage.stream.seek(1.5);
   assert.equal(await shownBy(stage, 1500), "");
   assert.match(stage.take(), /Seek.Complete .*stop/);
+  assert.deepEqual(stage.warnings, []);
 });
 
 test("what no picture comes of is not kept, however long the next key frame takes", async () => {

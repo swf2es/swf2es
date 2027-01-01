@@ -137,6 +137,8 @@ export class LatePictures {
   /** How many frames without one were let go of since the picture shown last, and when the last of them was to be shown. */
   private gone = 0;
   private goneAt = Number.NEGATIVE_INFINITY;
+  /** The packet it started at last. */
+  private from = 0;
   /** Whether the first picture is shown at its time (Pictures.restart). */
   private waits = false;
   /** One more with each start: pixels copied for an older one are not taken. */
@@ -172,6 +174,7 @@ export class LatePictures {
     }
 
     this.renew();
+    this.from = index;
     this.taken = index;
     this.read = index;
     this.next = index;
@@ -671,7 +674,7 @@ export class LatePictures {
 
   /** The decoder has all there is. */
   private finish(): void {
-    if (this.decoder) {
+    if (this.decoder?.state === "configured") {
       this.drain(() => {
         this.flush = "done";
         this.tell();
@@ -679,12 +682,20 @@ export class LatePictures {
       return;
     }
 
+    // Nothing was sent since the start, or since the last one failed.
     this.flush = "done";
-    if (!this.gave || this.failures > 0) {
-      const setup = this.feed.setupBefore("h264", this.feed.packets.length);
-      this.reason ??= setup?.length
-        ? "none of its frames can be decoded"
-        : "its setup data is missing";
+    if (this.gave && this.failures === 0) {
+      return;
+    }
+
+    const { packets } = this.feed;
+    if (!this.feed.setupBefore("h264", packets.length)?.length) {
+      this.reason ??= "its setup data is missing";
+    } else if (!packets.slice(0, this.from).some(isFrame)) {
+      this.reason ??= "none of its frames can be decoded";
+    }
+
+    if (this.reason !== null) {
       this.complain();
     }
   }
