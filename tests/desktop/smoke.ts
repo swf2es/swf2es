@@ -1238,16 +1238,23 @@ async function textMenu(): Promise<void> {
 
       await choose("Paste");
       await until("the pasted text", () => stdout.includes("smoke: field from the system"));
-      assert.deepEqual(await clipboard(), { reads: 1, written: [] });
+      // What its listener wrote, within the click that the read has used.
+      const written = async (count: number) => {
+        for (let i = 0; i < 100 && (await clipboard()).written.length < count; i++) {
+          await sleep(50);
+        }
+
+        return clipboard();
+      };
+      assert.deepEqual(await written(1), { reads: 1, written: ["heard from the system"] });
       assert.equal(await readByPage(), null, "the click has been used");
 
       await choose("Select All");
       await choose("Copy");
-      for (let i = 0; i < 100 && (await clipboard()).written.length === 0; i++) {
-        await sleep(50);
-      }
-
-      assert.deepEqual(await clipboard(), { reads: 1, written: ["from the system"] });
+      assert.deepEqual(await written(2), {
+        reads: 1,
+        written: ["heard from the system", "from the system"],
+      });
       assert.deepEqual(
         stdout.filter((l) => l.startsWith("smoke: ")),
         ["smoke: field ready", "smoke: clipboard refused", "smoke: field from the system"],

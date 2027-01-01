@@ -4,7 +4,7 @@
 // Flash Player 32's, or AIR's where the movie is an application. What they
 // do to a field goes through the keyboard of its VM, as the keys' own.
 import { type DisplayObject, TextObject } from "../display/display.js";
-import type { ClipboardHost } from "../hosts.js";
+import type { Clipboard } from "../scripting/clipboard.js";
 import type { MenuItem } from "./context-menu.js";
 import type { Keyboard } from "./keyboard.js";
 
@@ -43,7 +43,7 @@ export function textEntries(
 /** What a text field's entries act by. */
 export interface FieldHost {
   keyboard: Keyboard;
-  clipboard: ClipboardHost | null;
+  clipboard: Clipboard;
   air: boolean;
   /** What has the focus while its movie plays, null once it is gone. */
   focused(): DisplayObject | null;
@@ -75,7 +75,7 @@ export function fieldEntries(field: TextObject, host: FieldHost): MenuItem[] {
   const enabled = {
     cut: input && readable,
     copy: readable,
-    paste: input && clipboard?.read !== undefined,
+    paste: input && clipboard.read !== undefined,
     clear: input && selected(),
     selectAll: true,
   };
@@ -87,7 +87,7 @@ export function fieldEntries(field: TextObject, host: FieldHost): MenuItem[] {
         act(() => {
           const data = keyboard.copy(entry === "cut");
           if (data) {
-            clipboard?.write(data);
+            clipboard.write(data);
           }
         });
         break;
@@ -114,10 +114,10 @@ export function fieldEntries(field: TextObject, host: FieldHost): MenuItem[] {
  * where it is refused nothing is pasted.
  */
 export function readForPaste(
-  clipboard: ClipboardHost | null,
+  clipboard: Clipboard,
   paste: (data: { text: string; html?: string }) => void,
 ): void {
-  clipboard?.read?.().then(
+  clipboard.read?.().then(
     (data) => {
       if (data) {
         paste(data);
@@ -130,7 +130,7 @@ export function readForPaste(
 /** A link's two entries: `open` opens it, and its address goes to `clipboard`. */
 export function linkEntries(
   address: string,
-  clipboard: ClipboardHost | null,
+  clipboard: Clipboard,
   air: boolean,
   open: () => void,
 ): MenuItem[] {
@@ -141,7 +141,7 @@ export function linkEntries(
     {
       caption: air ? "Copy Link" : "Copy link location",
       enabled: true,
-      select: () => clipboard?.write({ text }),
+      select: () => clipboard.write({ text }),
     },
   ];
 }

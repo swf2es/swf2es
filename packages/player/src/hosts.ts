@@ -44,6 +44,15 @@ export type OpenPage = (page: OpenedPage) => void;
 const IN_PLACE = new Set(["_self", "_parent", "_top", ""]);
 
 /**
+ * The window for a link the user opens themself, its `target` as the SWF
+ * gives it: a new one where it names none, or one whose page it would
+ * replace, as no SWF replaces the page it is on, and the user's choice is
+ * to do something all the same.
+ */
+export const linkWindow = (target: string): string =>
+  IN_PLACE.has(target.toLowerCase()) ? "_blank" : target;
+
+/**
  * The browser's navigation, deliberately conservative, as a SWF is not to
  * be trusted by the page that embeds it: only an http: or https: URL opens,
  * so a javascript: one cannot run in the embedding page; a target that
@@ -1003,7 +1012,10 @@ export interface ClipboardText {
  * data, and a paste brings the clipboard's with it.
  */
 export interface ClipboardHost {
-  /** Puts `data` on the clipboard; may fail quietly, as a browser refuses it without a user's gesture. */
+  /**
+   * Puts `data` on the clipboard. It may fail, as a browser refuses it
+   * without a user's gesture: what it throws goes no further.
+   */
   write(data: ClipboardText): void;
   /**
    * What the clipboard holds, for a Paste the user has just chosen from the

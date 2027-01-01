@@ -166,17 +166,15 @@ function isGesture(input: Electron.InputEvent): boolean {
 let gestureAt = Number.NEGATIVE_INFINITY;
 let openedAt = Number.NEGATIVE_INFINITY;
 
-/** Whether the user has just clicked or pressed a key; with `once`, which then counts for nothing more. */
-function gestured(once: boolean): boolean {
-  if (performance.now() - gestureAt > GESTURE_MS) {
-    return false;
-  }
+/** When the user clicked or pressed a key, if just now and nothing has taken it since; else null. */
+const gesture = (): number | null =>
+  performance.now() - gestureAt > GESTURE_MS ? null : gestureAt;
 
-  if (once) {
-    gestureAt = Number.NEGATIVE_INFINITY;
-  }
-
-  return true;
+/** Whether the user has just clicked or pressed a key, which then counts for nothing more. */
+function takeGesture(): boolean {
+  const had = gesture() !== null;
+  gestureAt = Number.NEGATIVE_INFINITY;
+  return had;
 }
 
 /**
@@ -364,15 +362,8 @@ function createWindow(): void {
 }
 
 function listen(): void {
-  onMovieReset(
-    bridgeFiles(
-      trusted,
-      () => window,
-      () => gestured(true),
-      { ipcMain, dialog },
-    ),
-  );
-  bridgeClipboard((event) => trusted(event) && current !== null, gestured, {
+  onMovieReset(bridgeFiles(trusted, () => window, takeGesture, { ipcMain, dialog }));
+  bridgeClipboard((event) => trusted(event) && current !== null, gesture, {
     ipcMain,
     clipboard,
     ClipboardItem,

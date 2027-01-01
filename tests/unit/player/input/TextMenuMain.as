@@ -46,6 +46,16 @@ package
 			addEventListener("copy", heard, true);
 		}
 
+		public function hear(type:String):void
+		{
+			stage.addEventListener(type, heard);
+		}
+
+		public function set(name:String, key:String, value:*):void
+		{
+			getChildByName(name)[key] = value;
+		}
+
 		public function focus(name:String):void
 		{
 			stage.focus = name ? getChildByName(name) as InteractiveObject : null;

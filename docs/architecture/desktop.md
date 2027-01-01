@@ -553,7 +553,8 @@ The page's own clipboard API is refused with the rest: what a SWF copies
 and the text for a Paste chosen from the context menu go through
 the main process (`src/main/clipboard.ts`), with no prompt. It answers
 the window's page alone, while a SWF plays, within five seconds of a
-click or a key, and each click or key allows one read. No API of a SWF's
+click or a key, and each click or key allows one read, and the writes of
+a paste's listeners after it. No API of a SWF's
 leads there: the player asks only as the user chooses Paste. A SWF's
 `Stage.displayState` does not go through that permission, which wants a
 gesture: the page asks the shell (`fullScreen.set`), which sets the

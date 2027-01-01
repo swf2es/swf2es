@@ -8,7 +8,8 @@ package
 	import flash.text.TextFieldType;
 
 	// An input field that fills the stage, and what becomes of its text. A field's
-	// paste gives the SWF the text it put there, and not the clipboard.
+	// paste gives the SWF the text it put there, and not the clipboard, which it
+	// may write.
 	public class ClipboardSmoke extends Sprite
 	{
 		public function ClipboardSmoke()
@@ -28,6 +29,7 @@ package
 					{
 						trace("smoke: clipboard refused");
 					}
+					Clipboard.generalClipboard.setData(ClipboardFormats.TEXT_FORMAT, "heard " + field.text);
 					trace("smoke: field " + field.text);
 				});
 			trace("smoke: field ready");

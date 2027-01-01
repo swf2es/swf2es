@@ -2,7 +2,7 @@
 // a copy's are the event's to carry, and a host's failure stays its own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserClipboard } from "../../../../packages/player/dist/hosts.js";
+import { browserClipboard, type ClipboardHost } from "../../../../packages/player/dist/hosts.js";
 import { Clipboard } from "../../../../packages/player/dist/scripting/clipboard.js";
 
 test("a gesture's writes reach the host once the outermost ends; a copy's do not", () => {
@@ -70,6 +70,23 @@ test("a menu's Paste reads the host's clipboard, or the SWF's own where there is
   const alone = new Clipboard(null);
   alone.gesture(() => alone.set("air:text", "own"));
   assert.deepEqual(await alone.read?.(), { text: "own" });
+});
+
+test("a host's failures stay its own, and it may answer at once", async () => {
+  const fails = () => {
+    throw new Error("refused");
+  };
+  const clipboard = new Clipboard({ write: fails, read: fails });
+  clipboard.write({ text: "one" });
+  assert.equal(clipboard.data.text, "one");
+  await assert.rejects(async () => clipboard.read?.(), /refused/);
+
+  // A promise of its write's that fails is nobody's unhandled rejection.
+  new Clipboard({ write: async () => fails() }).write({ text: "two" });
+  await new Promise((done) => setImmediate(done));
+
+  const read = (() => ({ text: "at once" })) as unknown as ClipboardHost["read"];
+  assert.deepEqual(await new Clipboard({ write: () => {}, read }).read?.(), { text: "at once" });
 });
 
 test("the browser's copy command is used where it has no Clipboard API, and not where that refuses", async (t) => {

@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import { TextObject } from "../../../../packages/player/dist/display/display.js";
-import type { AllowNetworking, ClipboardText } from "../../../../packages/player/dist/hosts.js";
+import type {
+  AllowNetworking,
+  ClipboardHost,
+  ClipboardText,
+} from "../../../../packages/player/dist/hosts.js";
 import type { MenuItem } from "../../../../packages/player/dist/input/context-menu.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
@@ -51,6 +55,8 @@ interface Options {
   /** The system's clipboard: its text, null for a read refused; undefined where it cannot be read. */
   system?: string | null;
   memory?: boolean;
+  /** A host in place of the one `system` makes. */
+  host?: ClipboardHost;
 }
 
 async function start(options: Options = {}) {
@@ -73,7 +79,7 @@ async function start(options: Options = {}) {
     navigate: ({ url }, window) => opened.push([url, window]),
     clipboard: options.memory
       ? null
-      : {
+      : (options.host ?? {
           write: (data) => written.push(data),
           ...(options.system === undefined
             ? {}
@@ -87,7 +93,7 @@ async function start(options: Options = {}) {
                   return { text: reads.system };
                 },
               }),
-        },
+        }),
   });
   await s.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(bare(abc, 1, "TextMenuMain", 300, 260), s);
@@ -110,13 +116,16 @@ async function start(options: Options = {}) {
     // A paste comes once the host has read the clipboard.
     await new Promise((done) => setImmediate(done));
   };
-  return { s, player, lines, written, opened, reads, field, menu, choose };
+  /** A public method of TextMenuMain. */
+  const as3 = (method: string, ...args: (string | boolean)[]) =>
+    s.rt.callProperty(player.root.object, s.rt.publicName(method), ...args);
+  return { s, player, lines, written, opened, reads, field, menu, choose, as3 };
 }
 
 test("a right press focuses a selectable field and puts its caret, and leaves the focused one's selection", {
   skip,
 }, async () => {
-  const { player, lines, menu, field } = await start({ system: "" });
+  const { player, lines, menu, field, as3 } = await start({ system: "" });
   try {
     menu(FIELD, row(0));
     assert.deepEqual(lines.splice(0), [
@@ -147,6 +156,17 @@ test("a right press focuses a selectable field and puts its caret, and leaves th
       "mouseFocusChange input true true",
       "focusOut input true false",
       "focusIn dynamic true false",
+    ]);
+
+    // After rightMouseDown, which a listener's hearing keeps the menu away, not the focus.
+    as3("hear", "rightMouseDown");
+    menu(FIELD, row(0));
+    assert.ok(player.pointer?.taken(2));
+    assert.deepEqual(lines.splice(0), [
+      "rightMouseDown input true false",
+      "mouseFocusChange dynamic true true",
+      "focusOut dynamic true false",
+      "focusIn input true false",
     ]);
   } finally {
     player.destroy();
@@ -265,6 +285,31 @@ test("a paste refused, or come once the field or the movie is left, does nothing
   assert.deepEqual(lines, []);
 });
 
+test("a host that throws, or never answers, leaves the entries' work as it was", {
+  skip,
+}, async () => {
+  const fails = () => {
+    throw new Error("refused");
+  };
+  for (const read of [fails, () => new Promise<null>(() => {})]) {
+    const { player, menu, choose, field } = await start({ host: { write: fails, read } });
+    try {
+      menu(FIELD, row(0));
+      const input = field("input");
+      input.select(0, 6);
+      await choose(menu(FIELD, row(0)), "Copy");
+      await choose(menu(FIELD, row(0)), "Cut");
+      await choose(menu(FIELD, row(0)), "Paste");
+      assert.equal(input.model.text, "input");
+      await choose(menu(FIELD, row(5)), "Copy link location");
+      await choose(menu(SPRITE, row(1)), "Copy");
+      await choose(menu(SPRITE, row(1)), "Paste");
+    } finally {
+      player.destroy();
+    }
+  }
+});
+
 test("Paste is disabled where the clipboard cannot be read, and is the SWF's own without a host", {
   skip,
 }, async () => {
@@ -293,7 +338,9 @@ test("Paste is disabled where the clipboard cannot be read, and is the SWF's own
 test("a link has its two entries alone, its page opened as navigateToURL opens one", {
   skip,
 }, async () => {
-  const { player, lines, written, opened, menu, choose, field } = await start({ system: "" });
+  const { player, lines, written, opened, menu, choose, field, as3 } = await start({
+    system: "",
+  });
   try {
     lines.length = 0;
     const link = menu(FIELD, row(5));
@@ -315,12 +362,19 @@ test("a link has its two entries alone, its page opened as navigateToURL opens o
     assert.ok(field("event").focused);
     assert.deepEqual(captions(menu(125, row(6))), five("VA"));
 
+    // A target that would replace the page is a new window's.
+    for (const target of ["_self", "_Top", "_parent", ""]) {
+      as3("set", "links", "htmlText", `<a href='page.html' target='${target}'>link</a>`);
+      await choose(menu(FIELD, row(5)), "Open");
+      assert.deepEqual(opened.splice(0), [["http://example.test/dir/page.html", "_blank"]]);
+    }
+
     // ContextMenu.link, over a sprite: its items, clipboardMenu and menuSelect go.
     const sprite = menu(SPRITE, row(2));
     assert.deepEqual(captions(sprite), ["Open", "Copy link location"]);
     await choose(sprite, "Open");
     await choose(menu(SPRITE, row(3)), "Copy link location");
-    assert.deepEqual(opened.splice(0), [["http://example.test/menu", null]]);
+    assert.deepEqual(opened.splice(0), [["http://example.test/menu", "_blank"]]);
     assert.deepEqual(written.splice(0), [{ text: "some thing" }]);
     assert.deepEqual(lines, []);
   } finally {
@@ -408,7 +462,7 @@ test("AIR's menus: a field's own is all it has, a link's entries join the rest",
     ]);
     assert.deepEqual(lines.splice(0), ["menuSelect linked linked"]);
     await choose(linked, "Open Link");
-    assert.deepEqual(opened.splice(0), [["http://example.test/menu", null]]);
+    assert.deepEqual(opened.splice(0), [["http://example.test/menu", "_blank"]]);
 
     // The menu's owner hears its events, and they do not bubble.
     await choose(menu(165, row(0) - 5), "Select All");

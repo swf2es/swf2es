@@ -1,5 +1,6 @@
 // The page's reach of the system's clipboard: only from the window's own page
-// while a SWF plays, and within a click or a key, each good for one read.
+// while a SWF plays, and within a click or a key, each good for one read
+// and what is written after it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -15,14 +16,11 @@ function bridge() {
     handlers.set(name, handler);
   };
   const written: unknown[] = [];
-  const state = { allowed: true, gesture: false, reads: 0 };
+  /** `gesture`: when the user last clicked, null where that is not just now. */
+  const state = { allowed: true, gesture: null as number | null, reads: 0 };
   bridgeClipboard(
     () => state.allowed,
-    (once) => {
-      const had = state.gesture;
-      state.gesture &&= !once;
-      return had;
-    },
+    () => state.gesture,
     {
       ipcMain: { handle: on, on } as unknown as ClipboardBridgeHost["ipcMain"],
       clipboard: {
@@ -46,21 +44,26 @@ function bridge() {
 }
 
 test("the clipboard is read once for a click or a key, and never without one", async () => {
-  const { state, send } = bridge();
+  const { state, written, send } = bridge();
   assert.equal(await send("clipboard:read"), null);
-  state.gesture = true;
+  state.gesture = 1;
   assert.equal(await send("clipboard:read"), "system");
   assert.equal(await send("clipboard:read"), null);
-  state.gesture = true;
+  // What a paste's listeners write is in the same click.
+  send("clipboard:write", "heard");
+  assert.equal(written.length, 1);
+  state.gesture = 2;
   state.allowed = false;
   assert.equal(await send("clipboard:read"), null);
-  assert.equal(state.reads, 1);
+  state.allowed = true;
+  assert.equal(await send("clipboard:read"), "system");
+  assert.equal(state.reads, 2);
 });
 
 test("a copy is written in a gesture, which stays, and only as text", () => {
   const { state, written, send } = bridge();
   send("clipboard:write", "unasked");
-  state.gesture = true;
+  state.gesture = 1;
   send("clipboard:write", "one");
   send("clipboard:write", "two", "<b>two</b>");
   send("clipboard:write", 3);

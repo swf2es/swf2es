@@ -26,7 +26,6 @@ import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
   browserClipboard,
-  type ClipboardHost,
   type Drawer,
   defaultStorage,
   type FullScreenHost,
@@ -47,6 +46,7 @@ import {
   stopTimelineSounds,
   timelineSoundsOf,
 } from "../media/sounds.js";
+import { Clipboard } from "../scripting/clipboard.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { queryVariables } from "../urls.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
@@ -249,7 +249,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
   /** Where System.setClipboard and the context menu's entries copy to, and its Paste from. */
-  readonly clipboard: ClipboardHost | null;
+  readonly clipboard: Clipboard;
   private readonly fullScreenHost: FullScreenHost | null;
 
   /** What System.capabilities and `$version` report. */
@@ -296,7 +296,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
-    this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+    const clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+    this.clipboard = clipboard instanceof Clipboard ? clipboard : new Clipboard(clipboard);
     this.fullScreenHost = options.fullScreen ?? null;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
@@ -366,15 +367,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * is asked to; its plug-in, on a page, needed the user since 10.
    */
   setClipboard(text: string): void {
-    if (!this.printing.gesturing) {
-      return;
-    }
-
-    // A host that throws must not take the key or press's handling with it.
-    try {
-      this.clipboard?.write({ text });
-    } catch {
-      // The system's clipboard keeps what it had.
+    if (this.printing.gesturing) {
+      this.clipboard.write({ text });
     }
   }
 

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TextObject } from "../../../../packages/player/dist/display/display.js";
-import type { ClipboardText } from "../../../../packages/player/dist/hosts.js";
+import type { ClipboardHost, ClipboardText } from "../../../../packages/player/dist/hosts.js";
 import type { MenuItem } from "../../../../packages/player/dist/input/context-menu.js";
 import * as w from "../../../swf-writer.ts";
 import { play } from "./network.ts";
@@ -32,6 +32,7 @@ var links = make("links", 4, 100, "dynamic", "<a href='asfunction:called,one two
 make("page", 5, 130, "input", "<a href='page.html' target='help'>link</a> and text");
 make("bare", 6, 160, "dynamic", "<a href='page.html'>link</a>");
 make("none", 7, 190, "input").menu = null;
+make("top", 8, 250, "dynamic", "<a href='page.html' target='_TOP'>link</a>");
 button._y = 220; button.menu = menuOf("button");
 other._x = 60; other._y = 220;
 stop();`;
@@ -67,7 +68,7 @@ const captions = (items: MenuItem[]) =>
 
 const FIVE = ["Cut (off)", "Copy (off)", "Paste", "Delete (off)", "| Select All"];
 
-async function start(extra = "", system: string | null = "pasted") {
+async function start(extra = "", system: string | null = "pasted", host?: ClipboardHost | null) {
   const written: ClipboardText[] = [];
   const opened: [string, string][] = [];
   const clipboard = {
@@ -83,7 +84,10 @@ async function start(extra = "", system: string | null = "pasted") {
   };
   const played = await play(
     SOURCE + extra,
-    { clipboard, navigate: (url, window) => opened.push([url, window]) },
+    {
+      clipboard: host === undefined ? clipboard : host,
+      navigate: (url, window) => opened.push([url, window]),
+    },
     8,
     PLACED,
   );
@@ -189,6 +193,52 @@ test("the entries edit the field as its keys do, and go with its focus", async (
   assert.deepEqual(lines, []);
 });
 
+test("without a host the movie keeps a clipboard of its own", async () => {
+  const { player, menu, choose, field } = await start("", null, null);
+  try {
+    menu(20, 20);
+    const one = field("one");
+    one.select(0, 6);
+    await choose(menu(20, 20), "Cut");
+    assert.equal(one.model.text, "one");
+    menu(20, 50);
+    field("two").select(9, 9);
+    await choose(menu(20, 50), "Paste");
+    assert.equal(field("two").model.text, "hello twohello ");
+    // What Ctrl+C copied as well.
+    field("two").select(6, 9);
+    player.keyboard?.copy();
+    menu(20, 20);
+    one.select(3, 3);
+    await choose(menu(20, 20), "Paste");
+    assert.equal(one.model.text, "onetwo");
+  } finally {
+    player.destroy();
+  }
+});
+
+test("a host that throws, or never answers, leaves the entries' work as it was", async () => {
+  const fails = () => {
+    throw new Error("refused");
+  };
+  for (const read of [fails, () => new Promise<null>(() => {})]) {
+    const { player, errors, menu, choose, field } = await start("", null, { write: fails, read });
+    try {
+      menu(20, 20);
+      const one = field("one");
+      one.select(0, 6);
+      await choose(menu(20, 20), "Copy");
+      await choose(menu(20, 20), "Cut");
+      await choose(menu(20, 20), "Paste");
+      assert.equal(one.model.text, "one");
+      await choose(menu(16, 140), "Copy link location");
+      assert.deepEqual(errors, []);
+    } finally {
+      player.destroy();
+    }
+  }
+});
+
 test("a link's Open calls an asfunction or opens the page, and its address is copied", async () => {
   const { player, lines, written, opened, menu, choose } = await start(
     `_root.menu = menuOf("root");`,
@@ -206,8 +256,10 @@ test("a link's Open calls an asfunction or opens the page, and its address is co
 
     await choose(menu(16, 140), "Open");
     await choose(menu(16, 170), "Open");
+    await choose(menu(16, 260), "Open");
     assert.deepEqual(opened, [
       ["page.html", "help"],
+      ["page.html", "_blank"],
       ["page.html", "_blank"],
     ]);
     assert.deepEqual(captions(menu(120, 140)), ["Item root", "| Cut (off)", ...FIVE.slice(1)]);

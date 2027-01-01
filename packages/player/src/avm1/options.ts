@@ -87,7 +87,10 @@ export interface Avm1Options extends RepeatOptions {
   codecs?: MediaCodecs | null;
   /** Device text measurement and rendering. The browser uses its canvas by default. */
   deviceFonts?: DeviceFontProvider;
-  /** Where System.setClipboard's text goes: the browser's clipboard by default, null for none. */
+  /**
+   * Where System.setClipboard's text and a field's copies go: the browser's
+   * clipboard by default, null for none but the movie's own.
+   */
   clipboard?: ClipboardHost | null;
   /** The host's full screen, which Stage.displayState asks for; none by default, and it stays "normal". */
   fullScreen?: FullScreenHost | null;

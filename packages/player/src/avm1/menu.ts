@@ -3,6 +3,7 @@
 // Flash's entries for a text field and a link (input/text-menu.ts).
 import type { avm1 } from "@swf2es/runtime";
 import type { DisplayObject } from "../display/display.js";
+import { linkWindow } from "../hosts.js";
 import type { MenuItem } from "../input/context-menu.js";
 import type { Keyboard } from "../input/keyboard.js";
 import { below, fieldEntries, linkEntries, takesEntries } from "../input/text-menu.js";
@@ -104,8 +105,7 @@ export function menuFor(movie: Avm1, spot: MenuSpot, keyboard: Keyboard): ShownM
 /**
  * The link `url` of `field` opened from the menu: an `asfunction:` calls
  * the function it names, found from the field's clip, with what follows the
- * comma (Flash Player 32); any other is getURL's, in a window of its own
- * where the link names none, as a page is not its SWF's to replace.
+ * comma (Flash Player 32); any other is getURL's, in linkWindow's window.
  */
 function openLink(movie: Avm1, field: DisplayObject, url: string, target: string): void {
   const clip = field.parent ?? movie.root;
@@ -116,7 +116,7 @@ function openLink(movie: Avm1, field: DisplayObject, url: string, target: string
   movie.inActivation(clip, (cx) => {
     const code = movie.rt.version(movie.version);
     if (!url.startsWith("asfunction:")) {
-      code.getUrl(cx, url, target || "_blank");
+      code.getUrl(cx, url, linkWindow(target));
       return;
     }
 

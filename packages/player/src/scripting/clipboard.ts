@@ -2,7 +2,8 @@
 // generalClipboard and System.setClipboard's: what it holds by Flash's
 // native format names, and when scripts may touch it. Flash Player 10 lets
 // a script write only while it handles a user's event, a key, a mouse
-// button, a copy or a cut, and read only while it handles a paste.
+// button, a copy or a cut, and read only while it handles a paste. An AVM1
+// movie's too, whose scripts only write it. A host's failure stays here.
 import type { avm2 } from "@swf2es/runtime";
 import type { ClipboardHost, ClipboardText } from "../hosts.js";
 
@@ -100,19 +101,31 @@ export class Clipboard implements ClipboardHost {
   }
 
   /**
-   * What an AVM1 movie the player holds writes, in a user's event, and a
-   * field's Cut and Copy and a link's from the context menu: held here as a
-   * paste of it is.
+   * What an AVM1 movie writes, in a user's event, and a field's Cut and
+   * Copy and a link's from the context menu: held here as a paste of it is.
    */
   write(data: ClipboardText): void {
-    this.receive(data);
-    this.host?.write(data);
+    this.hold(data);
+    this.send(data);
+  }
+
+  /**
+   * `data`, by default what this holds, to the host. One that throws, or
+   * whose promise fails, must not take the key's, the press's or the menu's
+   * handling with it: the system's clipboard then keeps what it had.
+   */
+  private async send(data?: ClipboardText): Promise<void> {
+    if (this.host) {
+      try {
+        await this.host.write(data ?? this.data);
+      } catch {}
+    }
   }
 
   /**
    * What a Paste chosen from the context menu reads, and nothing else does:
    * the host's clipboard, or, where there is no host, what this one holds.
-   * Undefined where the host's cannot be read.
+   * Undefined where the host's cannot be read; one that throws rejects.
    */
   get read(): (() => Promise<ClipboardText | null>) | undefined {
     const host = this.host;
@@ -136,12 +149,7 @@ export class Clipboard implements ClipboardHost {
     } finally {
       this.gestures--;
       if (this.gestures === 0 && this.collecting === 0 && this.version !== start) {
-        // A host that throws must not take the key or press's handling with it.
-        try {
-          this.host?.write(this.data);
-        } catch {
-          // The system's clipboard keeps what it had.
-        }
+        this.send();
       }
     }
   }
@@ -167,7 +175,7 @@ export class Clipboard implements ClipboardHost {
    */
   paste<T>(data: ClipboardText | null, f: () => T, readable = true): T {
     if (data) {
-      this.receive(data);
+      this.hold(data);
     }
 
     if (!readable) {
@@ -182,7 +190,8 @@ export class Clipboard implements ClipboardHost {
     }
   }
 
-  private receive({ text, html }: ClipboardText): void {
+  /** `data` as what it holds, in place of all but what came with the same text. */
+  hold({ text, html }: ClipboardText): void {
     const held = this.data;
     if (held.text === text && (html === undefined || held.html === html)) {
       return;

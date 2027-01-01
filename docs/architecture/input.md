@@ -938,15 +938,15 @@ the focus keeps its selection, and a press elsewhere leaves the focus.
 
 A choice goes through the keyboard's own paths (`Keyboard.copy`, `paste`
 and `text`), so `textInput`, `restrict`, `maxChars`, passwords and
-`change` are the keys', and does nothing once the field has lost the
-focus or the movie has gone. A `clipboardMenu`'s choices send
+`change` are the keys', and does nothing while the field is without the
+focus or once the movie has gone. A `clipboardMenu`'s choices send
 `Event.CUT`, `COPY`, `PASTE`, `CLEAR` and `SELECT_ALL` to the object
 under the pointer, bubbling and cancelable, whatever has the focus; in
 AIR they go to the menu's owner and do not bubble. Its entries are
 enabled by `clipboardItems` alone, and Paste with an empty clipboard
 still sends its event, `getData` then null. Open takes a link's address
-where `navigateToURL` would, in the window the link names or a new one,
-and only where `allowNetworking` is `"all"`; on an `event:` link it does
+where `navigateToURL` would, in the window the link names, and only
+where `allowNetworking` is `"all"`; on an `event:` link it does
 nothing, as in the projector, where only a left click sends
 `TextEvent.LINK`. Copying an `event:` link copies what follows the colon
 in Flash Player, and the whole in AIR. In AVM1 Open calls an
@@ -962,6 +962,11 @@ Where this differs from Flash, on purpose:
   it on a clipboard with no text.
 - Over http a browser has no `readText`, and there Paste is disabled,
   a `clipboardMenu`'s too; Ctrl+V still works.
+- A link that names no window, or `_self`, `_parent` or `_top`, opens in
+  a new one (`hosts.ts`'s `linkWindow`): no SWF replaces the page it is
+  on, as `navigateToURL`'s rules have it, but what the user chose does
+  something. By those rules only http and https addresses open, so Open
+  does nothing on a `mailto:` link.
 
 Which page Flash's Open opens, and what `allowNetworking` and
 `menu="false"` do to these entries in its plugin, are not measured.
@@ -1021,8 +1026,9 @@ The context menu's Paste has no such event to read from, so it asks
 `ClipboardHost.read`, by default the async API's `readText`, for which a
 browser may ask the user's leave. It is called only as the user chooses
 Paste, never to see whether there is anything to paste. Refused, or
-answered once the field has lost the focus or the movie has gone, it
-does nothing, and nothing is thrown or sent. The clipboard is readable
+answered while the field is without the focus or once the movie has
+gone, it does nothing, and nothing is thrown or sent; a field that has
+the focus again by then gets the text. The clipboard is readable
 to scripts only within a `clipboardMenu`'s `Event.PASTE`: a text field's
 own paste, by the key or the menu, gives its listeners the text typed
 and no reading of the clipboard (SecurityError, as in Flash Player; AIR

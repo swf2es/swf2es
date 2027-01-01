@@ -88,7 +88,7 @@ export function customContextMenu(
   const link = target instanceof TextObject ? linkFormatAt(target, stage, p.x, p.y) : null;
   const linkItems = link
     ? linkEntries(link.url, s.clipboard, s.air, () =>
-        chosen(s, () => openLink(s, link.url, link.target || null)),
+        chosen(s, () => openLink(s, link.url, link.target)),
       )
     : [];
   if (link && !s.air) {
@@ -108,7 +108,7 @@ export function customContextMenu(
   const request = rt.prop(menu, "link");
   const address = request && rt.prop(request, "url");
   const requestItems = address
-    ? linkEntries(address, s.clipboard, s.air, () => chosen(s, () => openLink(s, request, null)))
+    ? linkEntries(address, s.clipboard, s.air, () => chosen(s, () => openLink(s, request)))
     : [];
   if (requestItems.length > 0 && !field && !s.air) {
     return { items: requestItems, quality: false };

@@ -14,23 +14,31 @@ export interface ClipboardBridgeHost {
 
 /**
  * `allowed` tells whether a message comes from the window's page while a
- * SWF plays; `gesture` whether the user has just clicked or pressed a key,
- * and with `once` takes that click or key, which allows one read and no more.
+ * SWF plays; `gesture` when the user last clicked or pressed a key, null
+ * where that was not just now. Each allows one read, and the writes of
+ * what hears it, a paste's listeners among them.
  */
 export function bridgeClipboard(
   allowed: (event: Event) => boolean,
-  gesture: (once: boolean) => boolean,
+  gesture: () => number | null,
   { ipcMain, clipboard, ClipboardItem }: ClipboardBridgeHost,
 ): void {
-  ipcMain.handle("clipboard:read", (event) =>
-    allowed(event) && gesture(true) ? clipboard.readText() : null,
-  );
+  let readAt: number | null = null;
+  ipcMain.handle("clipboard:read", (event) => {
+    const at = gesture();
+    if (!allowed(event) || at === null || at === readAt) {
+      return null;
+    }
+
+    readAt = at;
+    return clipboard.readText();
+  });
   ipcMain.on("clipboard:write", (event, text: unknown, html: unknown) => {
     if (
       typeof text === "string" &&
       (html === undefined || typeof html === "string") &&
       allowed(event) &&
-      gesture(false)
+      gesture() !== null
     ) {
       const types = { "text/plain": text, ...(html === undefined ? {} : { "text/html": html }) };
       // Refused, the system's clipboard keeps what it had.
