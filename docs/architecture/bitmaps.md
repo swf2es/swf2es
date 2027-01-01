@@ -1173,8 +1173,9 @@ measured with its projector. What follows is AS3's where it names events;
 
 **The file's kind** is told by its first bytes, whatever its name or type says,
 and only its feed knows of it (`feed.ts`): `flv-feed.ts` keeps an FLV's packets
-as they come, `mp4-feed.ts` has an MP4's made one by one as its index says. The
-rest asks either for the packet at a place, and for the place of a seek.
+as they come, `mp4-feed.ts` has an MP4's made one by one as its index says, and
+`appended-feed.ts` keeps those of the bytes a script gives. The rest asks each
+for the packet at a place, and for the place of a seek.
 
 **Two machines** go side by side over the feed's packets:
 
@@ -1281,6 +1282,35 @@ asked for before the index is there is forgotten. The file is kept as it came, s
 seeking back loads nothing. Without pictures, a seek goes to the sound at that
 time.
 
+**Bytes a script gives** (`appendBytes`, after `play(null)`) are an FLV's, as in
+Flash: bytes of anything else, an MP4's too, leave the stream dead for good,
+which the console says once. They are copied as they are given, and all that is
+whole in them is read in the call, so `bufferLength` tells of it at once.
+
+- *Parts*: after `resetBegin` an FLV with its header comes, after `resetSeek`
+  and `play(null)` tags alone. The first tag after any of them is put at the time
+  of the last before it, or at 0 where nothing is left, and the others by their
+  distance from it. What was read before plays on, but for `play(null)`.
+- *A seek* is the script's own: `seek` empties the buffer, tells `Seek.Notify`
+  with a `seekPoint`, and lets no bytes in until a reset. Then the script gives
+  those of its place, and the first key frame among them shows at once.
+- *Where it may seek to*: `client.onSeekPoint(time, place)` is called in
+  `appendBytes`, once all its bytes are in, for each key frame: the tag's own time
+  and where it starts, counted from the last reset. Of an FLV whose header says it
+  has no pictures it is called for each tag.
+- *The end* is told by `endSequence`: `Buffer.Flush`, and `Buffer.Empty` once all
+  was played. Without it a stream that runs dry tells `Buffer.Empty` too and waits.
+  There is no `Play.Start`, `Play.Stop` or `Play.Complete`, and more bytes may come
+  after the end.
+- *Nothing is kept*: what was played is let go of, as a page may give bytes for
+  hours. Only H.264 is kept from the last key frame on, for a decoder that fails,
+  and no more than 4,096 packets of it.
+
+`play2` plays its options' `streamName` as `play` does: Flash goes by none of
+their transitions for a file. `step`, `inBufferSeek`, `bufferTimeMax` and
+`backBufferTime` change nothing in Flash but for streams of a media server, nor do
+they here.
+
 **A stream ends** with the player, with a SWF that `unloadAndStop` stops, or once
 its `NetStream` object is collected: its download, sound and decoder stop, as
 with `close()` and `dispose()`. As in Flash, a `Video` it is attached to keeps
@@ -1360,8 +1390,15 @@ What differs from Flash, on purpose or as not worth its cost:
 - In a page that is hidden a timer plays the frames (`playback.ts` of
   `@swf2es/web`), and a browser slows that to one a second: a stream's time and
   sound go on, but its events come that seldom.
-- `appendBytes`, `play2`, `step`, `inBufferSeek`, publishing and peers are not
-  supported yet, and say so. `play(null)` stops the stream.
+- Where sound of another codec or rate follows by a reset, all of the sound before
+  it is played. Flash often drops what is left of it and jumps ahead.
+- What a script appends or has thrown in `onSeekPoint` loses nothing: the bytes
+  being given are in by then. Flash loses those after the key frame told.
+- `BitmapData.draw` of a Video that shows given bytes works, as in AIR; Flash
+  Player always throws SecurityError 2123.
+- Publishing, peers and multicast, and what else needs a media server
+  (`attachAudio`, `attachCamera`, `send`, `publish` and others), are not supported,
+  and say so.
 
 Three of Ruffle's corpus tests are left to fail, as Flash Player 11 and 32 do
 otherwise than they expect: `avm1/netstream_play_flv`, and
