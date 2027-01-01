@@ -687,9 +687,14 @@ export function startArrivingSound(
   return sound;
 }
 
-/** The sounds playing under exactly `owner`, as AVM1's Sound.stop() of a clip stops them. */
+/**
+ * The sounds playing under exactly `owner`, as AVM1's Sound.stop() of a clip
+ * stops them: not its own stream, which plays on (Flash Player 32).
+ */
 export function soundsOf(h: SoundHost, owner: DisplayObject): TimelineSound[] {
-  return [...(timelineSounds.get(h) ?? [])].filter((sound) => sound.owner === owner);
+  return [...(timelineSounds.get(h) ?? [])].filter(
+    (sound) => sound.owner === owner && sound.clip === null,
+  );
 }
 
 /** Every sound of `character` stops, whoever started it, as AVM1's Sound.stop(name) does. */

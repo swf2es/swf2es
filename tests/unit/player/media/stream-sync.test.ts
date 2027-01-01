@@ -935,3 +935,16 @@ test("stopAllSounds silences a stream until its clip loops, and gives the stage 
   assert.equal(player.playRate, 25);
   player.destroy();
 });
+
+test("a Sound of a clip stops its sounds, not its stream", async () => {
+  const { clock, player, pace } = await playing({
+    fps: 40,
+    root: { fps: 25 },
+    script:
+      "onEnterFrame = function () { if (_currentframe == 50) { var s = new Sound(_root); s.stop(); } };",
+  });
+  assert.deepEqual(await pace(4), [25]);
+  assert.ok(!stopped(player.root));
+  assert.equal(clock.plays.length, 1);
+  player.destroy();
+});

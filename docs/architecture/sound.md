@@ -206,7 +206,8 @@ stops the timeline sounds of all under the content, event sounds too, and
 `stopAll` every one, AVM1's `stopAllSounds` and its global Sound's `stop`
 alike: a stream is silent from there on, whatever blocks its clip plays on
 to, until the clip stops, jumps or loops, `play()` alone not starting it
-(recorded in Flash Player 32). A stream counts the time its clip advances, each frame as
+(recorded in Flash Player 32). A clip's own `Sound.stop` leaves its stream
+playing there. A stream counts the time its clip advances, each frame as
 long as one of its blocks ("The frames keep to a stream", below).
 `PlayingSound.positionMs`, when supplied by the
 host, is elapsed playback from the requested start, including `atMs` and
