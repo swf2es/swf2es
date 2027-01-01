@@ -791,6 +791,38 @@ function rawArea(fill: { vertices: Float64Array; indices: Int32Array }): number 
   return area({ vertices: fill.vertices, indices: Uint32Array.from(fill.indices) });
 }
 
+test("points that differ in their last bits alone lose no loop of a contour", async () => {
+  const x = await rawRender();
+  // As a nine-slice whose middle has no width gives them: the two lefts are a bit apart.
+  const left = -15.28188824662813;
+  const before = -15.281888246628128;
+  const contour = (a: number, b: number): number[] => [
+    a,
+    24.6,
+    45.9,
+    -49.4,
+    a,
+    42.25,
+    b,
+    -34.4,
+    30.3,
+    -14.2,
+  ];
+  const want = rawArea(rawFill(x, [contour(left, left)], false));
+  for (const scale of [2 ** -20, 1, 2 ** 15]) {
+    for (const turned of [false, true]) {
+      const points = contour(left, before).map((value) => value * scale);
+      const fill = rawFill(x, [turned ? points.map((_, i) => points[i ^ 1]) : points], false);
+      assert.equal(fill.by, LIBTESS2);
+      assert.ok(Math.abs(rawArea(fill) / scale ** 2 - want) < 1e-4, `${scale} ${turned}`);
+    }
+  }
+
+  // As small as numbers come.
+  const tiny = contour(left, before).map((value) => value * 1e-310);
+  assert.equal(rawFill(x, [tiny], false).status, 0);
+});
+
 function winding(contours: number[][], px: number, py: number): number {
   let n = 0;
   for (const p of contours) {

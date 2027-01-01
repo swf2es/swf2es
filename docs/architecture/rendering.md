@@ -87,7 +87,10 @@ triangles checked along scanlines against the contours' winding before they are 
 (`native/src/render/crossings.zig`, `lyon.zig`), whose sweep takes a tenth
 of the time libtess2's quadratic one does there; every other fill stays
 with libtess2, which fills a few self-crossing even-odd shapes correctly
-that lyon covers twice in places. What libtess2 or lyon refuses or fails
+that lyon covers twice in places. Coordinates all but equal are made equal
+first (`merged` in `tessellate.zig`): of points a few of a double's last bits
+apart, as a nine-slice whose middle has no width gives, it lost whole loops.
+What libtess2 or lyon refuses or fails
 at, the module fills itself by bands: each horizontal band between vertices and
 crossings filled as disjoint trapezoids under its winding rule
 (`bands.zig`). A fill that crosses itself some 200,000 times or more, for
