@@ -1306,8 +1306,11 @@ whole in them is read in the call, so `bufferLength` tells of it at once.
   has no pictures it is called for each tag.
 - *The end* is told by `endSequence`: `Buffer.Flush`, and `Buffer.Empty` once all
   was played. Without it a stream that runs dry tells `Buffer.Empty` too and waits.
-  There is no `Play.Start`, `Play.Stop` or `Play.Complete`, and more bytes may come
-  after the end. Its pauses are told to a SWF of any version.
+  There is no `Play.Start`, `Play.Stop` or `Play.Complete`. Its pauses are told to a
+  SWF of any version.
+- *More bytes may come after the end*, and play on at once, with no key frame first:
+  the decoder of Flash's own codecs is kept for that, as they build on the last
+  picture. In H.264 that one stands until the next key frame, in Flash as well.
 - *Nothing is kept*: what was played is let go of, as a page may give bytes for
   hours. Only H.264 is kept from the last key frame on, for a decoder that fails,
   and no more than 4,096 packets of it.

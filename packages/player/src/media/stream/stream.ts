@@ -473,7 +473,7 @@ export class NetStream {
     appended.reopen();
     this.queue.push(...(this.rest?.events ?? []));
     this.rest = null;
-    this.restart({ index: this.next, time: this.played });
+    this.restart({ index: this.next, time: this.played }, true);
     this.awaits();
   }
 
@@ -631,10 +631,11 @@ export class NetStream {
 
     this.tell();
     this.starting &&= this.held;
-    // From here on only a seek plays, from a key frame, for which there are new decoders.
+    // From here on only a seek plays, from a key frame, for which there are new decoders, or
+    // what a script gives after the end it told.
     const over = this.state === "ended" || this.state === "dead";
     if (over && this.target === null && !this.pictures.behind) {
-      this.pictures.rest();
+      this.pictures.rest(this.appending && this.state === "ended");
       this.sound?.rest();
     } else if (this.paused || this.resting) {
       this.pictures.keep();
@@ -736,8 +737,8 @@ export class NetStream {
     this.told.clear();
   }
 
-  /** Playing goes on from `place`: nothing read before counts. */
-  private restart({ index, time }: Pick<Place, "index" | "time">): void {
+  /** Playing goes on from `place`: nothing read before counts, but for the picture where that `goesOn`. */
+  private restart({ index, time }: Pick<Place, "index" | "time">, goesOn = false): void {
     this.next = index;
     this.played = time;
     this.flushed = false;
@@ -750,7 +751,11 @@ export class NetStream {
     this.soundOut = 0;
     this.dropSound();
     this.soundSetup = this.feed?.setupBefore("aac", index) ?? null;
-    this.pictures.restart(index);
+    if (goesOn) {
+      this.pictures.goOn(index);
+    } else {
+      this.pictures.restart(index);
+    }
   }
 
   private dropSound(): void {

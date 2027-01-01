@@ -226,6 +226,19 @@ export class Pictures {
     this.late?.start(index, waits);
   }
 
+  /**
+   * As restart(), but from where it ended, without a wait for a key frame:
+   * a codec of Flash's own builds on the last picture, which stays in H.264
+   * until the next key frame, in Flash as well.
+   */
+  goOn(index: number): void {
+    if (this.codec === null) {
+      this.restart(index);
+    } else {
+      this.late?.start(index, true);
+    }
+  }
+
   /** Another file plays: until its first picture nothing is shown, or the last one still if it is `kept`. */
   clear(kept: boolean): void {
     this.source.outdate();
@@ -266,10 +279,16 @@ export class Pictures {
     return this.decoder !== null || !!this.late?.open;
   }
 
-  /** Nothing is decoded any more but from another key frame on: the decoder is let go of. */
-  rest(): void {
-    this.decoder?.pictures.close();
-    this.decoder = null;
+  /**
+   * Nothing is decoded any more but from another key frame on: the decoder
+   * is let go of, but for one that goOn() needs where more `mayCome`.
+   */
+  rest(mayCome = false): void {
+    if (!mayCome) {
+      this.decoder?.pictures.close();
+      this.decoder = null;
+    }
+
     this.late?.close();
     this.keep();
   }

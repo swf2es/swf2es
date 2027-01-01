@@ -321,6 +321,43 @@ test("pictures given by a handler of their end play on, with no end said of them
   assert.ok(Math.abs(stage.stream.time - before - 0.2) < 0.03);
 });
 
+test("after an end pictures go on from the last one, and need no key frame", async () => {
+  const film = { video: 3000, key: 3000, meta: null };
+  for (const action of [null, "resetSeek"] as const) {
+    const stage = await fed(flvHeader(), Uint8Array.of(0, 0, 0, 0), tagsOf(film, 0, 1400));
+    give(stage, "endSequence");
+    assert.match(stage.pass(2000).take(), /full empty$/);
+    assert.deepEqual([stage.stream.time, stage.picture], [1.3, 13]);
+    assert.ok(!stage.awake);
+    if (action) {
+      give(stage, action);
+    }
+
+    give(stage, tagsOf(film, 1400), "endSequence");
+    await settled();
+    const at = action ? 1300 : 1400;
+    assert.deepEqual(toldBy(stage, 20), [
+      `full ${stage.now}/${at / 1000}`,
+      `flush ${stage.now}/${at / 1000}`,
+    ]);
+    stage.pass(480);
+    assert.equal(stage.stream.time, (at + 480) / 1000);
+    // Only its first block is its own: the others are the key frame's, as its decoder has them.
+    const { picture } = stage.stream.source;
+    assert.ok(picture && "pixels" in picture);
+    assert.equal(stage.picture, Math.round((at + 480 + (1400 - at)) / 100));
+    assert.ok(stage.stream.decodedFrames > 14);
+    assert.match(stage.pass(2000).take(), /full empty$/);
+  }
+
+  // A seek starts anew, from a key frame.
+  const sought = await fed(streamFile({ video: 1000 }), "endSequence");
+  sought.pass(2000).take();
+  sought.stream.seek(0);
+  give(sought, "resetSeek", tagsOf(film, 100));
+  assert.equal(sought.stream.bufferLength, 0);
+});
+
 test("bytes that are no FLV end the stream for good, and the log says so once", async () => {
   const text = new TextEncoder().encode("This is no film at all.");
   const stage = await fed(text);
@@ -448,6 +485,20 @@ test("H.264 goes on after an end, which made its decoder give all it had", async
     shown.map((picture) => picture.split("@")[0]),
     ["20", "21", "22", "23", "24"],
   );
+
+  // With no key frame first the time goes on at once, and the pictures with the next one.
+  await stage.step(1000);
+  const { time } = stage.stream;
+  const later = Array.from({ length: 8 }, (_, i) => h264Tag(i * 100, [30 + i], { key: i === 4 }));
+  give(stage, "resetBegin", flv(later.map(({ tag }) => tag)), "endSequence");
+  const start = Math.round(time * 1000);
+  await stage.step(200);
+  assert.ok(Math.abs(stage.stream.time * 1000 - start - 170) <= 30, `${stage.stream.time}`);
+  const next = (await shownBy(stage, 1500)).map((picture) => {
+    const [number, at] = picture.split("@").map(Number);
+    return `${number}@${at - start}`;
+  });
+  assert.deepEqual(next, ["34@400", "35@460", "36@560", "37@660"]);
 });
 
 /** A stream of bytes with a device that plays it. */
