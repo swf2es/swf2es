@@ -258,8 +258,14 @@ export class StreamSound implements Arriving {
 
     const from = Math.max(this.last, this.silentFrom);
     const length = time - from;
+    const before = this.pieces.at(-1);
     if (length >= LONGEST_SILENCE) {
       this.silentFrom = time;
+    } else if (length > 0 && before && isSilence(before) && from === this.last) {
+      // One piece, however many pictures it is for.
+      before.length += length;
+      this.end += length;
+      this.last = time;
     } else if (length > 0) {
       this.push({ ...SILENCE, time: from }, length);
     }
@@ -268,16 +274,36 @@ export class StreamSound implements Arriving {
   /** Sound of `time` comes after all, as where the pictures are ahead in the file: what is not played of the silence goes. */
   private uncover(time: number): void {
     const { pieces } = this;
-    const from = this.fed ?? this.position;
     for (let piece = pieces.at(-1); piece && isSilence(piece); piece = pieces.at(-1)) {
-      if (this.last <= time || piece.start < from) {
+      const kept = Math.max(time - piece.time, (this.fed ?? this.position) - piece.start);
+      if (kept >= piece.length) {
+        return;
+      }
+
+      piece.length = Math.max(0, kept);
+      this.end = piece.start + piece.length;
+      this.last = piece.time + piece.length;
+      if (kept > 0) {
         return;
       }
 
       pieces.pop();
-      this.end = piece.start;
-      this.last = piece.time;
     }
+  }
+
+  /**
+   * How many pieces the device may have: not the silence after the last
+   * sound, in place of which more sound may come. The player's clock leads
+   * through that.
+   */
+  private get sure(): number {
+    const { pieces } = this;
+    let count = pieces.length;
+    while (count > 0 && isSilence(pieces[count - 1])) {
+      count--;
+    }
+
+    return count;
   }
 
   /** More of it comes after finish(), as of what a script gives. */
@@ -360,15 +386,22 @@ export class StreamSound implements Arriving {
       return pieces[0].time + this.position - pieces[0].start;
     }
 
+    const moved = this.position + passed;
     if (led === "clock") {
       // Before it moves on: a device that starts now has what comes next, all of it.
       this.feed();
-      this.position += passed;
+      this.position = moved;
     }
 
     this.feed();
     if (led === "device") {
       this.position = this.heard();
+    }
+
+    if (this.quiet) {
+      // The device goes on from wherever this is once there is sound again.
+      this.position = Math.max(this.position, this.fed ?? 0, Math.min(moved, this.end));
+      this.fed = null;
     }
 
     let heard = 0;
@@ -387,6 +420,17 @@ export class StreamSound implements Arriving {
     // Without a device nothing else takes them from the decoder.
     this.aac?.skip(this.position);
     return time;
+  }
+
+  /** Whether the device has played all it may have, and silence follows. */
+  private get quiet(): boolean {
+    const { pieces, fed, sure } = this;
+    return (
+      sure < pieces.length &&
+      fed !== null &&
+      fed >= pieces[sure].start &&
+      this.position >= fed - EDGE
+    );
   }
 
   private get over(): boolean {
@@ -582,18 +626,21 @@ export class StreamSound implements Arriving {
 
     try {
       const held: Float32Array[][] = [];
-      for (let i = 0; i < pieces.length && pieces[i].start < until && held.length < MOST; i++) {
-        const { decoded, unheard, start } = pieces[i];
+      const { sure } = this;
+      for (let i = 0; i < sure && pieces[i].start < until && held.length < MOST; i++) {
+        const { decoded, unheard, start, length } = pieces[i];
         // The last one's length is not known yet: that can wait until it is reached.
-        const open = unheard && !isSilence(pieces[i]) && i === pieces.length - 1 && !this.complete;
+        const open = unheard && i === pieces.length - 1 && !this.complete;
         if (decoded === false || (open && start > played + EDGE)) {
           // It plays on once that is there.
           break;
         }
 
-        if (pieces[i].start + pieces[i].length > this.fed) {
-          held.push(this.decoded(pieces[i], this.fed));
-          this.fed = pieces[i].start + pieces[i].length;
+        // Silence may be of any length.
+        const to = isSilence(pieces[i]) ? Math.min(start + length, until) : start + length;
+        if (to > this.fed) {
+          held.push(this.decoded(pieces[i], this.fed, to));
+          this.fed = to;
         }
       }
 
@@ -610,12 +657,12 @@ export class StreamSound implements Arriving {
     }
   }
 
-  /** `piece` as the device plays it, from `fed` on. */
-  private decoded(piece: Piece, fed: number): Float32Array[] {
-    const { codec, start, length, pcm } = piece;
+  /** `piece` as the device plays it, from `fed` on, and up to `to` where it is silence. */
+  private decoded(piece: Piece, fed: number, to: number): Float32Array[] {
+    const { codec, start, pcm } = piece;
     if (piece.unheard) {
       const at = (ms: number) => Math.round((ms * EXTRACT_RATE) / 1000);
-      const silence = new Float32Array(at(start + length) - at(Math.max(fed, start)));
+      const silence = new Float32Array(at(to) - at(Math.max(fed, start)));
       return [silence, silence];
     }
 

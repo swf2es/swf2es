@@ -380,9 +380,7 @@ test("a silent part is silence to the device, however late it comes", async () =
   assert.equal(dry.stage.take(), "full Video.DimensionChange empty");
   const ahead = flv([
     ...Array.from({ length: 11 }, (_, i) => videoTag(i * 100, numbered(i))),
-    ...Array.from({ length: 10 }, (_, i) =>
-      flvTag(8, [0x3e, ...new Uint8Array(8820).fill(2)], { time: i * 100 }),
-    ),
+    ...Array.from({ length: 10 }, (_, i) => loudTag(2, i)),
   ]);
   give(dry.stage, "resetBegin", silent, "resetBegin", ahead, "endSequence");
   await dry.stage.live(1000);
@@ -391,6 +389,38 @@ test("a silent part is silence to the device, however late it comes", async () =
   // From where the first was left, 0.84 s, to the end.
   assert.equal(Math.round(lengthOf(dry.device.last)), 3900 - 840);
   assert.equal(dry.stage.take(), "full flush empty");
+});
+
+test("the time does not stand still where a part's pictures are ahead of its sound", async () => {
+  for (const ahead of [2, 6]) {
+    const { stage, device } = heard();
+    const { stream } = stage;
+    // The first part's pictures and sound are over at once, so that the next one's follow on both.
+    const last = flvTags([videoTag(1000, numbered(10))]).subarray(4);
+    give(stage, loud(1, 0), last, "resetBegin", flv([]));
+    const tags = Array.from({ length: 20 + ahead }, (_, i) => [
+      ...(i < 20 ? [{ i, tag: videoTag(i * 100, numbered(10 + i)) }] : []),
+      ...(i < ahead ? [] : [{ i: i - ahead, tag: loudTag(2, i - ahead) }]),
+    ]).flat();
+
+    // One at a time, each 800 ms before it is due, as by a page that reads a stream as it plays.
+    let still = 0;
+    for (let time = -1; stream.time < 2.5; time = stream.time) {
+      while (tags.length > 0 && tags[0].i * 100 <= stage.now - 1000 + 800) {
+        give(stage, flvTags([tags[0].tag]).subarray(4));
+        tags.shift();
+      }
+
+      await stage.live(20);
+      still += stream.time === time ? 1 : 0;
+      assert.ok(stage.now < 5000, `it stands at ${stream.time}`);
+    }
+
+    assert.ok(still <= 1, `${ahead * 100} ms ahead it stood for ${still * 20} ms`);
+    // Nothing is put between the two parts' sound.
+    const at = (ms: number) => device.last.samples[0][Math.round(ms * 44.1)] * 32768;
+    assert.deepEqual([at(990), at(1010)].map(Math.round), [0x0101, 0x0202]);
+  }
 });
 
 test("a silent part's pauses are waited out, but for a long one, and none of it is kept", async () => {
@@ -728,15 +758,20 @@ function heard(codecs: LateCodecs | null = null) {
 
 /** A second of PCM whose samples are `level`, with a picture `n` every 100 ms. */
 function loud(level: number, n: number): Uint8Array {
-  const body = new Uint8Array(1 + 8820).fill(level);
-  // 44.1 kHz, 16 bits, one channel.
-  body[0] = 0x3e;
   return flv(
     Array.from({ length: 10 }, (_, i) => [
       videoTag(i * 100, numbered(n + i)),
-      flvTag(8, body, { time: i * 100 }),
+      loudTag(level, i),
     ]).flat(),
   );
+}
+
+/** The `i`th 100 ms of it, without the picture. */
+function loudTag(level: number, i: number): Uint8Array {
+  const body = new Uint8Array(1 + 8820).fill(level);
+  // 44.1 kHz, 16 bits, one channel.
+  body[0] = 0x3e;
+  return flvTag(8, body, { time: i * 100 });
 }
 
 test("the parts' sound is one run to the device, also where one comes after the end was told", async () => {
