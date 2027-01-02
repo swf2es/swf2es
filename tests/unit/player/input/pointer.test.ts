@@ -1122,6 +1122,30 @@ test("a click on a link opens its page, as Flash Player 32 and AIR do", { skip }
   }
 });
 
+test("a host that throws for a link's page keeps the click its events", { skip }, async () => {
+  const errors: unknown[] = [];
+  const refused = new Error("no page");
+  const { player, cmd, input } = await gaps(false, {
+    url: "http://example.test/dir/main.swf",
+    navigate: () => {
+      throw refused;
+    },
+    onUncaught: (error) => errors.push(error),
+  });
+  try {
+    cmd("field", "links");
+    cmd("set", "links", "htmlText", "<a href='page.html'>abcdefgh</a> plain");
+    input("down", 6, 208);
+    assert.deepEqual(input("up", 6, 208), [
+      "mouseUp links null false 6,8 @6,208",
+      "click links null false 6,8 @6,208",
+    ]);
+    assert.deepEqual(errors, [refused]);
+  } finally {
+    player.destroy();
+  }
+});
+
 test("published static labels take selection, links and wheel input while ordinary mouse events pass over them", {
   skip,
 }, async () => {

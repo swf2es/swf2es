@@ -959,3 +959,83 @@ test("a click on a field's link calls its function or opens its page, as in Flas
     movie.player.destroy();
   }
 });
+
+test("a link in a button's text finds its function from the clip the button is in, as in Flash", async () => {
+  const text = (id: number, call: string) =>
+    w.editText(id, `<a href='asfunction:${call}'>abcdefgh</a>`, 2000, 440, 0, {
+      html: true,
+      readOnly: true,
+    });
+  const movie = await play(
+    `
+    function fn(arg) { trace("root " + arg + " " + this); }
+    sp.fn = function(arg) { trace("sp " + arg + " " + this); };
+    stop();`,
+    {},
+    8,
+    [
+      text(1, "fn,one"),
+      text(2, "_parent.fn,two"),
+      w.button2Records(3, [{ states: 15, character: 1 }]),
+      w.button2Records(4, [{ states: 15, character: 2 }]),
+      w.sprite(5, 1, [
+        w.place({ depth: 1, character: 3, name: "own" }),
+        w.place({ depth: 2, character: 4, name: "up", matrix: { tx: 0, ty: 600 } }),
+        w.showFrame(),
+      ]),
+      w.place({ depth: 1, character: 5, name: "sp" }),
+    ],
+  );
+  try {
+    take(movie);
+    for (const [y, line] of [
+      [10, "sp one _level0.sp"],
+      [40, "root two _level0"],
+    ] as const) {
+      const at = { x: 10, y };
+      movie.player.pointer?.handle("move", at);
+      movie.player.pointer?.handle("down", { ...at, button: 0 });
+      movie.player.pointer?.handle("up", { ...at, button: 0 });
+      assert.deepEqual(take(movie), [line]);
+
+      const open = movie.player.contextMenu(at).find((item) => item.caption === "Open");
+      open?.select();
+      assert.deepEqual(take(movie), [line]);
+    }
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+test("a link that opens no page has its own target, not a new window for it", async () => {
+  const opened: [string, string][] = [];
+  const commands: [string, string][] = [];
+  const link = (y: number, attributes: string) =>
+    `createTextField("t${y}", ${y}, 0, ${y}, 150, 22); t${y}.html = true;
+     t${y}.htmlText = "<a ${attributes}>abcdefgh</a>";`;
+  const movie = await play(
+    `${link(10, "href='FSCommand:bare'")}
+     ${link(40, "href='FSCommand:named,x' target='help'")}
+     ${link(70, "href='page.html'")}
+     stop();`,
+    {
+      navigate: (url, window) => opened.push([url, window]),
+      fsCommand: (command, args) => commands.push([command, args]),
+    },
+  );
+  try {
+    for (const y of [20, 50, 80]) {
+      movie.player.pointer?.handle("move", { x: 10, y });
+      movie.player.pointer?.handle("down", { x: 10, y, button: 0 });
+      movie.player.pointer?.handle("up", { x: 10, y, button: 0 });
+    }
+
+    assert.deepEqual(commands, [
+      ["bare", ""],
+      ["named,x", "help"],
+    ]);
+    assert.deepEqual(opened, [["page.html", "_blank"]]);
+  } finally {
+    movie.player.destroy();
+  }
+});

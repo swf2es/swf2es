@@ -9,6 +9,7 @@ import type { Keyboard } from "../input/keyboard.js";
 import { below, fieldEntries, linkEntries, takesEntries } from "../input/text-menu.js";
 import type { CharFormat } from "../text/text.js";
 import type { Avm1 } from "./avm1.js";
+import { parentClip } from "./bindings.js";
 import { menuAt } from "./globals/ContextMenu.js";
 
 /** What a script's menu shows: its items, and whether it keeps the quality's. */
@@ -114,11 +115,12 @@ export function followLink(movie: Avm1, field: DisplayObject, link: CharFormat):
 
 /**
  * The link `url` of `field`: an `asfunction:`, in any case, calls the
- * function it names, found from the field's clip, with what follows the
- * comma (Flash Player 32); any other is getURL's, in linkWindow's window.
+ * function it names, found from the clip the field is in, past a button,
+ * with what follows the comma (Flash Player 32); any other is getURL's, a
+ * page in linkWindow's window.
  */
 function openLink(movie: Avm1, field: DisplayObject, url: string, target: string): void {
-  const clip = field.parent ?? movie.root;
+  const clip = parentClip(field) ?? movie.root;
   if (clip === null) {
     return;
   }
@@ -126,7 +128,7 @@ function openLink(movie: Avm1, field: DisplayObject, url: string, target: string
   movie.inActivation(clip, (cx) => {
     const code = movie.rt.version(movie.version);
     if (!/^asfunction:/i.test(url)) {
-      code.getUrl(cx, url, linkWindow(target));
+      code.getUrl(cx, url, target, linkWindow(target));
       return;
     }
 

@@ -865,7 +865,12 @@ export class PointerInput implements Pointer {
   private linkClicked(field: TextObject, url: string, window: string): void {
     const s = this.scripting;
     if (!url.startsWith("event:")) {
-      openLink(s, url, window);
+      // A host that throws is no reason for the button to stay down, nor to lose the mouseUp.
+      try {
+        openLink(s, url, window);
+      } catch (error) {
+        s.tellHost(error);
+      }
     } else if (field.object) {
       const event = s.rt.construct(
         s.rt.classNamed("flash.events::TextEvent"),

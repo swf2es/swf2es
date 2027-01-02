@@ -1244,9 +1244,10 @@ then broadcasts `onChanged(field)`; a script's does not broadcast it.
 A click on a field's link, or its menu's Open, calls the function of an
 `asfunction:` address, in any case, with what follows the first comma as
 its one argument, or none without a comma; the function's path is found
-from the field's clip. Any other address is `getURL`'s. What a click is,
-and which window it opens, is in
-[input.md](architecture/input.md). A clip in button mode takes the press
+from the clip the field is in, for a button's text the clip that holds
+the button. Any other address is `getURL`'s, an `FSCommand:` one with the
+link's target as its arguments. What a click is, and which window a page
+opens in, is in [input.md](architecture/input.md). A clip in button mode takes the press
 from its fields' links.
 
 `MovieClip.setMask`, from SWF 6, takes an object or a path, null or
