@@ -38,7 +38,11 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not on main"
             exit 1
           fi
+      # Chrome and the oracle's image, which the packaging test (tests/packages/run.ts) needs, as in ci.yml.
       - uses: ./.github/actions/setup
+        with:
+          oracle: "true"
+          chromium: "true"
       # codegen.wasm built again with fresh caches, and held to its digests, before it ships.
       - run: node packages/codegen/zig/build.ts --verify
       - run: node tests/packages/run.ts
