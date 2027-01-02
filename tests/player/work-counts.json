@@ -388,7 +388,7 @@
     "readForNothing": 0,
     "texUploads": 43,
     "texUploadBytes": 311552,
-    "sentBytes": 13572140,
+    "sentBytes": 10104092,
     "glyphs": 0,
     "fillContours": 2894,
     "lineNumbers": 67783,
@@ -398,7 +398,7 @@
     "bitmapSamples": 0,
     "fillContoursInAFrame": 1154,
     "lineNumbersInAFrame": 9731,
-    "sentBytesInAFrame": 4140820,
+    "sentBytesInAFrame": 2445564,
     "jsCalls": 789337
   }
 }
