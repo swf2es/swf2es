@@ -26,8 +26,6 @@ export class Download {
   private head: Uint8Array | null = null;
   loaded = 0;
   total = UNKNOWN_TOTAL;
-  /** The decoders its codecs need that are still loading. */
-  preparing = 0;
   private status = 0;
   private local = false;
   private done = false;

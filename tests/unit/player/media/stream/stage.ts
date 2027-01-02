@@ -9,7 +9,8 @@ import type { NetStream } from "../../../../../packages/player/dist/media/stream
 import { Streams } from "../../../../../packages/player/dist/media/stream/streams.js";
 import { numberOf } from "../../../../stream-media.ts";
 
-// Loaded once for all: a stream then waits for it no longer than settled().
+// Loaded once for all: a stream then waits for it no longer than settled(). What decodes MP3 is
+// not: a test with MP3 and a device loads it itself, or steps, which waits for it.
 await loadDecoders();
 
 /** Lets what a promise's end asks for be done. */

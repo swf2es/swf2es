@@ -120,6 +120,8 @@ export const CODED_MP4 = mp4(
 interface Options {
   /** How many frames a decoder keeps until it gives the first of them. */
   held?: number;
+  /** How many turns of the event loop each answer takes. */
+  turns?: number;
   /** The number of the frame, or the packet, at which a decoder fails, once for each time it is named. */
   fails?: number[];
   /** The numbers of those at which every decoder fails. */
@@ -166,6 +168,7 @@ export class LateCodecs {
 
   constructor({
     held = 0,
+    turns = 1,
     fails = [],
     damaged = [],
     refuses = false,
@@ -317,8 +320,12 @@ export class LateCodecs {
         this.tasks.push(task);
         if (!this.busy) {
           this.busy = true;
-          setImmediate(() => this.run());
+          this.wait(turns);
         }
+      }
+
+      private wait(more: number) {
+        setImmediate(() => (more > 1 ? this.wait(more - 1) : this.run()));
       }
 
       private run() {
@@ -326,7 +333,7 @@ export class LateCodecs {
         task?.();
         this.busy = this.tasks.length > 0;
         if (this.busy) {
-          setImmediate(() => this.run());
+          this.wait(turns);
         }
       }
     }

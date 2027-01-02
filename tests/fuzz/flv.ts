@@ -12,11 +12,23 @@
 //   - reading on from any tag gives what follows it;
 //   - a file nothing was done to gives the tags it was made of.
 //
+// A script gives such bytes itself too (NetStream.appendBytes): for a tenth
+// as many streams, files and parts of them in any order, with resets, seeks,
+// ends, pauses and time between them,
+//
+//   - nothing throws, and times and the buffer's length are numbers;
+//   - the same is told and played however the bytes are cut;
+//   - each place the script is told to seek to is where a tag of that time
+//     starts, and the bytes given are left as they were.
+//
 // The generator is seeded, so a run repeats exactly:
 //
 //   node tests/fuzz/flv.ts [cases, 2000] [seed, 1]
 import { type FlvItem, FlvReader } from "../../packages/format/dist/index.js";
 import { flv, flvHeader, flvTag } from "../flv-writer.ts";
+import { streamFile } from "../stream-media.ts";
+import { Device } from "../unit/player/media/stream/device.ts";
+import { Stage } from "../unit/player/media/stream/stage.ts";
 
 const caseCount = Number(process.argv[2] ?? 2000);
 const seed = Number(process.argv[3] ?? 1);
@@ -333,8 +345,139 @@ for (let n = 0; n < caseCount; n++) {
   }
 }
 
+const ACTIONS = ["resetBegin", "resetSeek", "endSequence"] as const;
+const CALLS = ["play", "seek", "back", "pause", "resume", "close", "wait"] as const;
+/** What a script does next: bytes, an action of appendBytesAction or another call, or as many ms that go by. */
+type Step = Uint8Array | (typeof ACTIONS)[number] | (typeof CALLS)[number] | number;
+
+/** A script's steps: mostly as one that means it, now and then any. */
+function film(): Step[] {
+  const steps: Step[] = [];
+  for (let n = 1 + below(10); n > 0; n--) {
+    const whole = below(3) > 0;
+    const made =
+      below(4) === 0
+        ? file().bytes
+        : streamFile({
+            video: below(3) * below(900),
+            sound: below(3) * below(900),
+            frame: 20 + below(200),
+            key: 20 * (1 + below(60)),
+          });
+    const bytes = below(3) === 0 ? mutate(made) : made;
+    if (below(5) > 0) {
+      steps.push(whole ? "resetBegin" : "resetSeek");
+    }
+
+    // Past the header and the size before the first tag, or anywhere.
+    const from = whole ? 0 : below(4) > 0 ? 13 : below(bytes.length);
+    steps.push(bytes.slice(from), below(2) * below(1500));
+    for (let k = below(3); k > 0; k--) {
+      steps.push(pick([...CALLS, "endSequence", "seek"] as const), below(2) * below(600));
+    }
+  }
+
+  return steps;
+}
+
+/** All that a script is told as it does `steps`, each piece cut as `size` says. */
+async function giving(steps: readonly Step[], size: () => number): Promise<string[]> {
+  const stage = new Stage({ audio: new Device().audio });
+  const { stream } = stage;
+  const told: string[] = [];
+  // What was read since the last reset, before the step; after a seek nothing is.
+  let before: Uint8Array = new Uint8Array(0);
+  let shut = false;
+  stage.on = (event) => told.push(`${event} ${stream.time}`);
+  stream.play(null);
+  for (const step of steps) {
+    if (typeof step === "number") {
+      await stage.step(step);
+    } else if (typeof step !== "string") {
+      const given = step.slice();
+      for (let at = 0; at < step.length; ) {
+        const piece = step.slice(at, at + size());
+        at += piece.length;
+        for (const point of stream.append(piece) ?? []) {
+          const inStep = point.at + 4 - before.length;
+          const [high, middle, low, top] = [0, 1, 2, 3].map(
+            (i) => step[inStep + i] ?? before[point.at + 4 + i],
+          );
+          const time = ((top << 24) | (high << 16) | (middle << 8) | low) >>> 0;
+          check(time === point.time >>> 0, `${point.time} told of a tag at ${time}`);
+          told.push(`point ${point.time} ${point.at}`);
+        }
+      }
+
+      check(Buffer.compare(step, given) === 0, "the stream wrote into the script's bytes");
+      before = shut ? before : Buffer.concat([before, step]);
+    } else if (step === "resetBegin" || step === "resetSeek" || step === "endSequence") {
+      stream.appendAction(step);
+    } else {
+      done(stream, step);
+    }
+
+    if (step === "resetBegin" || step === "resetSeek" || step === "play") {
+      before = new Uint8Array(0);
+      shut = false;
+    } else if (step === "seek" || step === "close") {
+      shut = step === "seek" && !stream.idle;
+    }
+
+    const { time, bufferLength } = stream;
+    check(Number.isFinite(time) && bufferLength >= 0, `time ${time}, buffer ${bufferLength}`);
+    told.push(`${time} ${bufferLength} ${stage.picture} ${stage.warnings.length}`);
+  }
+
+  await stage.step(3000);
+  told.push(`${stream.time} ${stage.picture}`);
+  stream.end();
+  return told;
+}
+
+function done(stream: Stage["stream"], call: (typeof CALLS)[number]): void {
+  switch (call) {
+    case "play":
+      stream.play(null);
+      break;
+    case "seek":
+      stream.seek(1);
+      break;
+    case "back":
+      stream.seek(-1);
+      break;
+    case "wait":
+      stream.bufferTime = 2;
+      break;
+    default:
+      stream[call]();
+  }
+}
+
+// What decodes MP3 is compiled at the first of it, and here takes its time, as on a busy
+// machine: a player stepped by hand waits for it, so that every run is the same.
+const { compile } = WebAssembly;
+WebAssembly.compile = async (bytes) => {
+  await new Promise((done) => setTimeout(done, 4));
+  return compile(bytes);
+};
+
+let events = 0;
+for (let n = 0; n < caseCount / 10; n++) {
+  const steps = film();
+  try {
+    const told = await giving(steps, () => Number.POSITIVE_INFINITY);
+    const cut = await giving(steps, pick(SIZES));
+    const other = told.findIndex((line, i) => line !== cut[i]);
+    check(same(told, cut), `as it is cut, ${cut[other]} in place of ${told[other]}`);
+    events += told.length;
+  } catch (e) {
+    failures.push(`stream ${n}: ${(e as Error).message}`);
+  }
+}
+
 console.log(
-  `flv fuzz: ${caseCount} cases from seed ${seed}, ${given} tags, ${refused} files refused`,
+  `flv fuzz: ${caseCount} cases from seed ${seed}, ${given} tags, ${refused} files refused, ${events} things told of bytes given`,
 );
 if (failures.length) {
   console.log(failures.slice(0, 20).join("\n"));

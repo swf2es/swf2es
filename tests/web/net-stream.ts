@@ -5,7 +5,7 @@
 // its place. So in AS3, and played to its end in ActionScript 2; in Flash's
 // own codecs, and in H.264 and AAC, which the browser decodes, in an FLV and
 // in MP4s with their index first and last, and one whose frames come a while
-// after its index; with a page that has no WebCodecs, and the colours it makes
+// after its index; with the FLVs' bytes given by the script; with a page that has no WebCodecs, and the colours it makes
 // of H.264.
 //
 //   node tests/web/net-stream.ts
@@ -232,14 +232,15 @@ const ended = ({ statuses }: Run) => statuses.some(([code]) => code === "Buffer.
 
 /**
  * The time never goes back, and the picture is the one nearest to it, or was
- * since the frame before, where the file's first is shown at `first` ms.
+ * since the frame before, where its first, number `from`, is shown at `first`
+ * ms, and until then.
  */
-function inStep({ frames }: Run, first = 0): void {
+function inStep({ frames }: Pick<Run, "frames">, first = 0, from = 0): void {
   // A busy machine draws few: each is looked at.
-  assert.ok(frames.length >= 10, `${frames.length} frames`);
+  assert.ok(frames.length >= (from > 0 ? 5 : 10), `${frames.length} frames`);
   const nearest = (seconds: number) => {
-    const n = Math.round((seconds * 1000 - first) / PICTURE);
-    return Math.max(0, Math.min(n, pictures.length - 1));
+    const n = from + Math.round((seconds * 1000 - first) / PICTURE);
+    return Math.max(from, Math.min(n, pictures.length - 1));
   };
   let before = 0;
   for (const [, time, blue] of frames) {
@@ -256,12 +257,12 @@ function inStep({ frames }: Run, first = 0): void {
   }
 }
 
-/** What is heard at a frame is what the file has at the stream's time, by 80 ms. */
-function heard({ frames }: Run, from: number): void {
+/** What is heard at a frame is what the file has at the stream's time, by 80 ms, which starts at `start` ms of it. */
+function heard({ frames }: Pick<Run, "frames">, from: number, start = 0): number {
   const APART = 80;
   let loud = 0;
   for (const [, seconds, , loudness] of frames) {
-    const time = seconds * 1000;
+    const time = seconds * 1000 + start;
     if (time < from || time > LENGTH) {
       continue;
     }
@@ -274,6 +275,12 @@ function heard({ frames }: Run, from: number): void {
     }
   }
 
+  return loud;
+}
+
+/** That, and a beep was heard in more than one frame. */
+function beeped(run: Run, from: number): void {
+  const loud = heard(run, from);
   assert.ok(loud > 1, `a beep heard at ${loud} frames`);
 }
 
@@ -310,10 +317,51 @@ for (const [name, swf, file] of [
   );
   assert.deepEqual([run.events, run.said], [[], []]);
   inStep(run, file === "step.flv" ? 0 : LATER);
-  heard(run, 0);
+  beeped(run, 0);
   const [, time] = run.frames[run.statuses[stopped][1] - 1];
   assert.ok(time > 2.9 && time < 3.1, `ended at ${time}`);
   console.log(`ok NetStream: ${name} plays ${file} to its end, time and pictures as it is heard`);
+}
+
+// The same bytes given by the script: whole, and from a key frame on once some of it was played.
+for (const file of ["step.flv", "h264.flv"]) {
+  const first = file === "step.flv" ? 0 : LATER;
+  const given = (how: string) =>
+    playing("no-user-gesture-required", async (evaluate) => {
+      await answer(evaluate, start(as3, `/streams/${file}&given=${how}`));
+      return until(evaluate, "the end of what was given", ended);
+    });
+  const told = ({ statuses }: Run) => statuses.map(([code]) => code);
+  const whole = await given("whole");
+  const shown = "Video.DimensionChange";
+  const without = (codes: string[]) => codes.filter((code) => code !== shown);
+  // The first picture may be shown before the buffer is full, or after.
+  assert.equal(told(whole).filter((code) => code === shown).length, 1);
+  assert.deepEqual(without(told(whole)), ["Buffer.Full", "Buffer.Flush", "Buffer.Empty"]);
+  assert.deepEqual([whole.events, whole.said], [[], []]);
+  inStep(whole, first);
+  beeped(whole, 0);
+
+  const sought = await given("sought");
+  assert.deepEqual(without(told(sought)), [
+    "Buffer.Full",
+    "SeekStart.Notify",
+    "Seek.Notify",
+    "Buffer.Full",
+    "Buffer.Flush",
+    "Buffer.Empty",
+  ]);
+  assert.deepEqual(sought.said, []);
+  const { frames } = sought;
+  const again = frames.findIndex(([, time], i) => i > 0 && time < frames[i - 1][1]);
+  const [before, after] = [frames.slice(0, again), frames.slice(again)];
+  inStep({ frames: before }, first);
+  const loud = heard({ frames: before }, 0);
+  // The time starts at 0 there, at the picture of 2 s.
+  inStep({ frames: after }, first, 20);
+  // The sound's device is opened anew, which takes it a moment.
+  assert.ok(loud + heard({ frames: after }, 2200, 2000) > 0, "no beep heard");
+  console.log(`ok NetStream: the bytes of ${file} play as it does, and from a key frame on`);
 }
 
 // An MP4 as a slow server sends it: its index, and a while later a key frame of half a megabyte
@@ -381,7 +429,7 @@ inStep(held);
 const joined = held.frames.find(([now]) => now > (held.ran as number));
 assert.ok(joined && joined[1] < 1.7, `let go at ${joined?.[1]}`);
 // The device takes a moment to open.
-heard(held, joined[1] * 1000 + 200);
+beeped(held, joined[1] * 1000 + 200);
 console.log("ok NetStream: sound the browser holds joins at its place once a click lets it");
 
 const WEBCODECS = ["VideoDecoder", "EncodedVideoChunk", "AudioDecoder", "EncodedAudioChunk"];
@@ -393,7 +441,7 @@ for (const file of ["step", "h264"]) {
   if (file === "step") {
     assert.deepEqual(run.said, []);
     inStep(run);
-    heard(run, 0);
+    beeped(run, 0);
     continue;
   }
 
