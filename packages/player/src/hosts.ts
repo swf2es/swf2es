@@ -44,6 +44,15 @@ export type OpenPage = (page: OpenedPage) => void;
 const IN_PLACE = new Set(["_self", "_parent", "_top", ""]);
 
 /**
+ * The window for a link the user opens themself, its `target` as the SWF
+ * gives it: a new one where it names none, or one whose page it would
+ * replace, as no SWF replaces the page it is on, and the user's choice is
+ * to do something all the same.
+ */
+export const linkWindow = (target: string): string =>
+  IN_PLACE.has(target.toLowerCase()) ? "_blank" : target;
+
+/**
  * The browser's navigation, deliberately conservative, as a SWF is not to
  * be trusted by the page that embeds it: only an http: or https: URL opens,
  * so a javascript: one cannot run in the embedding page; a target that
@@ -996,15 +1005,26 @@ export interface ClipboardText {
 }
 
 /**
- * The system's clipboard, written outside a copy event: what a script
- * puts there with System.setClipboard or Clipboard.setData in a mouse or
- * key handler. A copy or cut event the host binds (bindKeyboard) carries
- * its own data, and a paste brings the clipboard's with it, so nothing
- * here reads, as Flash read only in a paste.
+ * The system's clipboard outside the browser's own copy and paste events:
+ * what a script puts there with System.setClipboard or Clipboard.setData in
+ * a mouse or key handler, and what the context menu's entries copy and
+ * paste. A copy or cut event the host binds (bindKeyboard) carries its own
+ * data, and a paste brings the clipboard's with it.
  */
 export interface ClipboardHost {
-  /** Puts `data` on the clipboard; may fail quietly, as a browser refuses it without a user's gesture. */
+  /**
+   * Puts `data` on the clipboard. It may fail, as a browser refuses it
+   * without a user's gesture: what it throws goes no further.
+   */
   write(data: ClipboardText): void;
+  /**
+   * What the clipboard holds, for a Paste the user has just chosen from the
+   * context menu: asked for within that choice and at no other time, not
+   * even to see whether there is anything to paste. Null, or a rejection,
+   * where there is none or the user refuses it. A host that cannot read
+   * leaves it out, and Paste is then disabled.
+   */
+  read?(): Promise<ClipboardText | null>;
 }
 
 /** The copy command, which older pages have: the event it fires takes the data. */
@@ -1029,9 +1049,12 @@ function copyByCommand({ text, html }: ClipboardText): void {
 /**
  * The browser's async Clipboard API, which writes during a user's gesture
  * without asking; HTML only where ClipboardItem takes it, else the text
- * alone. On a page over http, which has none, the copy command. Not where a
- * write is refused: a page may have denied it by its Permissions-Policy,
- * which the command does not heed. Null where there is neither, as in node.
+ * alone. It reads text, which the browser asks the user's leave for, by a
+ * prompt (Chrome) or a Paste button of its own (Firefox and Safari). On a
+ * page over http, which has none, the copy command, and nothing reads. Not
+ * where a write is refused: a page may have denied it by its
+ * Permissions-Policy, which the command does not heed. Null where there is
+ * neither, as in node.
  */
 export function browserClipboard(): ClipboardHost | null {
   const { navigator, document } = globalThis as { navigator?: Navigator; document?: Document };
@@ -1054,6 +1077,10 @@ export function browserClipboard(): ClipboardHost | null {
           : clipboard.writeText(text);
       written.catch(() => {});
     },
+    read:
+      typeof clipboard.readText === "function"
+        ? async () => ({ text: await clipboard.readText() })
+        : undefined,
   };
 }
 

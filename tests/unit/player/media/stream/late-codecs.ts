@@ -3,7 +3,20 @@
 // packet's last byte is its number, and a setup's its picture's size.
 import type { MediaCodecs } from "../../../../../packages/player/dist/media/codecs.js";
 import { flv, flvTag } from "../../../../flv-writer.ts";
-import { videoTag } from "../../../../stream-media.ts";
+import {
+  amf0,
+  avc1,
+  box,
+  fullBox,
+  mp4,
+  mp4a,
+  textSample,
+  tx3g,
+  u32,
+  uuidBox,
+  XMP,
+} from "../../../../mp4-writer.ts";
+import { scriptTag, videoTag } from "../../../../stream-media.ts";
 
 /**
  * Setup data of pictures of `width` by `height`, shown `shown` wide, each of
@@ -58,9 +71,57 @@ export const CODED = flv(
     .map(({ tag }) => tag),
 );
 
+const text = (value: string): number[] => [...new TextEncoder().encode(value)];
+const item = (name: string, kind: number, data: readonly number[]): Uint8Array =>
+  box(name, box("data", u32(kind, 0), data));
+
+/** The same as an MP4, with a title, a cover, XMP, a text and a script tag at 0.4 s. */
+export const CODED_MP4 = mp4(
+  [
+    {
+      scale: 1000,
+      entries: [avc1(setupOf(32, 16), 32, 16)],
+      samples: Array.from({ length: 8 }, (_, n) => ({
+        ...{ data: Uint8Array.of(1, n), length: 100, key: n % 4 === 0 },
+      })),
+    },
+    {
+      scale: 44100,
+      entries: [mp4a([0x12, 0x08])],
+      samples: Array.from({ length: 34 }, (_, n) => ({
+        ...{ data: Uint8Array.of(100 + n), length: 1024 },
+      })),
+    },
+    { scale: 1000, entries: [tx3g()], samples: [{ data: textSample("A text"), length: 800 }] },
+    {
+      scale: 1000,
+      entries: [amf0()],
+      samples: [
+        { data: new Uint8Array(0), length: 400 },
+        { data: scriptTag(0, "onFoo", 1, "two").subarray(11), length: 400 },
+      ],
+    },
+  ],
+  {
+    before: [uuidBox(XMP, text("<x/>"))],
+    more: [
+      box(
+        "udta",
+        fullBox(
+          ...(["meta", 0, 0] as const),
+          fullBox("hdlr", 0, 0, u32(0, 0, 0, 0, 0)),
+          box("ilst", item("\xa9nam", 1, text("A title")), item("covr", 14, [1, 2, 3])),
+        ),
+      ),
+    ],
+  },
+);
+
 interface Options {
   /** How many frames a decoder keeps until it gives the first of them. */
   held?: number;
+  /** How many turns of the event loop each answer takes. */
+  turns?: number;
   /** The number of the frame, or the packet, at which a decoder fails, once for each time it is named. */
   fails?: number[];
   /** The numbers of those at which every decoder fails. */
@@ -107,6 +168,7 @@ export class LateCodecs {
 
   constructor({
     held = 0,
+    turns = 1,
     fails = [],
     damaged = [],
     refuses = false,
@@ -258,8 +320,12 @@ export class LateCodecs {
         this.tasks.push(task);
         if (!this.busy) {
           this.busy = true;
-          setImmediate(() => this.run());
+          this.wait(turns);
         }
+      }
+
+      private wait(more: number) {
+        setImmediate(() => (more > 1 ? this.wait(more - 1) : this.run()));
       }
 
       private run() {
@@ -267,7 +333,7 @@ export class LateCodecs {
         task?.();
         this.busy = this.tasks.length > 0;
         if (this.busy) {
-          setImmediate(() => this.run());
+          this.wait(turns);
         }
       }
     }

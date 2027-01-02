@@ -1,11 +1,12 @@
 // flash.net.NetStream playing files, over the core in media/stream: its
 // calls passed on, its events made AS3's. A netStatus's info, the client's
 // methods and what is told where one fails are as Flash Player 32 has them.
+import type { ClientValue } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import type { SoundMix } from "../../../media/audio.js";
 import { mixOf, updateTimelineMixes } from "../../../media/sounds.js";
-import type { NetStream, StreamListener } from "../../../media/stream/stream.js";
+import type { AppendAction, NetStream, StreamListener } from "../../../media/stream/stream.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
 import { fetchRequest, policyFile } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
@@ -27,6 +28,16 @@ interface State {
   metaData: Value;
   checkPolicyFile: boolean;
 }
+
+/** NetStreamAppendBytesAction's. */
+const ACTIONS: ReadonlySet<Value> = new Set<AppendAction>([
+  "resetBegin",
+  "resetSeek",
+  "endSequence",
+]);
+
+/** `seconds` in whole ms of 32 bits, as Flash keeps them; 0 for what is below 0 or no number. */
+const wholeMs = (seconds: number): number => (seconds > 0 ? (seconds * 1000) >>> 0 : 0) / 1000;
 
 /** The stream of `o`, a NetStream; null for one whose constructor has not run. */
 export const streamOf = (o: AsObject): NetStream | null =>
@@ -72,6 +83,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         }
       });
     return {
+      version: s.rt.swfVersion,
       status: teller((self, code, level, more) => {
         const info: Value[] = ["code", `NetStream.${code}`, "level", level];
         for (const [name, value] of Object.entries(more)) {
@@ -83,25 +95,67 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         dispatchEvent(s, self, made);
       }),
       script: teller((self, handler, data, time) => {
-        const args = argumentsOf(data);
-        const state = stateOf(self);
-        if (handler === "onMetaData") {
-          state.metaData = args[0] ?? null;
-        }
-
-        callClient(self, state.client, handler, args);
-        if (heard(self, "mediaTypeData")) {
-          const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
-          const event = s.rt.classNamed("flash.events::NetDataEvent");
-          const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
-          dispatchEvent(s, self, made);
-        }
+        tellClient(self, handler, argumentsOf(data), time);
+      }),
+      info: teller((self, handler, value, time) => {
+        tellClient(self, handler, [clientValue(value)], time);
       }),
       complete: teller((self) => {
         const info = s.rt.newObject(["code", "NetStream.Play.Complete", "level", "status"]);
         callClient(self, stateOf(self).client, "onPlayStatus", [info]);
       }),
     };
+  };
+
+  /** `self`'s client told, and who listens for all it is told. */
+  const tellClient = (self: AsObject, handler: string, args: Value[], time: number): void => {
+    const state = stateOf(self);
+    if (handler === "onMetaData") {
+      state.metaData = args[0] ?? null;
+    }
+
+    callClient(self, state.client, handler, args);
+    if (heard(self, "mediaTypeData")) {
+      const info = s.rt.newObject(["handler", handler, "args", s.rt.array(args)]);
+      const event = s.rt.classNamed("flash.events::NetDataEvent");
+      const made = s.rt.construct(event, "mediaTypeData", false, false, time / 1000, info);
+      dispatchEvent(s, self, made);
+    }
+  };
+
+  /** What a file's index says, as AS3's objects. */
+  const clientValue = (value: ClientValue): Value => {
+    if (typeof value !== "object") {
+      return value;
+    }
+
+    if (value instanceof Uint8Array) {
+      const array = s.rt.construct(s.rt.classNamed("flash.utils::ByteArray"));
+      const bytes = avm2.bytesOf(s.rt, array);
+      bytes.write(value);
+      bytes.position = 0;
+      return array;
+    }
+
+    if (!("kind" in value)) {
+      return s.rt.array(value.map(clientValue));
+    }
+
+    if (value.kind === "matrix") {
+      return s.rt.construct(s.rt.classNamed("flash.geom::Matrix"), ...value.numbers);
+    }
+
+    const fields = Object.entries(value.fields);
+    if (value.kind === "object") {
+      return s.rt.newObject(fields.flatMap(([name, field]) => [name, clientValue(field)]));
+    }
+
+    const named = s.rt.array([]);
+    for (const [name, field] of fields) {
+      s.rt.setProperty(named, s.rt.publicName(name), clientValue(field));
+    }
+
+    return named;
   };
 
   /** The values after the handler's name in a script tag's `data`, up to one that is broken. */
@@ -154,6 +208,43 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
   };
 
+  /** The client told of a place a script may seek to; nothing where it has no method for that, unlike for what is in the file. */
+  const tellPoint = (client: AsObject, seconds: number, place: number): void => {
+    const name = s.rt.publicName("onSeekPoint");
+    const f = s.rt.hasProperty(client, name) ? s.rt.getProperty(client, name) : undefined;
+    if (f === undefined) {
+      return;
+    }
+
+    if (!s.rt.isInstance(f, s.rt.classNamed("Function"))) {
+      throw s.rt.error("TypeError", 1006, "onSeekPoint");
+    }
+
+    s.rt.call(f, client, seconds, place);
+  };
+
+  /** Plays what `name`, play()'s first argument, says. */
+  const play = (state: State, name: Value): void => {
+    if (typeof name === "boolean" || name === undefined) {
+      return;
+    }
+
+    state.metaData = null;
+    if (name === null) {
+      state.stream.play(null);
+      return;
+    }
+
+    s.checkNetworking("NetStream.play");
+    const file = s.rt.toString(name);
+    const url = file && fetchRequest(s, file, s.url).url;
+    if (url && state.checkPolicyFile) {
+      policyFile(s, resolve(url, "/crossdomain.xml"));
+    }
+
+    state.stream.play(url);
+  };
+
   class NetStreamNatives {
     declare $stream: State | undefined;
     declare $backBufferTime: number | undefined;
@@ -174,8 +265,9 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
 
     /**
      * The file at the first argument; the others, of a server's stream, do
-     * nothing for a file. Null stops what plays, and false, true and
-     * undefined are passed over, as Flash has it.
+     * nothing for a file. Null stops what plays, for a script to give the
+     * bytes itself (appendBytes), and false, true and undefined are passed
+     * over, as Flash has it.
      */
     play(...args: Value[]): void {
       const state = stateOf(this);
@@ -183,25 +275,46 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 2001, 0, 1);
       }
 
-      const [name] = args;
-      if (typeof name === "boolean" || name === undefined) {
-        return;
+      play(state, args[0]);
+    }
+
+    /** play() of its streamName: a file is never changed for another midway, whatever `param` asks for. */
+    play2(param: Value): void {
+      const state = stateOf(this);
+      if (param === null || param === undefined) {
+        throw s.rt.error("ArgumentError", 2001, 0, 1);
       }
 
-      state.metaData = null;
-      if (name === null) {
-        state.stream.play(null);
-        return;
+      const name = s.rt.prop(param as As3<"flash.net::NetStreamPlayOptions">, "streamName");
+      if (name !== null && name !== undefined) {
+        play(state, name);
+      }
+    }
+
+    /**
+     * The bytes of an FLV, all of `array`, wherever its position is: copied,
+     * as a script fills the same array again. The client hears of each place
+     * to seek to in the call. In Flash what it throws then, or gives the
+     * stream itself, loses it the rest of the bytes; here all are in by then.
+     */
+    appendBytes(array: Value): void {
+      const { stream, client } = stateOf(this);
+      const bytes = array == null ? null : avm2.bytesOf(s.rt, array);
+      const points = bytes && stream.append(bytes.buffer.slice(0, bytes.length));
+      if (!points) {
+        throw s.rt.error("TypeError", 2004);
       }
 
-      s.checkNetworking("NetStream.play");
-      const file = s.rt.toString(name);
-      const url = file && fetchRequest(s, file, s.url).url;
-      if (url && state.checkPolicyFile) {
-        policyFile(s, resolve(url, "/crossdomain.xml"));
+      for (const { time, at } of points) {
+        tellPoint(client, time / 1000, at);
       }
+    }
 
-      state.stream.play(url);
+    appendBytesAction(action: Value): void {
+      const { stream } = stateOf(this);
+      if (!ACTIONS.has(action) || !stream.appendAction(action as AppendAction)) {
+        throw s.rt.error("TypeError", 2004);
+      }
     }
 
     close(): void {
@@ -244,6 +357,17 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     receiveVideoFPS(_fps: Value): void {
       stateOf(this);
     }
+
+    // For a server's stream alone, which has frames and a buffer to go back in.
+    step(_frames: Value): void {
+      stateOf(this);
+    }
+
+    get inBufferSeek(): boolean {
+      return false;
+    }
+
+    set inBufferSeek(_value: Value) {}
 
     get client(): Value {
       return stateOf(this).client;
@@ -352,7 +476,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
 
     set backBufferTime(value: Value) {
-      this.$backBufferTime = s.rt.toNumber(value);
+      this.$backBufferTime = wholeMs(s.rt.toNumber(value));
     }
 
     get maxPauseBufferTime(): number {
@@ -360,7 +484,7 @@ export function netStreamNatives(s: Scripting): avm2.Natives {
     }
 
     set maxPauseBufferTime(value: Value) {
-      this.$maxPauseBufferTime = s.rt.toNumber(value);
+      this.$maxPauseBufferTime = wholeMs(s.rt.toNumber(value));
     }
 
     get useHardwareDecoder(): boolean {

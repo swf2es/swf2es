@@ -289,8 +289,8 @@ export interface Operations {
   startDrag(cx: Activation): void;
   /** EndDrag: the drag ends. */
   stopDrag(cx: Activation): void;
-  /** GetURL: fscommand, a load into a level, or a page to open. */
-  getUrl(cx: Activation, url: string, target: string): void;
+  /** GetURL: fscommand, a load into a level, or a page to open, in `window` where that is not the target. */
+  getUrl(cx: Activation, url: string, target: string, window?: string): void;
   /** GetURL2 of the target and the URL on the stack, the target on top, by its flags. */
   getUrl2(cx: Activation, target: Value, url: Value, flags: number): void;
   /**
@@ -787,8 +787,8 @@ function operations(version: number): Operations {
     stopDrag(cx) {
       cx.host.stopDrag?.();
     },
-    getUrl(cx, url, target) {
-      getUrl(cx, url, target, version);
+    getUrl(cx, url, target, window) {
+      getUrl(cx, url, target, version, window);
     },
     getUrl2(cx, target, url, flags) {
       getUrl2(cx, target, url, flags, version);

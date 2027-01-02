@@ -8,6 +8,7 @@ import {
   airLibrary,
   builtinLibrary,
   type CaptureHost,
+  type ClipboardHost,
   type EncryptedStoreHost,
   type FetchHost,
   type FileHost,
@@ -57,7 +58,10 @@ export interface Configuration {
    * playerglobal (playerglobalLibrary). Either left out is the shipped one.
    */
   libraries?: { builtin?: string; playerglobal?: string };
-  /** codegen.wasm's URL: by default what the page's import map gives `@swf2es/codegen/codegen.wasm`. */
+  /**
+   * codegen.wasm's URL: by default what the page's import map gives
+   * `@swf2es/codegen/codegen.wasm`, or the copy of it in a bundler's build.
+   */
   codegen?: string;
   /**
    * Where flash.net.Socket connects: a function from the host and port it
@@ -123,6 +127,14 @@ export interface Configuration {
    * addresses alone, none that a SWF wanted in the page's own frames.
    */
   openPage?: OpenPage;
+  /**
+   * The system's clipboard for what SWFs copy and the context menu's Paste
+   * reads, in place of the browser's: a desktop app's, which needs no
+   * prompt to read it. Its `read` is asked only once the user has chosen
+   * Paste; without one Paste is disabled. Null for no clipboard but the
+   * SWF's own. Ctrl+C, X and V go through the browser's events either way.
+   */
+  clipboard?: ClipboardHost | null;
   /**
    * What flash.system.System reports of memory: none by default, where it
    * reports 0, as before. `browserMemory()` (@swf2es/player) reads
@@ -194,8 +206,10 @@ export interface Configuration {
    * The Web Workers' script: by default @swf2es/player-hosts'
    * dist/thread/player-hosts/web-worker.js beside the module the page
    * loaded @swf2es/player-hosts/workers from, which resolves its imports
-   * without the page's import map. One of another origin, as a CDN's,
-   * starts through a `blob:` module that imports it.
+   * without the page's import map, or the file a bundler made of it. One of
+   * another origin, as a CDN's, starts through a `blob:` module that
+   * imports it; a bundler's file cannot, so a page whose bundle is on
+   * another origin gives one here.
    */
   workerUrl?: string | URL;
   /**
@@ -231,6 +245,14 @@ export interface Configuration {
    * experiment; RenderViewOptions' `bitmapResolution`).
    */
   bitmapResolution?: "stage" | "display";
+  /**
+   * Whether the parts of an animation, above all those that filters or blend
+   * modes draw, are kept as pictures, moved and turned wherever a part holds
+   * the same again, rather than drawn again each frame: many times faster for
+   * a crowd of figures, and a little softer than Flash (an experiment;
+   * RenderViewOptions' `keepPictures`). False by default.
+   */
+  keepPictures?: boolean;
   /**
    * When the JPEG, PNG and GIF images in a SWF's tags are decoded: "load",
    * all of them as the SWF loads, before its first frame (the default), or
@@ -342,10 +364,30 @@ export async function codegenForPlayer(): Promise<Codegen> {
   return createCodegen(await compiledCodegen());
 }
 
+/**
+ * codegen.wasm's URL where the page configures none: what the page's import
+ * map gives its name or, in a bundle, the file the bundler made of it.
+ */
+async function codegenUrl(): Promise<string> {
+  // Read, not called on import.meta: webpack and Rspack, which have none, warn of a call.
+  const resolve = import.meta.resolve;
+  try {
+    return resolve("@swf2es/codegen/codegen.wasm");
+  } catch (error) {
+    // No import map names it, as none does in a bundle: Vite leaves the browser's own resolve.
+    const bundled = await import("@swf2es/codegen/url").catch(() => null);
+    if (!bundled) {
+      throw error;
+    }
+
+    return bundled.codegenUrl;
+  }
+}
+
 /** codegen.wasm compiled, once a page. */
 async function compiledCodegen(): Promise<WebAssembly.Module> {
   codegenModule ??= (async () => {
-    const url = config.codegen ?? import.meta.resolve("@swf2es/codegen/codegen.wasm");
+    const url = config.codegen ?? (await codegenUrl());
     const response = await fetch(url);
     if (!response.ok) {
       throw new Error(`swf2es: codegen.wasm: ${response.status} from ${url}`);

@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/codegen",
-  "version": "0.1.79",
+  "version": "0.1.80",
   "description": "ABC and AVM1 bytecode to ES module compiler (Zig → wasm); identical output in JIT and AOT modes",
   "keywords": [
     "swf",
@@ -26,7 +26,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./codegen.wasm": "./dist/codegen.wasm"
+    "./codegen.wasm": "./dist/codegen.wasm",
+    "./url": {
+      "types": "./dist/url.d.ts",
+      "default": "./dist/url.js"
+    }
   },
   "files": [
     "dist",

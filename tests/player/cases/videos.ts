@@ -5,8 +5,10 @@
 // were decoded.
 import { flv } from "../../flv-writer.ts";
 import { type H264File, h264Tags, type Yuv } from "../../h264-writer.ts";
+import { mp4, videoTrack } from "../../mp4-writer.ts";
 import { scriptTag, videoTag } from "../../stream-media.ts";
 import * as w from "../../swf-writer.ts";
+import { mp4Files } from "../mp4-files.ts";
 import type { Compile } from "../scripts.ts";
 import { type VideoFile, videoClip, videoFile, videoTags } from "../videos.ts";
 import { as1, bare, type PlayerCase, square } from "./common.ts";
@@ -545,21 +547,89 @@ const streamed = ({ frames }: VideoFile, times: number[]): Uint8Array =>
   ]);
 /** Picture 4 is there from 0.8 s to 4 s, where a key frame is. */
 const HELD = [0, 40, 80, 120, 800, 4000, 4040, 4080, 9000];
+/** The same for an MP4: none of its pictures is shown before its time. */
+const HELD_ON = [...HELD.slice(0, 8), 4120];
 
 /**
- * LIT's pictures in H.264 as an FLV, two of three shown before the one that
- * is decoded ahead of them: in greys, which every decoder's conversion to
- * RGB gives alike.
+ * LIT's pictures in H.264, two of three shown before the one that is decoded
+ * ahead of them: in greys, which every decoder's conversion to RGB gives
+ * alike.
  */
-const streamedH264 = (frame: number[], more: Partial<H264File> = {}): Uint8Array => {
+const streamedH264 = (frame: number[], more: Partial<H264File> = {}) => {
   const [white, grey]: Yuv[] = [
     [235, 128, 128],
     [40, 128, 128],
   ];
   const paint = (n: number, column: number, row: number) => (row * 5 + column <= n ? white : grey);
   const file = { width: 80, height: 48, count: frame.length, frame, key: 5, between: 2, paint };
-  return flv(h264Tags({ ...file, ...more }).map(({ tag }) => tag));
+  return h264Tags({ ...file, ...more });
 };
+/** The files of "StreamedVideo" in H.264, each made by `fileOf`; the last is cut on two sides, its pixels half as wide again as high. */
+const streamedFiles = (
+  held: number[],
+  fileOf: (tags: ReturnType<typeof h264Tags>) => Uint8Array,
+) => ({
+  "stream-held.flv": fileOf(streamedH264(held)),
+  "stream-short.flv": fileOf(streamedH264(upTo(12).map((i) => i * 40))),
+  "stream-coded.flv": fileOf(streamedH264(held, { width: 72, height: 44, aspect: [3, 2] })),
+});
+
+/** scripts/StreamedMp4.as in ActionScript 2. */
+const streamedMp4 = (): Uint8Array =>
+  avm1Movie({
+    width: 200,
+    height: 60,
+    tags: [],
+    scripts: [
+      `function told(value) {
+         if (typeof value != "object") { return typeof value + " " + value; }
+         var all = [];
+         for (var name in value) { all.push(name + "=" + told(value[name])); }
+         all.sort();
+         return (value instanceof Array ? "Array" + value.length : "Object") + "{" + all.join(", ") + "}";
+       }
+       var files = ${JSON.stringify(Object.keys(mp4Files).map((name) => name.slice(0, -4)))};
+       var names = ["onMetaData", "onXMPData", "onTextData", "onImageData", "onCuePoint", "onFoo"];
+       var seeks = [1.5, 0.9, 2.999, 4, 3];
+       var lines = {};
+       var streams = {};
+       var nc = new NetConnection(); nc.connect(null);
+       function teller(name, lines) {
+         return function() { lines.push(name + " " + told(arguments)); };
+       }
+       function begin(file) {
+         var stream = new NetStream(nc);
+         var said = [];
+         lines[file] = said;
+         for (var i = 0; i < names.length; i++) { stream[names[i]] = teller(names[i], said); }
+         stream.onStatus = function(info) {
+           var code = info.code.substr(10);
+           if (code == "Seek.InvalidTime") { said.push(code + " " + info.level + " " + info.details); }
+           if (code == "Play.Start" || code == "Play.FileStructureInvalid" || code == "Play.NoSupportedTrackFound") {
+             said.push(code + " " + info.level);
+           }
+         };
+         stream.play(file + ".mp4");
+         streams[file] = stream;
+       }
+       for (var i = 0; i < files.length; i++) { begin(files[i]); }
+       var frame = 0;
+       onEnterFrame = function() {
+         frame++;
+         if (frame % 6 == 0 && seeks.length > 0) {
+           lines.seek.push("at " + int(streams.seek.time));
+           streams.seek.seek(seeks.shift());
+         }
+         if (frame == 42) {
+           lines.seek.push("at " + int(streams.seek.time));
+           for (var i = 0; i < files.length; i++) {
+             trace(files[i]);
+             for (var k = 0; k < lines[files[i]].length; k++) { trace(lines[files[i]][k]); }
+           }
+         }
+       };`,
+    ],
+  });
 
 /**
  * Placed videos stopped at frame 2, with streams attached: `covered`'s shows picture 4;
@@ -655,20 +725,64 @@ export const videoCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "appended-video",
+    build: (compile) => bare(compile("AppendedVideo"), 1, "AppendedVideo", 360, 120),
+    // adl's harness is a newer SWF, and by its version this one would be told of its seeks' starts.
+    projector: 2,
+    files: {
+      "stream-held.flv": streamed(LIT, HELD),
+      "stream-short.flv": streamed(
+        LIT,
+        upTo(12).map((i) => i * 40),
+      ),
+    },
+    frames: 40,
+    capture: [39],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "streamed-h264",
     // The projector decodes no H.264 of these files' in an older SWF.
     build: (compile) => bare(compile("StreamedVideo"), 1, "StreamedVideo", 560, 160, 11),
     projector: 2,
-    files: {
-      "stream-held.flv": streamedH264(HELD),
-      "stream-short.flv": streamedH264(upTo(12).map((i) => i * 40)),
-      // Cut on two sides, its pixels half as wide again as high.
-      "stream-coded.flv": streamedH264(HELD, { width: 72, height: 44, aspect: [3, 2] }),
-    },
+    files: streamedFiles(HELD, (tags) => flv(tags.map(({ tag }) => tag))),
     frames: 40,
     capture: [39],
     // Flash rounds these greys down, white to 254, and the browser up.
     tolerance: 3,
+    maxOutliers: 0,
+  },
+  {
+    // The same in MP4, known by its bytes whatever its name: a seek goes back to a key frame here.
+    name: "streamed-mp4",
+    build: (compile) => bare(compile("StreamedVideo"), 1, "StreamedVideo", 560, 160, 11),
+    projector: 2,
+    files: streamedFiles(HELD_ON, (tags) => mp4([videoTrack(tags, { width: 80, height: 48 })])),
+    frames: 40,
+    capture: [39],
+    tolerance: 3,
+    maxOutliers: 0,
+  },
+  {
+    name: "streamed-mp4-files",
+    build: (compile) => bare(compile("StreamedMp4"), 1, "StreamedMp4", 200, 60, 11),
+    projector: 3,
+    files: mp4Files,
+    frames: 44,
+    capture: [43],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-streamed-mp4-files",
+    swf: streamedMp4(),
+    traced: true,
+    projector: 3,
+    files: mp4Files,
+    frames: 44,
+    capture: [43],
+    tolerance: 0,
     maxOutliers: 0,
   },
   ...[true, false].map(

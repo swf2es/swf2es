@@ -71,11 +71,13 @@ const SOUND =
 
 const DEVICE_TEXT = "reads the ink of TextLine's device glyphs, which need a canvas in the host";
 
+const H264 = "plays H.264, which node decodes with a host's decoder alone (playInNode's codecs)";
+
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
   "avm1-sound-lockroot": SOUND,
-  "streamed-h264":
-    "plays H.264, which node decodes with a host's decoder alone (playInNode's codecs)",
+  "streamed-h264": H264,
+  "streamed-mp4": H264,
 };
 if (!deviceFonts) {
   for (const name of ["text-direction", "text-line", "text-line-reuse", "text-spacing"]) {

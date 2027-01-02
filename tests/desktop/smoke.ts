@@ -16,7 +16,9 @@
 // connection, and a proxy that refuses stops the movie, saying why.
 // View › Theme and --theme turn every window light or dark, the SWF's stage
 // left as it is. Help names the version, copies its details and opens a
-// report with them filled in, and nothing of the SWF.
+// report with them filled in, and nothing of the SWF. The context menu of a
+// text field pastes the clipboard the shell reads, which it reads only for
+// a click or a key.
 // Skipped, saying why, where Electron was not downloaded
 // (pnpm --filter @swf2es/desktop fetch-electron).
 //
@@ -64,6 +66,7 @@ if (why) {
 // a file beside it and one outside its directory, asks for the network,
 // and connects a socket to the port its file name gives.
 const source = readFileSync(new URL("./DesktopSmoke.as", import.meta.url), "utf8");
+const clipboardSource = readFileSync(new URL("./ClipboardSmoke.as", import.meta.url), "utf8");
 
 // An AIR application's SWF, run adl's way by its descriptor: it names its
 // URL and sandbox, its launch's arguments and directory, what File finds
@@ -87,6 +90,7 @@ const abcs = compileScripts(
     { name: "DesktopSmoke", source },
     { name: "RemoteSmoke", source: remoteSource },
     { name: "AirSmoke", source: airSource },
+    { name: "ClipboardSmoke", source: clipboardSource },
     "WorkerMutex",
     {
       name: "ProgressTest",
@@ -95,7 +99,6 @@ const abcs = compileScripts(
   ],
   out,
 );
-const abc = abcs.get("DesktopSmoke");
 
 /** A server that answers each "ping" with "pong". */
 const server: Server = createServer((connection) => {
@@ -116,7 +119,7 @@ writeFileSync(`${site}data.txt`, "beside");
 writeFileSync(`${out}secret.txt`, "secret");
 
 /** The SWF, its UseNetwork bit `network`, which picks its sandbox. */
-function smokeSwf(name: string, network: boolean): string {
+function smokeSwf(name: string, network: boolean, main = "DesktopSmoke"): string {
   const path = `${site}${name}-${port}.swf`;
   writeFileSync(
     path,
@@ -128,8 +131,8 @@ function smokeSwf(name: string, network: boolean): string {
       tags: [
         w.fileAttributes(true, network),
         w.backgroundColor(0xffffff),
-        w.doAbc(abc as Uint8Array, "DesktopSmoke"),
-        w.symbolClass([[0, "DesktopSmoke"]]),
+        w.doAbc(abcs.get(main) as Uint8Array, main),
+        w.symbolClass([[0, main]]),
         w.showFrame(),
         w.end(),
       ],
@@ -1183,6 +1186,83 @@ async function help(): Promise<void> {
   );
 }
 
+/**
+ * The context menu over a text field: Paste puts there what the shell reads of the system's
+ * clipboard, Copy writes it there, and the page itself reads it only after a click or a key,
+ * once for each. What stands for the system's clipboard is the test's own.
+ */
+async function textMenu(): Promise<void> {
+  const electron = `process.getBuiltinModule("module").createRequire(${JSON.stringify(desktopPackage)})("electron")`;
+  await withApp(
+    { recent: [] },
+    ["--inspect=0", smokeSwf("clipboard", false, "ClipboardSmoke")],
+    async ({ stdout, until, main, evaluate, devtools }) => {
+      await until("the field", () => stdout.includes("smoke: field ready"));
+      await main(`(() => {
+        const { clipboard } = ${electron};
+        globalThis.smokeClipboard = { reads: 0, written: [] };
+        clipboard.readText = async () => { smokeClipboard.reads++; return "from the system"; };
+        clipboard.write = async ([item]) => {
+          smokeClipboard.written.push(await (await item.getType("text/plain")).text());
+        };
+        return true;
+      })()`);
+      const clipboard = () => main<{ reads: number; written: string[] }>("smokeClipboard");
+      const readByPage = () => evaluate<string | null>("swf2esDesktop.clipboard.read()");
+
+      assert.equal(await readByPage(), null, "no click or key yet");
+      await evaluate<boolean>(`(swf2esDesktop.clipboard.write("unasked"), true)`);
+
+      const mouse = async (x: number, y: number, button: "left" | "right") => {
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await devtools.send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
+        }
+      };
+      const buttons =
+        'Array.from(document.getElementById("player").shadowRoot.querySelector("[data-swf2es-context-menu]")?.shadowRoot.querySelectorAll("button") ?? [])';
+      const choose = async (caption: string) => {
+        const [x, y] = await evaluate<number[]>("[innerWidth / 2, innerHeight / 2]");
+        await mouse(x, y, "right");
+        let at: number[] | null = null;
+        for (let i = 0; i < 100 && at === null; i++) {
+          at = await evaluate<number[] | null>(`(() => {
+            const r = ${buttons}.find((b) => b.textContent === ${JSON.stringify(caption)} && !b.disabled)?.getBoundingClientRect();
+            return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
+          })()`);
+          await sleep(50);
+        }
+
+        assert.ok(at, `no ${caption} in the menu`);
+        await mouse(at[0], at[1], "left");
+      };
+
+      await choose("Paste");
+      await until("the pasted text", () => stdout.includes("smoke: field from the system"));
+      // What its listener wrote, within the click that the read has used.
+      const written = async (count: number) => {
+        for (let i = 0; i < 100 && (await clipboard()).written.length < count; i++) {
+          await sleep(50);
+        }
+
+        return clipboard();
+      };
+      assert.deepEqual(await written(1), { reads: 1, written: ["heard from the system"] });
+      assert.equal(await readByPage(), null, "the click has been used");
+
+      await choose("Select All");
+      await choose("Copy");
+      assert.deepEqual(await written(2), {
+        reads: 1,
+        written: ["heard from the system", "from the system"],
+      });
+      assert.deepEqual(
+        stdout.filter((l) => l.startsWith("smoke: ")),
+        ["smoke: field ready", "smoke: clipboard refused", "smoke: field from the system"],
+      );
+    },
+  );
+}
+
 /** The settings file of the app's user data, as written now. */
 const savedSettings = (userData: string) =>
   JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme?: string };
@@ -1599,6 +1679,7 @@ try {
 
   await theme();
   await help();
+  await textMenu();
 
   // A SWF's workers run on Web Workers whose script the app's protocol serves, sharing a Mutex
   // and memory on its isolated page.

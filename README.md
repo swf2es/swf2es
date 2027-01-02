@@ -40,9 +40,10 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   exposed by the browser. Both AVM1 and AVM2 can open the system print
   dialog from a user gesture in the browser or desktop app.
 - **Video.** Sorenson H.263 and VP6 video in a SWF's own timeline plays,
-  with its alpha, in AVM1 and AVM2, and so do FLV files with their sound,
-  through `NetStream`: H.264 and AAC too, with the browser's decoders.
-- **Not yet:** MP4 files, and Pixel Bender's shader lines.
+  with its alpha, in AVM1 and AVM2, and so do FLV and MP4 files with their
+  sound, through `NetStream`, `appendBytes` too: H.264 and AAC with the
+  browser's decoders.
+- **Not yet:** StageVideo, media servers (RTMP) and Pixel Bender's shader lines.
   Compatibility is incomplete: a SWF that plays otherwise than in Flash
   is worth [a report](#report-a-problem).
 
@@ -82,7 +83,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.79"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.80"></script>
 ```
 
 A page that already has Flash needs one line at the top of its `<head>`.
@@ -90,7 +91,7 @@ Its scripts then find Flash Player, and each Flash `<object>` and `<embed>`
 becomes a player:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.80/dist/polyfill.js"></script>
 ```
 
 With a bundler, `watchFlash()` from `@swf2es/web` does the same for the

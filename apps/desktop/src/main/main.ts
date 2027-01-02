@@ -37,6 +37,8 @@ import { fileURLToPath } from "node:url";
 import {
   app,
   BrowserWindow,
+  ClipboardItem,
+  clipboard,
   crashReporter,
   dialog,
   ipcMain,
@@ -53,6 +55,7 @@ import { listenForAir } from "./air-bridge.ts";
 import { AirPackages } from "./air-package.ts";
 import { allowedSocketsArgument } from "./allowed-sockets.ts";
 import { capturePermissions, releaseRetiredCapture, resetCapture } from "./capture.ts";
+import { bridgeClipboard } from "./clipboard.ts";
 import { chooseLibrary, fromPrompt, prompt, showOpenDialog, showUrlDialog } from "./dialogs.ts";
 import { embeddingArguments, exactArguments, settleEmbedding } from "./embedding.ts";
 import { bridgeFiles } from "./files.ts";
@@ -162,6 +165,17 @@ function isGesture(input: Electron.InputEvent): boolean {
 /** When the user last clicked or pressed a key in the window, and when a page last opened. */
 let gestureAt = Number.NEGATIVE_INFINITY;
 let openedAt = Number.NEGATIVE_INFINITY;
+
+/** When the user clicked or pressed a key, if just now and nothing has taken it since; else null. */
+const gesture = (): number | null =>
+  performance.now() - gestureAt > GESTURE_MS ? null : gestureAt;
+
+/** Whether the user has just clicked or pressed a key, which then counts for nothing more. */
+function takeGesture(): boolean {
+  const had = gesture() !== null;
+  gestureAt = Number.NEGATIVE_INFINITY;
+  return had;
+}
 
 /**
  * An http(s) URL in the system's browser, never in the app, only for a SWF
@@ -348,21 +362,12 @@ function createWindow(): void {
 }
 
 function listen(): void {
-  onMovieReset(
-    bridgeFiles(
-      trusted,
-      () => window,
-      () => {
-        if (performance.now() - gestureAt > GESTURE_MS) {
-          return false;
-        }
-
-        gestureAt = Number.NEGATIVE_INFINITY;
-        return true;
-      },
-      { ipcMain, dialog },
-    ),
-  );
+  onMovieReset(bridgeFiles(trusted, () => window, takeGesture, { ipcMain, dialog }));
+  bridgeClipboard((event) => trusted(event) && current !== null, gesture, {
+    ipcMain,
+    clipboard,
+    ClipboardItem,
+  });
   ipcMain.handle("desktop:start", (event): StartState => {
     if (!trusted(event)) {
       throw new Error("not the app's page");

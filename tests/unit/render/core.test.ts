@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ADD,
   ALPHA,
   ALPHA_MASK,
   BELOW_CLEARED,
@@ -43,6 +44,8 @@ import {
   operandMode,
   operandSolid,
   plan,
+  RECOLOURS,
+  RECOLOURS_CLOSE,
   RELEASE_FRAMES,
   ROW_FLOATS,
   Rows,
@@ -304,6 +307,21 @@ test("draws that erase run apart from those over what is there", () => {
     [RUN, 0, 2, NORMAL],
     [RUN, 2, 2, ERASE],
     [RUN, 4, 1, NORMAL],
+  ]);
+});
+
+test("added draws share a run with those over what is there, which says it holds some", () => {
+  const scene = new SceneList();
+  for (const mode of [NORMAL, ADD, NORMAL, SCREEN, ADD, ADD, NORMAL]) {
+    scene.draw(1, 0, mode);
+  }
+
+  const commands = new Commands();
+  plan(scene, 0xffffffff, commands);
+  assert.deepEqual(ops(commands).slice(1), [
+    [RUN, 0, 3, ADD],
+    [RUN, 3, 1, SCREEN],
+    [RUN, 4, 3, ADD],
   ]);
 });
 
@@ -1185,6 +1203,28 @@ test("a solid layer starts on the stage pixel its object starts on, as wide as i
   // 10.9 wide from 15, 10.5 high from 15.75: 11 pixels from 15, 11 from 15, padded 3: 12 to 29.
   filteredRect(Float64Array.of(60, 63, 103.6, 105), 0, 3, target, out, 0, NO_WHOLE, null, true);
   assert.deepEqual([...out], [48, 48, 68, 68]);
+});
+
+test("a layer whose filters only colour it again is Flash's bitmap at the screen's pixels", () => {
+  const out = new Int32Array(4);
+  // A stage shown at 1.25, as a display at 125 % has it.
+  const target = { width: 400, height: 400, scale: 1.25, resolution: 1.25 };
+  const covered = (area: number[], recolours: number) => {
+    filteredRect(new Float64Array(area), 0, 0, target, out, 0, NO_WHOLE, null, true, recolours);
+    return [...out];
+  };
+
+  // 13 wide at 11.45 is 14.3125 to 30.5625: to 31, the pixel its right edge lies in, where by
+  // stage pixels it ended at 30. At 11, 13.75 to 30: 17 from 13, as its left edge lies there.
+  assert.deepEqual(covered([14.3125, 13.75, 30.5625, 30], RECOLOURS), [14, 13, 17, 17]);
+  // 16.625 wide and 3/8 more is 17, and a hair past that 18.
+  assert.deepEqual(covered([20, 20, 36.625, 36.7], RECOLOURS), [20, 20, 17, 18]);
+  assert.deepEqual(covered([20, 20, 36.625, 37], RECOLOURS_CLOSE), [20, 20, 17, 17]);
+  // An eighth short of the next pixel it starts on that, as single floats have it too.
+  const near = Math.fround(165.875);
+  assert.deepEqual(covered([near, near - 1e-5, near + 18.5, 190], RECOLOURS), [166, 166, 19, 25]);
+  // Cut to the target.
+  assert.deepEqual(covered([-5.5, 390, 10, 410], RECOLOURS), [0, 390, 10, 10]);
 });
 
 test("a draw's filtered layer covers whole pixels of the bitmap, padded in them", () => {

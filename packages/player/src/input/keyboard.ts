@@ -527,7 +527,8 @@ export class KeyboardInput implements Keyboard {
    * focus takes the text as if typed, a TextEvent first, but its line
    * breaks only if multiline, and nothing where the clipboard is empty, as
    * Ruffle's does; any other object with focus hears Event.PASTE, which
-   * bubbles, and in which alone a script may read the clipboard. Whether
+   * bubbles, and in which alone a script may read the clipboard: a field's
+   * listeners are refused it in Flash Player 32, though not in AIR. Whether
    * the player used it.
    */
   paste(data: ClipboardText | null = null): boolean {
@@ -547,14 +548,15 @@ export class KeyboardInput implements Keyboard {
       return false;
     }
 
-    return s.clipboard.paste(data, () => {
+    const typed = () => {
       const text = pasteable(focus.multiline, s.clipboard.data.text);
       if (text !== "") {
         this.editor.type(focus, text);
       }
 
       return true;
-    });
+    };
+    return s.clipboard.paste(data, typed, s.air);
   }
 
   /** Event.COPY, CUT, PASTE or SELECT_ALL to what has focus, if a script made it: whether one heard it. */
@@ -629,6 +631,25 @@ export class KeyboardInput implements Keyboard {
     }
 
     setFocus(s, pressed && focusableByMouse(pressed) ? pressed : null);
+  }
+
+  /**
+   * A right press on `target`, which opens the context menu: a selectable
+   * field without the focus takes it and the caret as by a left press, so
+   * that the menu is its own; one that has it keeps its caret and its
+   * selection, and a press on anything else moves no focus (Flash Player 32).
+   */
+  menuPressed(target: DisplayObject | null, localX: number, localY: number): void {
+    if (
+      target instanceof TextObject &&
+      target.selectable &&
+      target !== this.scripting.focus &&
+      onStage(target, this.stage)
+    ) {
+      this.pressed(target, localX, localY);
+      // No drag of the right button selects.
+      this.press = null;
+    }
   }
 
   /**

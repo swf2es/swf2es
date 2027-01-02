@@ -858,3 +858,184 @@ test("a button disabled while pressed goes up with the next event, a clip stays,
     movie.player.destroy();
   }
 });
+
+test("a click on a field's link calls its function or opens its page, as in Flash", async () => {
+  // Two fields of the same text, the second not selectable, and one in a clip in button mode; a
+  // button under the first two.
+  const opened: [string, string][] = [];
+  const movie = await play(
+    `
+    function called(arg) { trace("called " + arguments.length + " " + arg + " " + this); }
+    function field(clip, name, depth, y, selectable, html) {
+      clip.createTextField(name, depth, 10, y, 150, 22);
+      var t = clip[name]; t.html = true; t.selectable = selectable;
+      t.htmlText = html;
+      t.onSetFocus = function() { trace("focus " + this._name); };
+      t.onKillFocus = function() { trace("blur " + this._name); };
+    }
+    function button(name, depth, y) {
+      var c = _root.createEmptyMovieClip(name, depth);
+      c._y = y;
+      c.beginFill(0x336699); c.moveTo(0, 0); c.lineTo(180, 0); c.lineTo(180, 24); c.lineTo(0, 24); c.endFill();
+      c.onPress = function() { trace("press " + this._name); };
+      return c;
+    }
+    button("below", 1, 10);
+    button("under", 2, 40);
+    var CALL = "<a href='asfunction:called,one, two'>abcdefgh</a> plain";
+    field(_root, "first", 11, 10, true, CALL);
+    field(_root, "second", 12, 40, false, CALL);
+    field(button("held", 3, 70), "inner", 1, 0, false, CALL);
+    field(_root, "page", 13, 100, false, "<a href='page.html'>abcdefgh</a> plain");
+    field(_root, "help", 14, 130, true, "<a href='page.html' target='help'>abcdefgh</a> plain");
+    field(_root, "bare", 15, 160, true, "<a href='ASFunction:called'>abcdefgh</a> plain");
+    field(_root, "gone", 16, 190, true, "<a href='asfunction:nothing,x'>abcdefgh</a> plain");
+    var heard = {};
+    heard.onMouseUp = function() { trace("up"); };
+    Mouse.addListener(heard);
+    stop();`,
+    { navigate: (url, window) => opened.push([url, window]) },
+  );
+  const pointer = movie.player.pointer;
+  assert.ok(pointer);
+  /** A press at the first point, a drag through the others and the release at the last. */
+  const drag = (...points: [number, number][]) => {
+    const [first] = points;
+    pointer.handle("move", { x: first[0], y: first[1] });
+    pointer.handle("down", { x: first[0], y: first[1], button: 0 });
+    for (const [x, y] of points.slice(1)) {
+      pointer.handle("move", { x, y });
+    }
+
+    const [x, y] = points[points.length - 1];
+    pointer.handle("up", { x, y, button: 0 });
+    return take(movie);
+  };
+  try {
+    take(movie);
+    const called = "called 1 one, two _level0";
+    // On the release, after the listeners' onMouseUp.
+    assert.deepEqual(drag([20, 20]), ["focus first", "up", called]);
+    assert.deepEqual(drag([20, 50]), ["blur first", "focus second", "up", called]);
+    // Beside the link a field that is not selectable lets the button below it have the press.
+    assert.deepEqual(drag([80, 50]), ["blur second", "press under", "up"]);
+    assert.deepEqual(drag([80, 20]), ["focus first", "up"]);
+    // A clip in button mode takes the press from its fields' links.
+    assert.deepEqual(drag([20, 80]), ["blur first", "press held", "up"]);
+
+    // Let go of within 5 pixels of the press, wherever the drag has been...
+    assert.deepEqual(drag([20, 20], [24, 20]), ["focus first", "up", called]);
+    assert.deepEqual(drag([20, 20], [34, 20]), ["up"]);
+    assert.deepEqual(drag([20, 20], [80, 20]), ["up"]);
+    assert.deepEqual(drag([20, 20], [300, 300], [20, 20]), ["up", called]);
+    // ...but where the field is not selectable, which drops the focus and the click off the link.
+    assert.deepEqual(drag([20, 50], [34, 50], [20, 50]), [
+      "blur first",
+      "focus second",
+      "up",
+      called,
+    ]);
+    assert.deepEqual(drag([20, 50], [80, 50], [20, 50]), ["blur second", "up"]);
+
+    assert.deepEqual(drag([20, 170]), ["focus bare", "up", "called 0 undefined _level0"]);
+    assert.deepEqual(drag([20, 200]), ["blur bare", "focus gone", "up"]);
+    assert.deepEqual(opened, []);
+    drag([20, 110]);
+    drag([20, 140]);
+    assert.deepEqual(opened, [
+      ["page.html", "_blank"],
+      ["page.html", "help"],
+    ]);
+
+    const cursor = (x: number, y: number) => {
+      pointer.handle("move", { x, y });
+      return pointer.cursor();
+    };
+    assert.deepEqual(
+      [cursor(20, 110), cursor(80, 110), cursor(20, 140), cursor(80, 140)],
+      ["pointer", "default", "pointer", "text"],
+    );
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+test("a link in a button's text finds its function from the clip the button is in, as in Flash", async () => {
+  const text = (id: number, call: string) =>
+    w.editText(id, `<a href='asfunction:${call}'>abcdefgh</a>`, 2000, 440, 0, {
+      html: true,
+      readOnly: true,
+    });
+  const movie = await play(
+    `
+    function fn(arg) { trace("root " + arg + " " + this); }
+    sp.fn = function(arg) { trace("sp " + arg + " " + this); };
+    stop();`,
+    {},
+    8,
+    [
+      text(1, "fn,one"),
+      text(2, "_parent.fn,two"),
+      w.button2Records(3, [{ states: 15, character: 1 }]),
+      w.button2Records(4, [{ states: 15, character: 2 }]),
+      w.sprite(5, 1, [
+        w.place({ depth: 1, character: 3, name: "own" }),
+        w.place({ depth: 2, character: 4, name: "up", matrix: { tx: 0, ty: 600 } }),
+        w.showFrame(),
+      ]),
+      w.place({ depth: 1, character: 5, name: "sp" }),
+    ],
+  );
+  try {
+    take(movie);
+    for (const [y, line] of [
+      [10, "sp one _level0.sp"],
+      [40, "root two _level0"],
+    ] as const) {
+      const at = { x: 10, y };
+      movie.player.pointer?.handle("move", at);
+      movie.player.pointer?.handle("down", { ...at, button: 0 });
+      movie.player.pointer?.handle("up", { ...at, button: 0 });
+      assert.deepEqual(take(movie), [line]);
+
+      const open = movie.player.contextMenu(at).find((item) => item.caption === "Open");
+      open?.select();
+      assert.deepEqual(take(movie), [line]);
+    }
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+test("a link that opens no page has its own target, not a new window for it", async () => {
+  const opened: [string, string][] = [];
+  const commands: [string, string][] = [];
+  const link = (y: number, attributes: string) =>
+    `createTextField("t${y}", ${y}, 0, ${y}, 150, 22); t${y}.html = true;
+     t${y}.htmlText = "<a ${attributes}>abcdefgh</a>";`;
+  const movie = await play(
+    `${link(10, "href='FSCommand:bare'")}
+     ${link(40, "href='FSCommand:named,x' target='help'")}
+     ${link(70, "href='page.html'")}
+     stop();`,
+    {
+      navigate: (url, window) => opened.push([url, window]),
+      fsCommand: (command, args) => commands.push([command, args]),
+    },
+  );
+  try {
+    for (const y of [20, 50, 80]) {
+      movie.player.pointer?.handle("move", { x: 10, y });
+      movie.player.pointer?.handle("down", { x: 10, y, button: 0 });
+      movie.player.pointer?.handle("up", { x: 10, y, button: 0 });
+    }
+
+    assert.deepEqual(commands, [
+      ["bare", ""],
+      ["named,x", "help"],
+    ]);
+    assert.deepEqual(opened, [["page.html", "_blank"]]);
+  } finally {
+    movie.player.destroy();
+  }
+});

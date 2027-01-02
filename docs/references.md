@@ -42,6 +42,9 @@ add a conformance case for the difference.
   [PDF](https://open-flash.github.io/mirrors/swf-spec-19.pdf).
 - **Adobe Flash Video File Format Specification, version 10.1**: FLV in
   its annex E, and MP4 as Flash has it (F4V), for the `format` package.
+- **MP4**: ISO/IEC 14496-12 (the boxes of its index), -14 (AAC in it), -15
+  (H.264) and 14496-3 (AAC's setup data), and
+  [3GPP TS 26.245](https://www.3gpp.org/dynareport/26245.htm) for timed text.
 - **ECMAScript 3**, which AS3 builds on:
   [PDF](https://open-flash.github.io/mirrors/ecma-262-3.pdf).
 - **WebSockets**: the [WHATWG standard](https://websockets.spec.whatwg.org/)

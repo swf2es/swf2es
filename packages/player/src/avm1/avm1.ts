@@ -26,7 +26,6 @@ import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
   browserClipboard,
-  type ClipboardHost,
   type Drawer,
   defaultStorage,
   type FullScreenHost,
@@ -36,15 +35,18 @@ import {
   type SharedObjectStorage,
   screenCapabilities,
 } from "../hosts.js";
+import type { Keyboard } from "../input/keyboard.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import { browserCodecs, type MediaCodecs } from "../media/codecs.js";
 import {
+  pacer,
   type SoundHost,
   stopMoviesSounds,
   stopTimelineSounds,
   timelineSoundsOf,
 } from "../media/sounds.js";
+import { Clipboard } from "../scripting/clipboard.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { queryVariables } from "../urls.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
@@ -80,7 +82,7 @@ import { Levels } from "./levels.js";
 import { MovieLoads } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
 import { MainStage } from "./main-stage.js";
-import { menuFor, type ShownMenu } from "./menu.js";
+import { type MenuSpot, menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options, Drawing } from "./options.js";
 import { PlayingClips } from "./playing-clips.js";
@@ -128,6 +130,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   rootVersion = 0;
   /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
   frameRate = 24;
+  /** The rate of the stream that paces the player (media/sounds.ts, pacer); null while none does. */
+  private pacedRate: number | null = null;
   readonly url: string;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
@@ -244,7 +248,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly media: Avm1Sounds;
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
-  private readonly clipboard: ClipboardHost | null;
+  /** Where System.setClipboard and the context menu's entries copy to, and its Paste from. */
+  readonly clipboard: Clipboard;
   private readonly fullScreenHost: FullScreenHost | null;
 
   /** What System.capabilities and `$version` report. */
@@ -291,7 +296,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
-    this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+    const clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+    this.clipboard = clipboard instanceof Clipboard ? clipboard : new Clipboard(clipboard);
     this.fullScreenHost = options.fullScreen ?? null;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.codecs = options.codecs === undefined ? browserCodecs() : options.codecs;
@@ -361,15 +367,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * is asked to; its plug-in, on a page, needed the user since 10.
    */
   setClipboard(text: string): void {
-    if (!this.printing.gesturing) {
-      return;
-    }
-
-    // A host that throws must not take the key or press's handling with it.
-    try {
-      this.clipboard?.write({ text });
-    } catch {
-      // The system's clipboard keeps what it had.
+    if (this.printing.gesturing) {
+      this.clipboard.write({ text });
     }
   }
 
@@ -659,9 +658,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.frames.first();
   }
 
-  /** The next frame (frame.ts). */
-  tick(frameRate = this.frameRate): void {
+  /** The rate its frames play at now: the stream's that paces them, or the stage's. */
+  get playRate(): number {
+    return this.pacedRate ?? this.frameRate;
+  }
+
+  /**
+   * The rate of its next frame, once one's sounds have started and stopped:
+   * a movie a Loader loaded has the player's, as told it.
+   */
+  get nextRate(): number {
+    return this.media.loaded ? this.playRate : (pacer(this.sounds)?.rate ?? this.frameRate);
+  }
+
+  /** The next frame (frame.ts), at the stage's rate, or at `pacedRate` where a stream paces it. */
+  tick(frameRate = this.frameRate, pacedRate: number | null = null): void {
     this.frameRate = frameRate;
+    this.pacedRate = pacedRate;
     this.frames.tick();
   }
 
@@ -938,9 +951,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** The menu a right click on `d` shows, null where none has a menu (menu.ts). */
-  menu(d: DisplayObject | null): ShownMenu | null {
-    return menuFor(this, d);
+  /** The menu a right click on `spot` shows, null where nothing there has a menu (menu.ts). */
+  menu(spot: MenuSpot, keyboard: Keyboard): ShownMenu | null {
+    return menuFor(this, spot, keyboard);
   }
 
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {

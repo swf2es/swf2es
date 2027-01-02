@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.79"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.80"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.79";
+import { configure } from "https://unpkg.com/swf2es@0.1.80";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.80/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,7 +121,7 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.79`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.80`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -205,10 +205,57 @@ first player loads:
 
 ### Serve the modules
 
-The packages are ES modules, so serve them with a bundler or an import map
+The packages are ES modules, so serve them with a [bundler](#use-a-bundler) or an import map
 for `@swf2es/*` (`tests/player/serve.ts` has one), the renderer's
 `@swf2es/player/scene`, `@swf2es/render/cpu`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
 and `@swf2es/context3d/device` among them.
+
+### Use a bundler
+
+webpack 5, Rspack and Vite, both its build and its dev server, take the
+package as it is:
+
+```js
+import "@swf2es/web"; // defines <swf2es-player>
+```
+
+`codegen.wasm` and the Web Workers' scripts become files of the build that
+the player finds by itself. The page loads the workers' only for a SWF that
+needs them. A production build may say that a file is over its size limit:
+ActionScript's libraries are in it.
+
+Workers that share memory need a cross-origin isolated page
+([Workers](#workers)). Vite's dev server sends the two headers with:
+
+```js title="vite.config.js"
+export default {
+  server: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "credentialless",
+    },
+  },
+};
+```
+
+A browser starts a worker only on a script of the page's own origin. If
+the build's files are served from another, as with webpack's
+`output.publicPath` or Vite's `base` set to a CDN, give the workers'
+scripts by URL, such as the browser build's of the same version as the
+package. The player can start those from any origin:
+
+```js
+import { configure } from "@swf2es/web";
+
+configure({
+  workerUrl: "https://unpkg.com/swf2es@0.1.80/dist/worker.js",
+  jpegXrWorkerUrl: "https://unpkg.com/swf2es@0.1.80/dist/jpegxr-worker.js",
+});
+```
+
+A bundler that does not follow `new URL("…", import.meta.url)` needs those
+two and `codegen`, the URL of a copy of
+`node_modules/@swf2es/codegen/dist/codegen.wasm`.
 
 ### Compiled module cache
 
@@ -413,6 +460,38 @@ The default is `"stage"`. Display resolution uses more GPU memory and
 drawing work; scales are capped at 4× and the default total budget is
 256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
 for eligibility, replay and lifetime limits.
+
+### Crowds of animated figures
+
+```js
+configure({ keepPictures: true });
+```
+
+Keeps the parts of an animation as pictures, above all those that glow,
+blur or blend, and moves and turns those, instead of drawing each part
+again on every frame. A part that comes round to what it showed before,
+and another like it, are shown from one picture. It helps scenes of many
+animated figures, and does little for others. The pictures take up to 128 MB
+of GPU memory.
+
+It is off by default, as some things then look other than Flash draws them:
+
+- The edges and thin lines of parts that turn, grow or drift are a little
+  softer.
+- A glow or a blur can be up to an eighth wider or narrower than it should
+  be while its part grows or shrinks.
+- Where parts blend over each other within a part that is tinted or faded,
+  their colours can be off, the tint being laid over all of them at once.
+- With `interpolate` on, a part moves smoothly between the SWF's frames, but
+  what moves inside it steps from frame to frame.
+
+What stands still differs least: its edges are smoother, and a part with a
+filter can be up to half a pixel from its place. Device text and text with
+advanced anti-aliasing, what a script masks, videos and 3D are never kept as
+pictures, nor is a part with, or inside, a shader, a displacement map,
+another filter that fills its whole rectangle or the blend mode `alpha`. See
+[kept pictures](architecture/compositing.md#kept-pictures) for which parts
+it takes.
 
 ### Drawing into bitmaps
 
@@ -721,7 +800,7 @@ it has shown it.
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
-| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
+| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate, a streamed sound's while one plays. |
 | `play`, `draw` | CPU time in milliseconds. |
 | `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
@@ -766,7 +845,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.79";
+import { configure } from "https://unpkg.com/swf2es@0.1.80";
 
 configure({ stage3D: false });
 ```
@@ -818,7 +897,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.79/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.80/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -897,6 +976,7 @@ interface Configuration {
   webSockets?: WebSocketHost | null;
   autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
+  clipboard?: ClipboardHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
   openPage?: (page: OpenedPage) => void;
@@ -914,6 +994,7 @@ interface Configuration {
   performanceMeter?: boolean;
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
+  keepPictures?: boolean;
   imageDecoding?: "load" | "first-use";
   drawer?: "gpu" | "auto";
   loadingScreen?: boolean | LoadingScreenFactory;
@@ -936,8 +1017,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.79`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.79 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.80`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.80 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -956,10 +1037,12 @@ their timeline or play it from FLV files, which stay without it otherwise, as
 the console says too: the player loads it with the first of them alone
 (292 KB, 103 KB compressed).
 
-FLV files in H.264 and AAC need the browser's WebCodecs instead, which it has on
-pages served over https and on localhost alone. Without it, as in Firefox for
-Android, and for AAC in Safari before version 26, such a file plays without its
-pictures or its sound, and the console says so.
+Files in H.264 and AAC, as most MP4s are, need the browser's WebCodecs instead,
+which it has on pages served over https and on localhost alone. Without it, as in
+Firefox for Android, and for AAC in Safari before version 26, such a file plays
+without its pictures or its sound, and the console says so. An MP4 whose index is
+at its end plays once all of it has loaded, as in Flash: one with the index first
+(ffmpeg's `-movflags +faststart`) starts at once.
 
 ## Workers
 
@@ -973,7 +1056,8 @@ map, from wherever the package is served (a CDN's needs CORS, and under a
 Content-Security-Policy, `worker-src` with the CDN's origin and `blob:`:
 the worker starts on a `blob:` script of the page's that imports the
 script, and a module worker's imports are held to `worker-src` too);
-`configure({ workerUrl })` names another script, such as a bundler's.
+a [bundler](#use-a-bundler) makes a file of its own of it, and
+`configure({ workerUrl })` names another script.
 Sharing memory between workers (a shareable ByteArray, Mutex, Condition)
 needs a cross-origin isolated page: serve it with
 `Cross-Origin-Opener-Policy: same-origin` and
@@ -989,8 +1073,8 @@ plays on, two at most in a page, started with the first such image and gone
 ten seconds after the last. The image comes in the frame after it is
 decoded, as in Flash under `ImageDecodingPolicy.ON_LOAD`. The worker's script
 is found and started as a Flash Worker's is, so the same import map and
-`worker-src` allow both; `configure({ jpegXrWorkerUrl })` names another
-script, such as a bundler's.
+`worker-src` allow both, and a bundler makes a file of its own of it too;
+`configure({ jpegXrWorkerUrl })` names another script.
 
 Where the worker does not start, the images still load: the page's own thread
 decodes them, the SWF waiting meanwhile, and the console says so.
@@ -1001,7 +1085,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.80/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -1032,7 +1116,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.79/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.80/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1070,9 +1154,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.79/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.80/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.79";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.80";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
@@ -1147,11 +1231,14 @@ To use the downloaded types with `@swf2es/web` in your own project, put
 import { scripting } from "@swf2es/web";
 import type { Movie } from "./hero.js";
 
-const movie = scripting(element) as Movie;
+const movie = scripting<Movie>(element);
 const hero = movie.create("demo.Hero", 240, 120);
 movie.root.addChild(hero);
 hero.move(30, 0);
 ```
+
+`scripting` takes any type you give it, also with `"avm1"`, and does not
+check that the SWF has those members.
 
 Use `scripting(element)` for ActionScript 3 or `scripting(element, "avm1")`
 for [ActionScript 1 and 2](#actionscript-1-and-2). The SWF needs no callbacks. The page can leave
@@ -2941,6 +3028,19 @@ process holds the connections, gives a `WebSocketHost` of its own as
 `configure({ webSockets })`: its `connect(url, protocols, events)` opens
 a connection, tells `events` its `open`, `message`, `close` and `error`,
 and returns its `send` and `close`.
+
+### The context menu and the clipboard
+
+A right click on a text field shows Cut, Copy, Paste, Delete and Select
+All, as Flash did, and one on a link Open and Copy link location. Paste
+reads the clipboard as the user chooses it, and the browser may ask the
+user first; a SWF cannot read the clipboard by itself. Browsers let a
+page read it only over https or on localhost, so over plain http Paste is
+disabled, and Ctrl+V works. In a cross-origin `<iframe>` the frame needs
+`allow="clipboard-read; clipboard-write"`. An embedder with a clipboard
+of its own gives a `ClipboardHost` as `configure({ clipboard })`: `write`
+takes what a SWF copies, and `read`, where there is one, gives a chosen
+Paste its text.
 
 ### File dialogs
 

@@ -52,8 +52,8 @@ test("generalClipboard and setClipboard keep Flash Player's rules, and reach the
   assert.deepEqual(lines.splice(0), [
     "same true",
     "new [class IllegalOperationError] 2178 Error #2178",
-    "setData [class SecurityError] 0 Writing to clipboard not permitted in this context",
-    "getData [class SecurityError] 0 Reading from clipboard not permitted in this context",
+    "setData [class SecurityError] 2191 Error #2191",
+    "getData [class SecurityError] 2179 Error #2179",
     "clear [class SecurityError] 2191 Error #2191",
     "setClipboard [class Error] 2176 Error #2176",
     "formats 0 false",

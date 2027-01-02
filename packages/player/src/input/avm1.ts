@@ -414,7 +414,7 @@ export class LoadedAvm1Input implements FocusHost {
       return null;
     }
 
-    const menu = movie.vm.menu(pointer.contentAt(p.x, p.y));
+    const menu = movie.vm.menu(pointer.menuSpot(p.x, p.y), movie.keyboard);
     if (menu === null) {
       return null;
     }

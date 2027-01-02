@@ -34,6 +34,8 @@ const UNIT = Float64Array.of(1, 0, 0, 1, 0, 0);
 export class Masks {
   /** The masks pushed and not yet popped, as each one's first draw and count. */
   private readonly stack: number[] = [];
+  /** How often there was no room for one more, since the view was made. */
+  past = 0;
   /** A rectangle's place in its object, rewritten for each (rectMask). */
   private readonly rectPlace = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
   /** What a shape is seen through, rewritten for each (walkMask). */
@@ -63,6 +65,7 @@ export class Masks {
    */
   maskUse(scene: SceneList, first: number): void {
     const count = scene.length - first;
+    this.past += this.full ? 1 : 0;
     scene.marker(MASK_USE, first, count);
     this.stack.push(first, count);
   }

@@ -163,6 +163,8 @@ export class Scripting {
   readonly hostEvents = new HostEvents(this);
   /** What Loaders asked for, till the frame it comes in. */
   readonly loads = new Loads(this);
+  /** Security.disableAVM1Loading: whether a Loader's load of an AVM1 SWF is refused (Loads). */
+  disableAvm1Loading = false;
   /** The AVM1 movies its Loaders hold. */
   readonly avm1Movies = new Avm1Movies(this);
   /** The LoaderInfo of each SWF and image. */
@@ -503,6 +505,10 @@ export class Scripting {
   mouseStageX = 0;
   mouseStageY = 0;
   frameRate = 24;
+  /** The rate of the stream that paces the player (media/sounds.ts, pacer); null while none does. */
+  pacedRate: number | null = null;
+  /** Whether the main SWF is in its first frame, until the player goes on to its second. */
+  opening = true;
   /** Whether the SWF's header has a rate of 0, which stage.frameRate reads until a script sets one. */
   unrated = false;
   /** Frames played since the start. */
@@ -1004,6 +1010,12 @@ export class Scripting {
   ioErrorEvent(text: string, id = 0): AsObject {
     const cls = this.rt.classNamed("flash.events::IOErrorEvent");
     return this.rt.construct(cls, "ioError", false, false, text, id);
+  }
+
+  /** A flash.events.SecurityErrorEvent of `text` and the error `id`. */
+  securityErrorEvent(text: string, id: number): AsObject {
+    const cls = this.rt.classNamed("flash.events::SecurityErrorEvent");
+    return this.rt.construct(cls, "securityError", false, false, text, id);
   }
 
   /**

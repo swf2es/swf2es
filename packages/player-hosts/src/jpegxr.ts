@@ -5,7 +5,7 @@
 // had nothing to do for a while. The players of a page share them.
 import type { JpegXrDecode } from "@swf2es/player";
 import type { JpegXrAnswer, JpegXrJob } from "@swf2es/player/jpegxr-thread";
-import { startWorker } from "./start-worker.js";
+import { ownScript, scriptAt, type WorkerScript } from "./start-worker.js";
 
 /** The most workers a page has at a time, each with the memory of the image it decodes. */
 const THREADS = 2;
@@ -58,7 +58,7 @@ class JpegXrPool {
   /** What the last worker lost was lost to. */
   private failure: Error | null = null;
 
-  constructor(private readonly url: string | URL) {}
+  constructor(private readonly script: WorkerScript) {}
 
   decode(file: Uint8Array): ReturnType<JpegXrDecode> {
     const thread = this.take();
@@ -100,7 +100,7 @@ class JpegXrPool {
   private start(): void {
     let worker: Worker;
     try {
-      worker = startWorker(this.url);
+      worker = this.script.start();
     } catch (error) {
       this.failure = error instanceof Error ? error : new Error(String(error));
       this.limit = this.threads.length;
@@ -189,15 +189,22 @@ class JpegXrPool {
 
 const pools = new Map<string, JpegXrPool>();
 
+const THREAD = ownScript(
+  "./thread/player-hosts/web-jpegxr-thread.js",
+  () =>
+    new Worker(new URL("./thread/player-hosts/web-jpegxr-thread.js", import.meta.url), {
+      type: "module",
+    }),
+);
+
 /** A page's decoding of JPEG XR on Web Workers, for `new Scripting(codegen, { decodeJpegXr })`. */
 export function webJpegXrDecode(options: WebJpegXrOptions = {}): JpegXrDecode {
-  const url = options.url ?? new URL("./thread/player-hosts/web-jpegxr-thread.js", import.meta.url);
+  const script = options.url === undefined ? THREAD : scriptAt(options.url);
   return (file) => {
-    const key = String(url);
-    let pool = pools.get(key);
+    let pool = pools.get(script.key);
     if (!pool) {
-      pool = new JpegXrPool(url);
-      pools.set(key, pool);
+      pool = new JpegXrPool(script);
+      pools.set(script.key, pool);
     }
 
     return pool.decode(file);

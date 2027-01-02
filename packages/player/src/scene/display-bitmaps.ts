@@ -422,6 +422,12 @@ export class DisplayBitmaps {
     }
   }
 
+  /** Whether what `store` was drawn from is known, or a texture of it kept: a Bitmap on the stage may show that. */
+  follows(store: BitmapStore): boolean {
+    const record = this.records.get(store);
+    return record !== undefined && (record.steps !== null || record.entry !== null);
+  }
+
   /**
    * The texture a Bitmap on the stage shows `store` through, and its texels
    * a pixel, where it has one that is the store as it is; else null, and

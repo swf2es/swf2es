@@ -120,10 +120,12 @@ test("a colour matrix maps the object grown by the filters before it, as far in 
   assert.deepEqual(box([convolution, matrix]), [2, 1, 1, 1, 1]);
   // A Shape's bitmap has a pixel more right and down, past the solid layer's rectangle and the
   // other one's, by what bitmapEdges gives one at whole pixels. The box is as wide, by which a
-  // matrix counts its columns, and a matrix that colours clear pixels alone pads for it.
+  // matrix counts its columns, and a matrix that colours clear pixels alone pads for it; a tint's
+  // layer is as wide itself.
   const shape = { solid: [1, 1], edge: [1, 1], whole: [0, 0] };
   const filling = { ...matrix, matrix: matrix.matrix.map((v, i) => (i === 19 ? 64 : v)) };
-  assert.deepEqual(box([matrix], 1, { edges: shape }), [0, 0, 0, -1, -1]);
+  assert.deepEqual(box([matrix], 1, { edges: shape }), [0, 0, 0, 0, 0]);
+  assert.deepEqual(box([matrix], 1, { edges: shape, drawing: true }), [0, 0, 0, -1, -1]);
   assert.deepEqual(box([filling], 1, { edges: shape }), [1, 1, 1, 0, 0]);
   assert.deepEqual(box([blur, filling], 1, { edges: shape }), [10, 1, 1, 0, 0]);
   assert.deepEqual(box([filling], 2, { edges: shape }), [2, 2, 2, 0, 0]);
@@ -135,6 +137,24 @@ test("a colour matrix maps the object grown by the filters before it, as far in 
   // On a target of several pixels a stage pixel, where the other rectangle ends within one.
   const quarter = { solid: [0, 0], edge: [0.5, 0.25], whole: [0, 0] };
   assert.deepEqual(box([shadow, filling], 1, { edges: quarter }), [7, 6, 6, 1.5, 1.75]);
+});
+
+test("a tint alone covers its object by the layer's rectangle, which its box is", () => {
+  const tint = filterDefaults("colorMatrix");
+  const filling = { ...tint, matrix: tint.matrix.map((v, i) => (i === 19 ? 64 : v)) };
+  const recolours = (filters: Filter[], planFor = {}) =>
+    planFilters(filters, 1, Number.POSITIVE_INFINITY, null, planFor)?.recolours;
+  assert.equal(recolours([tint]), true);
+  assert.equal(recolours([tint, tint]), true);
+  // One that fills clear pixels reaches as far as Flash's bitmap of it, and a blur pads it.
+  assert.equal(recolours([filling]), false);
+  assert.equal(recolours([filterDefaults("blur"), tint]), false);
+  assert.equal(recolours([tint], { drawing: true }), false);
+  // A Shape's pixel more is the rectangle's then, and in a draw its box's again.
+  const edges = { solid: [1, 1], edge: [1, 1], whole: [0, 0] };
+  const shape = planFilters([tint], 1, Number.POSITIVE_INFINITY, null, { edges });
+  assert.deepEqual([...(shape?.passes[0].values.slice(20) ?? [])], [0, 0, 0, 0]);
+  assert.equal(shape?.differsInDraws, true);
 });
 
 test("only filters that fill or read a clear pixel past the object need adl's bitmap's edges", () => {

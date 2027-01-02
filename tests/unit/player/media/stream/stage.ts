@@ -1,4 +1,5 @@
 // A stage for one stream: its host with a clock and a network of the test's own, and what it told.
+import type { ClientValue } from "../../../../../packages/format/dist/index.js";
 import type { FetchProgress, FetchResult } from "../../../../../packages/player/dist/hosts.js";
 import type { AudioHost } from "../../../../../packages/player/dist/media/audio.js";
 import type { MediaCodecs } from "../../../../../packages/player/dist/media/codecs.js";
@@ -8,7 +9,8 @@ import type { NetStream } from "../../../../../packages/player/dist/media/stream
 import { Streams } from "../../../../../packages/player/dist/media/stream/streams.js";
 import { numberOf } from "../../../../stream-media.ts";
 
-// Loaded once for all: a stream then waits for it no longer than settled().
+// Loaded once for all: a stream then waits for it no longer than settled(). What decodes MP3 is
+// not: a test with MP3 and a device loads it itself, or steps, which waits for it.
 await loadDecoders();
 
 /** Lets what a promise's end asks for be done. */
@@ -47,6 +49,8 @@ export class Stage {
   readonly told: string[] = [];
   /** The infos of its events, by the event's name. */
   readonly infos: Record<string, unknown>[] = [];
+  /** What the client got of a file's own index. */
+  readonly values: ClientValue[] = [];
   readonly warnings: string[] = [];
   readonly answers: Answer[] = [];
   /** What a player stepped by hand waits for before its next frame. */
@@ -82,7 +86,8 @@ export class Stage {
         return clock();
       },
       frames: 0,
-      frameRate: 24,
+      opening: false,
+      playRate: 24,
       soundClip: () => null,
       ownMix: () => undefined,
       mixer: mixOf(null),
@@ -115,11 +120,16 @@ export class Stage {
       this.object,
       null,
       {
+        version: swfVersion,
         status: (code, level, more) => {
           this.infos.push({ code, level, ...more });
           tell(SHORT[code] ?? code);
         },
         script: (handler, _data, time) => tell(time === 0 ? handler : `${handler} ${time}`),
+        info: (handler, value, time) => {
+          this.values.push(value);
+          tell(time === 0 ? handler : `${handler} ${time}`);
+        },
         complete: () => tell("complete"),
       },
       () => ({ ...mixOf(null), volume: this.volume }),

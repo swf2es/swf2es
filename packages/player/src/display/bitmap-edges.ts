@@ -36,6 +36,32 @@ export function sameEdges(a: BitmapEdges, b: BitmapEdges): boolean {
   );
 }
 
+/**
+ * Whether a Shape shows in `o`, itself one or not, which Flash's bitmap of
+ * it has a pixel more right and down for. Where in `o` it lies is not
+ * asked, as bitmapEdges does, so that the first one found ends the walk.
+ */
+export function holdsShape(o: DisplayObject): boolean {
+  // Scrolled, it is its scroll's rectangle, and a 3D child a box of its own, of no Shape.
+  if (o.scroll) {
+    return false;
+  }
+
+  if (!(o instanceof Container)) {
+    return o instanceof ShapeObject;
+  }
+
+  const children = o.children;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.visible && !child.space && holdsShape(child)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /** What bitmapEdges gathers: where all of the object reaches, and where its Shapes do. */
 const edges = {
   left: 0,

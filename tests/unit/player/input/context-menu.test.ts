@@ -194,6 +194,84 @@ test("a loaded AVM1 movie's own menus show over its drawing, AS3's elsewhere", {
   }
 });
 
+test("a loaded AVM1 movie's field has Flash's entries for text, through the host's clipboard", {
+  skip,
+}, async () => {
+  const wasm = await WebAssembly.compile(
+    readFileSync(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const abc = compileScripts(["LoadedAvm1Menu"], out).get("LoadedAvm1Menu") as Uint8Array;
+  const lines: string[] = [];
+  const written: unknown[] = [];
+  const s = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime: null,
+    url: "http://example.test/main.swf",
+    clipboard: { write: (data) => written.push(data), read: async () => ({ text: "pasted" }) },
+    fetch: async () => ({
+      bytes: menuMovie(`
+createTextField("field", 3, 10, 120, 100, 22);
+field.type = "input"; field.text = "typed here"; field.border = true;
+field.onChanged = function(f) { trace("avm1:changed " + f.text); };`),
+      status: 200,
+      headers: [],
+    }),
+  });
+  await s.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(bare(abc, 1, "LoadedAvm1Menu", 300, 200), s);
+  try {
+    await player.start();
+    for (let i = 0; i < 3; i++) {
+      await s.settled();
+      player.tick();
+    }
+
+    const at = { x: 20, y: 130 };
+    const menu = () => {
+      player.pointer?.handle("down", { ...at, button: 2, buttons: 2 });
+      player.pointer?.handle("up", { ...at, button: 2, buttons: 0 });
+      return player.contextMenu(at);
+    };
+    const choose = async (caption: string) => {
+      menu()
+        .find((item) => item.caption === caption)
+        ?.select();
+      await new Promise((done) => setImmediate(done));
+    };
+    lines.length = 0;
+    assert.deepEqual(
+      menu().map((item) => [item.caption, item.enabled]),
+      [
+        ["Avm1 root item", true],
+        ["Cut", false],
+        ["Copy", false],
+        ["Paste", true],
+        ["Delete", false],
+        ["Select All", true],
+      ],
+    );
+    assert.deepEqual(lines.splice(0), ["avm1:root onSelect _root"]);
+    await choose("Select All");
+    await choose("Cut");
+    assert.deepEqual(written, [{ text: "typed here" }]);
+    await choose("Paste");
+    assert.deepEqual(
+      lines.splice(0).filter((line) => !line.includes("onSelect")),
+      ["avm1:changed ", "avm1:changed pasted"],
+    );
+
+    // Unloaded while its clipboard is read: nothing is pasted.
+    const paste = menu().find((item) => item.caption === "Paste");
+    lines.length = 0;
+    paste?.select();
+    s.rt.callProperty(player.root.object, s.rt.publicName("unload"));
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(lines, []);
+  } finally {
+    player.destroy();
+  }
+});
+
 // The same movie played alone, as the projector showed it: the empty stage
 // has the root's menu.
 test("an AVM1 movie's menus: the clip's, or the root's, the empty stage's too", async () => {

@@ -34,6 +34,34 @@ export const KERNEL = 14;
 export const BELOW_INVERTED = 1;
 export const BELOW_SUBTRACTED = 2;
 export const BELOW_CLEARED = 3;
+
+/**
+ * How a filtered layer covers what its filters only colour again
+ * (SceneList.recolours): with the part of a pixel more right and down that
+ * Flash's bitmap of a Shape, or of what holds one, has; or as wide as it
+ * is, rounded up, as the bitmap of anything else is.
+ */
+export const RECOLOURS = 1;
+export const RECOLOURS_CLOSE = 2;
+
+/**
+ * How what is drawn in mode `mode` over a fresh layer's pixel nothing drew
+ * reads to what is drawn over it later (SceneList.below).
+ */
+export function itemReads(mode: number): number {
+  switch (mode) {
+    case INVERT:
+      return BELOW_INVERTED;
+    case SUBTRACT:
+      return BELOW_SUBTRACTED;
+    case ERASE:
+    case ALPHA:
+      return BELOW_CLEARED;
+    default:
+      return 0;
+  }
+}
+
 /**
  * Not Flash's: an alpha mask's layer composited onto the unfiltered layer
  * that ends after it, the layer of what it masks, keeping only what the
@@ -237,6 +265,8 @@ export class SceneList {
    * (BELOW_INVERTED and the rest, measureLayers); else 0, as it is stored.
    */
   below = new Uint8Array(16);
+  /** Whether each layer is a fresh one with a blend in it that reads otherwise (itemReads). */
+  private reads = new Uint8Array(16);
   /**
    * Whether each filtered layer, or kept output, covers the bitmap Flash
    * draws its object's filters into, as their padding is that bitmap's on
@@ -245,6 +275,12 @@ export class SceneList {
    * through (programs.ts, BLEND_FRONT), as it does a pixel it draws.
    */
   solids = new Uint8Array(16);
+  /**
+   * How each filtered layer covers its object where its filters only colour it again, as a tint
+   * does, which pads it by nothing: RECOLOURS or RECOLOURS_CLOSE, at the screen's pixels
+   * (filteredRect), as what it cuts off shows; else 0.
+   */
+  recolours = new Uint8Array(16);
   /**
    * Each whole layer's object, Flash's bitmap of it, uncut by the target:
    * x, y, width and height in target pixels, as measureLayers finds it.
@@ -291,7 +327,16 @@ export class SceneList {
     this.open.length = 0;
   }
 
-  /** A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. */
+  /** Whether what is drawn now is drawn in a layer, not onto the target itself. */
+  get inLayer(): boolean {
+    return this.open.length > 0;
+  }
+
+  /**
+   * A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. Onto a
+   * target opaque throughout, a flat one (GeometryData.flat) may be drawn in ADD, MULTIPLY or
+   * SCREEN too, by GL's blending alone (readsBelow): ADD among NORMAL's, in one run.
+   */
   draw(geometry: number, row: number, blend: number, texture = -1, sampler = 0): void {
     this.push(DRAW, geometry, row, blend, texture, sampler);
   }
@@ -421,7 +466,29 @@ export class SceneList {
     const layer = this.newLayer(-1, keep);
     this.solids[layer] = solid ? 1 : 0;
     this.layerRect(layer, x, y, width, height);
+    this.ended(mode);
     this.push(KEPT, layer, row, mode, keep, 0);
+  }
+
+  /** A layer of mode `mode` drawn into the one open now. */
+  private ended(mode: number): void {
+    const into = this.open.length - 1;
+    if (into >= 0 && itemReads(mode) !== 0 && this.fresh[this.open[into]] === 1) {
+      this.reads[this.open[into]] = 1;
+    }
+  }
+
+  /**
+   * Whether a layer of mode `mode` drawn now lies over blends that read otherwise than they are
+   * stored, or is one (below): how all under its rectangle reads then goes by that rectangle.
+   */
+  goesByRect(mode: number): boolean {
+    const into = this.open.length - 1;
+    return (
+      into >= 0 &&
+      this.fresh[this.open[into]] === 1 &&
+      (this.reads[this.open[into]] === 1 || itemReads(mode) !== 0)
+    );
   }
 
   private newLayer(padding: number, keep: number): number {
@@ -433,7 +500,9 @@ export class SceneList {
       this.groups = grow(this.groups);
       this.fresh = grow(this.fresh);
       this.below = grow(this.below);
+      this.reads = grow(this.reads);
       this.solids = grow(this.solids);
+      this.recolours = grow(this.recolours);
       const objects = new Float64Array(this.objects.length * 2);
       objects.set(this.objects);
       this.objects = objects;
@@ -449,7 +518,9 @@ export class SceneList {
     this.groups[layer] = 0;
     this.fresh[layer] = 0;
     this.below[layer] = 0;
+    this.reads[layer] = 0;
     this.solids[layer] = 0;
+    this.recolours[layer] = 0;
     this.keeps[layer] = keep;
     this.parents[layer] = this.open.at(-1) ?? -1;
     this.layerRect(layer, 0, 0, 0, 0);
@@ -460,7 +531,7 @@ export class SceneList {
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
    * (solids); or covering `cover` in place of that (covers); measured as
-   * `box` where given (boxes).
+   * `box` where given (boxes), else as `recolours` says (recolours).
    */
   padLayer(
     layer: number,
@@ -468,9 +539,11 @@ export class SceneList {
     solid = false,
     cover: Int32Array | null = null,
     box: ArrayLike<number> | null = null,
+    recolours = 0,
   ): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
+    this.recolours[layer] = box ? 0 : recolours;
     if (cover) {
       this.covers.set(layer, cover);
     }
@@ -483,6 +556,7 @@ export class SceneList {
   /** The layer begun last ended: filtered by `chain` (or -1), composited in `mode`, coloured by `row`. */
   layerEnd(mode: number, row: number, chain = -1): void {
     this.open.pop();
+    this.ended(mode);
     this.push(LAYER_END, mode, row, 0, chain, 0);
   }
 

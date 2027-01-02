@@ -100,6 +100,8 @@ export {
   OVERLAY,
   PLANE,
   RADIAL_FILL,
+  RECOLOURS,
+  RECOLOURS_CLOSE,
   REPEAT,
   SCREEN,
   SceneList,

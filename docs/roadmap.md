@@ -32,9 +32,9 @@ links; how much of AS3 and Flash's behaviour it matches, in
 
 - **Tests of AVM1 games in Node** (#1776): a movie played from a script,
   with a fixed clock and seed, its objects read between frames.
-- **More of NetStream:** FLV files play with their sound, H.264 and AAC
-  through WebCodecs ([bitmaps.md](architecture/bitmaps.md#netstream));
-  next are MP4 files, StageVideo and `appendBytes`.
+- **More of NetStream:** FLV and MP4 files and the bytes a script gives
+  (`appendBytes`) play with their sound, H.264 and AAC through WebCodecs
+  ([bitmaps.md](architecture/bitmaps.md#netstream)); next is StageVideo.
 - **API documentation** on the site, generated from what the code
   declares: the packages' types, and the classes of `flash.*` the player
   has, with what each is missing.

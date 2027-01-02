@@ -203,15 +203,83 @@ keeps its stream, and Flash plays it on to its end. A clip a script takes off
 plays on as an orphan and keeps its stream, as in Ruffle, and for as long
 as it sounds, as in Flash (player.md, "Orphans"). `unloadAndStop`
 stops the timeline sounds of all under the content, event sounds too, and
-`stopAll` every one, a stream starting again at the next block its clip
-plays on to. A stream counts the time its clip advances, using the stage
-frame rate of each frame. `PlayingSound.positionMs`, when supplied by the
-host, is elapsed playback from the requested start, including `atMs` and
+`stopAll` every one, AVM1's `stopAllSounds` and its global Sound's `stop`
+alike: a stream is silent from there on, whatever blocks its clip plays on
+to, until the clip stops, jumps or loops, `play()` alone not starting it
+(recorded in Flash Player 32). In the main SWF's first frame, its actions, its
+frame script or its class's constructor alike, they leave the streams, which
+Flash starts as it goes on to the second: a soundtrack plays from the start
+all the same. In the first frame of a SWF another loads they do silence them.
+A clip's own `Sound.stop` leaves its stream playing there. A stream counts
+the time its clip advances, each frame as long as one of its blocks ("The
+frames keep to a stream", below). `PlayingSound.positionMs`, when supplied by
+the host, is elapsed playback from the requested start, including `atMs` and
 any wait for the device to start; it is NaN before playback begins, follows
 the audio device clock, and freezes when stopped or ended. Whole frames of
-audio lead request the bounded catch-up described above. Hosts without a
+audio lead request the bounded catch-up described in
+[input.md](input.md#time). Hosts without a
 cursor retain ordinary pacing. MP3 gaps retain their timeline duration:
 cumulative sample offsets are not treated as jumps to later block frames.
+
+### The frames keep to a stream
+
+While a clip plays a stream, Flash plays the whole SWF at the stream's rate,
+whatever the stage's: every clip, script, `ENTER_FRAME` and loaded SWF. A
+24 fps movie with a soundtrack plays at 24 in a 40 fps SWF that loads it, and
+so does that SWF. `Player.playRate` is the rate in force, `pacer`
+(`media/sounds.ts`) the stream it is from. Measured in Flash Player 32's
+projector with SWFs of 25 fps streams, in AS3, in AS2 and in AS2 loaded by
+AS3, frames a second:
+
+| The stage and the stream | Flash |
+| --- | --- |
+| a stage of 40, 25, 20 or 15 | 25 |
+| `stage.frameRate` set to 60, then 10, as it plays | 25 |
+| the blocks end, or have a gap, and the clip plays on | 25 |
+| the clip loops or jumps | 25 |
+| the clip stops, or the timeline takes it off | the stage's |
+| the clip taken off by a script, which plays on | 25 |
+| AS3 content that plays it, after `Loader.unload` | 25 |
+| content that plays it, after `Loader.unloadAndStop` | the stage's |
+| `SoundMixer` at volume 0 | 25 |
+| `SoundMixer.stopAll`, `stopAllSounds` | the stage's, until the clip stops, jumps or loops and plays again |
+| a head without blocks | the stage's |
+| no sound device | the stage's |
+| two streams | the last to start |
+
+- **The rate** is the head's samples a block, whatever the blocks hold: a head
+  that says half as many plays twice as fast. Tools round it from the SWF's
+  own rate (the 3,055 streams of 145,000 SWFs are all within a sample of it),
+  so that rate is taken where they agree to a sample, and a SWF on a stage of
+  its own rate plays by exactly the grid it has without a stream. Flash goes
+  by the rounded one: 24.07 fps for a 24 fps SWF's 229 samples at 5.5 kHz. A
+  head of 0 samples with blocks stops Flash on that frame for good; here it
+  has the SWF's rate. One of a sample a block has Flash play ten frames in a
+  burst and then keep the stage's rate; here a head of over 1,000 frames a
+  second has the SWF's rate from the start.
+- **The last to start**, of those one frame starts, goes by the order clips
+  play on in: the last made first, the root last, and what a frame places as
+  it is placed. The streams of the main SWF's first frame start with its
+  second, so the clip made first is the last of them (`StreamTimeline.order`).
+  Not so here where an AS3 root's own stream starts on the frame that places a
+  clip with one: the clip's then starts after the root's, in Flash before it.
+- **Of several streams**, one slower than the pacing one has its own clip wait,
+  and it alone (`TimelineSounds.waits`); one faster lags, and catches up in a
+  burst once it paces the player itself. Both are Flash's.
+- **By the host's time.** The frames lie on the same grid as any SWF's, of
+  the stream's rate, and the device's cursor only asks for frames the
+  timeline lags by. So nothing waits for a device: one that opens late, that
+  the browser holds until a click, that tells no cursor or cannot decode the
+  stream leaves the frames at the stream's rate, and with no device at all
+  the stage's is kept, as in Flash. A device whose clock falls behind the
+  page's, as one the system suspends for a while, is not waited for either;
+  what Flash does then is not measured.
+- **An AVM1 movie unloaded as it plays one** leaves the player its stage's
+  rate. Flash, after `Loader.unload`, plays thousands of frames a second in
+  bursts there, which is not copied.
+- **Timers.** Flash fires no timer between two frames while a stream plays: a
+  10 ms one 25 times a second there, 60 without the stream, on a 25 fps stage
+  too. Here they fire between frames as ever.
 
 A button's change of state plays DefineButtonSound's sound for it, as
 Ruffle's button events pick them: up to over, over to down, down to over,

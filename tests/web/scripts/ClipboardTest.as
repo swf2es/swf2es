@@ -10,11 +10,13 @@ package
 	import flash.system.System;
 	import flash.text.TextField;
 	import flash.text.TextFieldType;
+	import flash.ui.ContextMenu;
 
 	// The web test's clipboard SWF: an input field and a sprite, either of
 	// which the page focuses through ExternalInterface, logging what each
 	// hears of copy, cut and paste, of text typed and of its scroll; a press on the stage
-	// writes the clipboard with System.setClipboard.
+	// writes the clipboard with System.setClipboard. The box's context menu has
+	// the clipboard's entries.
 	public class ClipboardTest extends Sprite
 	{
 		private var field:TextField = new TextField();
@@ -46,6 +48,10 @@ package
 			box.graphics.drawRect(0, 0, 40, 40);
 			box.y = 40;
 			addChild(box);
+			var menu:ContextMenu = new ContextMenu();
+			menu.clipboardMenu = true;
+			menu.clipboardItems.copy = menu.clipboardItems.paste = true;
+			box.contextMenu = menu;
 			var c:Clipboard = Clipboard.generalClipboard;
 			box.addEventListener(Event.COPY, function(e:Event):void
 				{

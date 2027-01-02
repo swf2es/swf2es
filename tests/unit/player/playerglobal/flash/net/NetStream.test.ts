@@ -21,11 +21,12 @@ import { loadDecoders } from "../../../../../../packages/player/dist/media/embed
 import { Player } from "../../../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 import { flv, flvTag } from "../../../../../flv-writer.ts";
+import { box, mp4 } from "../../../../../mp4-writer.ts";
 import { libraryAbcs } from "../../../../../player/libraries.ts";
 import { compileScripts } from "../../../../../player/scripts.ts";
 import { numbered, scriptTag, streamFile, videoTag } from "../../../../../stream-media.ts";
 import * as w from "../../../../../swf-writer.ts";
-import { CODED, LateCodecs } from "../../../media/stream/late-codecs.ts";
+import { CODED, CODED_MP4, LateCodecs } from "../../../media/stream/late-codecs.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -67,6 +68,9 @@ const FILES: Record<string, Uint8Array> = {
   }),
   "screen.flv": flv([0, 100, 200].map((time) => videoTag(time, new Uint8Array(9), { codec: 3 }))),
   "coded.flv": CODED,
+  "coded.mp4": CODED_MP4,
+  "cut.mp4": CODED_MP4.slice(0, 500),
+  "foreign.mp4": mp4([{ scale: 1000, entries: [box("hvc1")], samples: [] }]),
   "broken.flv": flv([
     // An object whose second value is cut.
     flvTag(18, [2, 0, 5, ...new TextEncoder().encode("onOdd"), 3, 0, 1, 97, 0, 1, 2]),
@@ -85,6 +89,18 @@ const FILES: Record<string, Uint8Array> = {
   }),
   "page.html": new TextEncoder().encode("<html>Not here</html>"),
 };
+
+/** An Array's or an Object's values by name, those in it too, each Array and class named. */
+const TOLD = `
+var told:Function = function(value:*):String {
+  if (value is ByteArray) { return "bytes " + value.length + " at " + value.position; }
+  if (typeof value != "object" || value is Matrix) { return String(value); }
+  var all:Array = [];
+  for (var name:String in value) { all.push(name + "=" + told(value[name])); }
+  all.sort();
+  return (value is Array ? "Array" + value.length : "") + "{" + all.join(" ") + "}";
+};
+`;
 
 /** What every script starts with: a connected stream that tells everything. */
 const HEAD = `
@@ -139,6 +155,14 @@ for each (var name:String in names) {
   ns.play(name + ".flv");
 }
 after(59, function():void { for each (var name:String in names) { trace("order", name, order[name]); } });`,
+  CodedMp4: `${TOLD}var ns:NetStream = open();
+var c:Object = {};
+for each (var name:String in ["onMetaData", "onXMPData", "onTextData", "onFoo"]) { c[name] = function(name:String):Function { return function(...args):void { trace(name + " " + told(args)); if (name == "onMetaData") { trace("the same " + (ns.info.metaData === args[0])); } }; }(name); }
+c.onPlayStatus = function(info:Object):void {};
+ns.client = c;
+ns.addEventListener("mediaTypeData", function(e:NetDataEvent):void { trace("data " + e.timestamp + " " + e.info.handler); });
+ns.play("coded.mp4");`,
+  NoMp4: `open().play("cut.mp4"); open().play("foreign.mp4");`,
   Loop: `var ns:NetStream = open(); var rounds:int = 0;
 ns.addEventListener("netStatus", function(e:NetStatusEvent):void { if (e.info.code == "NetStream.Play.Stop" && ++rounds < 4) { ns.seek(0); } });
 ns.play("video.flv");`,
@@ -164,14 +188,54 @@ fails("no name", function():void { ns.play(); });
 fails("undefined", function():void { ns.play(undefined); });
 fails("true", function():void { ns.play(true); });
 fails("append", function():void { ns.appendBytes(new ByteArray()); });
+fails("action", function():void { ns.appendBytesAction("resetBegin"); });
+fails("play2", function():void { ns.play2(null); });
+fails("no stream", function():void { ns.play2(new NetStreamPlayOptions()); });
 log(ns.time, ns.bufferTime, ns.bufferLength, ns.bytesLoaded, ns.bytesTotal, ns.currentFPS, ns.decodedFrames, ns.videoCodec, ns.audioCodec, ns.objectEncoding, ns.checkPolicyFile, ns.liveDelay);
-log(ns.bufferTimeMax, ns.backBufferTime, ns.backBufferLength, ns.maxPauseBufferTime, ns.useHardwareDecoder);
+log(ns.bufferTimeMax, ns.backBufferTime, ns.backBufferLength, ns.maxPauseBufferTime, ns.useHardwareDecoder, ns.inBufferSeek);
+ns.inBufferSeek = true; ns.bufferTimeMax = 5; log(ns.inBufferSeek, ns.bufferTimeMax);
+for each (var seconds:Number in [1.9996, -1, NaN, 1e9, 0.3]) { ns.backBufferTime = seconds; ns.maxPauseBufferTime = seconds; ns.bufferTime = seconds; log(ns.backBufferTime, ns.maxPauseBufferTime, ns.bufferTime); }
+ns.bufferTime = 0.1;
 ns.soundTransform = new SoundTransform(0.333, 0.5);
 log(ns.soundTransform.volume, ns.soundTransform.pan, ns.soundTransform.leftToLeft, ns.soundTransform.rightToRight);
 ns.soundTransform = null; log(ns.soundTransform.volume);
 ns.checkPolicyFile = true; log(ns.checkPolicyFile);
-ns.pause(); ns.resume(); ns.togglePause(); ns.seek(1); ns.close(); ns.receiveAudio(false); ns.receiveVideo(false); ns.receiveVideoFPS(5);
+ns.pause(); ns.resume(); ns.togglePause(); ns.seek(1); ns.close(); ns.receiveAudio(false); ns.receiveVideo(false); ns.receiveVideoFPS(5); ns.step(1);
 log(new Early(nc).said);`,
+  Given: `var ns:NetStream = open(["onMetaData", "onPlayStatus", "onSeekPoint"]);
+var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);
+ns.addEventListener("mediaTypeData", function(e:NetDataEvent):void { log("data", e.timestamp, e.info.handler); });
+var loader:URLLoader = new URLLoader(); loader.dataFormat = "binary"; loader.load(new URLRequest("video.flv"));
+loader.addEventListener("complete", function(e:Event):void {
+  var bytes:ByteArray = loader.data;
+  ns.play(null);
+  // In two pieces, the array used again for the second.
+  var piece:ByteArray = new ByteArray();
+  piece.writeBytes(bytes, 0, 300); ns.appendBytes(piece); log("at", piece.position, piece.length);
+  piece.clear(); piece.writeBytes(bytes, 300); ns.appendBytes(piece); piece.clear();
+  log(ns.bufferLength, ns.bytesLoaded, ns.bytesTotal, ns.info.byteCount, ns.info.uri, ns.info.videoBufferLength);
+  fails("null", function():void { ns.appendBytes(null); });
+  for each (var action:* in ["resetbegin", "", null]) { fails("action " + action, function():void { ns.appendBytesAction(action); }); }
+  ns.appendBytes(new ByteArray());
+  ns.appendBytesAction(NetStreamAppendBytesAction.END_SEQUENCE);
+  after(25, function():void {
+    log(ns.time, video.videoWidth);
+    ns.seek(0.5);
+    ns.appendBytesAction(NetStreamAppendBytesAction.RESET_BEGIN);
+    // What its client throws comes out of the call, with all the bytes taken.
+    ns.client = { onSeekPoint: function(...args):void { throw new Error("mine " + args, 7); }, onMetaData: teller("onMetaData") };
+    fails("thrower", function():void { ns.appendBytes(bytes); });
+    log(ns.bufferLength);
+  });
+  after(28, function():void {
+    for each (var c:Object in [{}, new Point(), ns, { onSeekPoint: 5 }]) { ns.client = c; ns.appendBytesAction("resetBegin"); fails("client " + getQualifiedClassName(c), function():void { ns.appendBytes(bytes); }); }
+    log(ns.bufferLength);
+    var options:NetStreamPlayOptions = new NetStreamPlayOptions(); options.streamName = "both.flv"; options.transition = "switch"; options.start = 5;
+    ns.client = client(["onMetaData"]);
+    ns.play2(options);
+    fails("while a file plays", function():void { ns.appendBytes(bytes); });
+  });
+});`,
   Shown: `var ns:NetStream = open(); var first:Video = new Video(100, 100); var second:Video = new Video(100, 100); addChild(first); addChild(second); second.x = 100;
 var size:Function = function(what:String):void { log(what, first.videoWidth, first.videoHeight, second.videoWidth, second.videoHeight, ns.time); };
 first.attachNetStream(ns); size("before"); ns.play("long.flv");
@@ -203,6 +267,11 @@ after(14, function():void { SoundMixer.stopAll(); log("stopped", ns.time > 0); }
 after(20, function():void { ns.pause(); ns.resume(); log("again"); });
 after(24, function():void { ns.close(); });`,
   Child: `var ns:NetStream = open(["onMetaData"]); ns.play("long.flv"); addEventListener("enterFrame", function(e:Event):void { if (frame % 10 == 0) { trace("child", ns.time); } });`,
+  Ends: `var nc:NetConnection = new NetConnection(); nc.connect(null);
+var ns:NetStream = new NetStream(nc); hook(ns); ns.play("both.flv");
+after(12, function():void { ns.pause(); ns.resume(); ns.seek(0); });`,
+  LoadsOld: `var loader:Loader = new Loader(); loader.load(new URLRequest("ends10.swf")); addChild(loader);`,
+  LoadsNew: `var loader:Loader = new Loader(); loader.load(new URLRequest("ends32.swf")); addChild(loader);`,
   Parent: `var loader:Loader = new Loader(); loader.load(new URLRequest("child.swf")); addChild(loader);
 after(22, function():void { trace("unload"); loader.unloadAndStop(); });`,
   // The listener and the client live on, with all they know; the stream is known to nobody but a Video.
@@ -232,7 +301,7 @@ ns.play("long.flv");`,
 };
 
 const source = (name: string): string => `package {
-  import flash.display.*; import flash.events.*; import flash.media.*; import flash.net.*; import flash.utils.*;
+  import flash.display.*; import flash.events.*; import flash.geom.*; import flash.media.*; import flash.net.*; import flash.utils.*;
   public dynamic class ${name} extends Sprite {
     public function ${name}() {
       ${CHILDREN[name] ?? HEAD + SCRIPTS[name]}
@@ -327,8 +396,13 @@ async function run(
       requests.push(request.url);
 
       const file = request.url.split("/").at(-1) as string;
-      const swf = /^(.)(.*)\.swf$/.exec(file);
-      const bytes = swf ? swfs.get(swf[1].toUpperCase() + swf[2]) : FILES[file];
+      // A number at the end is the version it is to have.
+      const swf = /^(.)(.*?)(\d*)\.swf$/.exec(file);
+      const bytes = swf ? swfs.get(swf[1].toUpperCase() + swf[2])?.slice() : FILES[file];
+      if (bytes && swf?.[3]) {
+        bytes[3] = Number(swf[3]);
+      }
+
       return { bytes: bytes ?? new Uint8Array(0), status: bytes ? 200 : 404, headers: [] };
     },
   });
@@ -500,6 +574,28 @@ test("without a listener an asyncError is an uncaught error, and so is a status 
   );
 });
 
+test("an older SWF is told less of a stream, and misses no onPlayStatus: the root's version counts", {
+  skip,
+}, async () => {
+  // The client is the stream itself, which has neither onMetaData nor onPlayStatus.
+  const told = async (name: string, version: number): Promise<string[]> => {
+    const { lines, uncaught } = await run(name, 80, null, null, version);
+    assert.deepEqual(uncaught, []);
+    return bare(lines)
+      .filter((line) => !/onMetaData|^Buffer.Full/.test(line))
+      .map((line) => line.replace(/^asyncError .* (on\w+)\. .*/, "asyncError $1"));
+  };
+  const sought = ["Play.Start", "Buffer.Flush", "Seek.Notify", "Seek.Complete", "Buffer.Flush"];
+  const old = [...sought, "Buffer.Flush", "Play.Stop", "Buffer.Empty"];
+  assert.deepEqual(await told("Ends", 10), old);
+  assert.deepEqual(await told("LoadsNew", 10), old);
+  assert.deepEqual(await told("Ends", 11), [...sought, "Play.Stop", "Buffer.Empty"]);
+  sought.splice(2, 0, "Pause.Notify", "Unpause.Notify", "SeekStart.Notify");
+  const all = [...sought, "Play.Stop", "asyncError onPlayStatus", "Buffer.Empty"];
+  assert.deepEqual(await told("Ends", 12), all);
+  assert.deepEqual(await told("LoadsOld", 32), all);
+});
+
 test("what a stream refuses, and what it says before it plays", { skip }, async () => {
   const { lines, uncaught } = await run("Refusals", 3);
   assert.deepEqual(uncaught, []);
@@ -513,13 +609,66 @@ test("what a stream refuses, and what it says before it plays", { skip }, async 
     "no name ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
     "undefined went well",
     "true went well",
-    "append Error: swf2es: native flash.net::NetStream#appendBytes is not supported yet",
+    "append TypeError: Error #2004: One of the parameters is invalid.",
+    "action TypeError: Error #2004: One of the parameters is invalid.",
+    "play2 ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
+    "no stream went well",
     "0 0 0 0 0 0 0 2048 128 3 false 0",
-    "0 30 0 600 true",
+    "0 30 0 600 true false",
+    "false 0",
+    "1.999 1.999 1.999",
+    "0 0 0.1",
+    "0 0 4294967.295",
+    "3567587.328 3567587.328 4294967.295",
+    "0.3 0.3 0.3",
     "0.33 0.51 0.7 1.22",
     "1",
     "true",
     "ArgumentError: Error #2154: The NetStream Object is invalid.  This may be due to a failed NetConnection.",
+  ]);
+});
+
+test("a script gives a stream the bytes of an FLV it loaded itself, and is told where it may seek to", {
+  skip,
+}, async () => {
+  const { lines, warnings, requests, uncaught } = await run("Given", 40);
+  assert.deepEqual([warnings, uncaught], [[], []]);
+  assert.equal(requests.length, 2);
+  const invalid = "TypeError: Error #2004: One of the parameters is invalid.";
+  const given = [
+    'onMetaData [{"width":16,"height":16,"duration":1}]',
+    "data 0 onMetaData",
+    "Buffer.Full",
+  ];
+  assert.deepEqual(bare(lines), [
+    "onSeekPoint [0,97]",
+    "at 300 300",
+    "0.9 0 0 0  0.9",
+    `null ${invalid}`,
+    `action resetbegin ${invalid}`,
+    `action  ${invalid}`,
+    `action null ${invalid}`,
+    ...given,
+    "Buffer.Flush",
+    "Buffer.Full",
+    "Buffer.Empty",
+    "0.9 16",
+    "SeekStart.Notify",
+    "thrower Error: mine 0,97",
+    "0.9",
+    "Seek.Notify",
+    ...given,
+    // Only a client that has the name hears it, and no asyncError tells of one that has not.
+    "client Object went well",
+    "client flash.geom::Point went well",
+    "client flash.net::NetStream went well",
+    "client Object TypeError: Error #1006: onSeekPoint is not a function.",
+    "4.4",
+    `while a file plays ${invalid}`,
+    "Play.Start",
+    "Buffer.Full",
+    ...given.slice(0, 2),
+    "Buffer.Flush",
   ]);
 });
 
@@ -705,7 +854,7 @@ test("a file that is none, or in a codec not decoded, is told, and the codec's n
       "swf2es: a NetStream's file screen",
       `swf2es: a NetStream's file without a name ${lost} no answer came, or not all of it`,
       `swf2es: http://example.test/none.flv ${lost} the server answered 404`,
-      `swf2es: http://example.test/page.html ${lost} it is no FLV file`,
+      `swf2es: http://example.test/page.html ${lost} it is no FLV or MP4 file`,
     ],
   );
   assert.deepEqual(
@@ -742,6 +891,46 @@ test("H.264 and AAC are played with the decoders the player is given, and withou
     unseen.warnings[0],
     /is in H\.264, and its pictures are not shown: there is no WebCo/,
   );
+});
+
+test("an MP4's client gets what its index says as objects, text and script data at their times", {
+  skip,
+}, async () => {
+  const { lines, warnings } = await run("CodedMp4", 30, null, null, 32, new LateCodecs().codecs);
+  const straight = "(a=1, b=0, c=0, d=1, tx=0, ty=0)";
+  const track = (length: number, timescale: number, description: string) =>
+    `{language=und length=${length} sampledescription=Array1{0={${description}}} timescale=${timescale}}`;
+  const meta = [
+    ...["aacaot=2", "audiochannels=1", "audiocodecid=mp4a", "audiosamplerate=44100"],
+    ...["avclevel=30", "avcprofile=66", "duration=0.8", "height=16", "moovposition=56"],
+    ...[`movieHeaderBoxMatrix=${straight}`],
+    `seekpoints=Array2{0={offset=N time=0} 1={offset=N time=0.4}}`,
+    `tags=Array0{covr=Array1{0=bytes 3 at 0} \xa9nam=A title}`,
+    `trackHeaderBoxMatrix=Array1{0=${straight}}`,
+    `trackinfo=Array4{0=${track(800, 1000, "sampletype=avc1")} 1=${track(34816, 44100, "sampletype=mp4a")} 2=TEXT 3=${track(800, 1000, "sampletype=amf0")}}`,
+    ...["videocodecid=avc1", "videoframerate=10", "width=32"],
+  ].join(" ");
+  const short = bare(lines).map((line) =>
+    line
+      .replace(/offset=\d+/g, "offset=N")
+      .replace(/2=\{language=und length=800 .*? timescale=1000\}(?= 3=)/, "2=TEXT"),
+  );
+  assert.deepEqual(short, [
+    ...["Play.Start", "Buffer.Full"],
+    ...[`onMetaData Array1{0=Array0{${meta}}}`, "the same true", "data 0 onMetaData"],
+    ...["onXMPData Array1{0=Array0{data=<x/>}}", "data 0 onXMPData"],
+    ...["onTextData Array1{0=Array0{text=A text trackid=2}}", "data 0 onTextData"],
+    ...["Buffer.Flush", "onFoo Array2{0=1 1=two}", "data 0.4 onFoo", "Play.Stop", "Buffer.Empty"],
+  ]);
+  assert.deepEqual(warnings, []);
+});
+
+test("an MP4 whose index is not whole, or has nothing that plays, is told as such", {
+  skip,
+}, async () => {
+  const { lines, warnings, uncaught } = await run("NoMp4", 5);
+  assert.deepEqual(bare(lines), ["Play.FileStructureInvalid", "Play.NoSupportedTrackFound"]);
+  assert.deepEqual([warnings.length, uncaught], [2, []]);
 });
 
 test("a stream's volume and the mixer's are its sound's, and stopAll silences it", {

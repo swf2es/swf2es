@@ -164,7 +164,7 @@ test("VP6's pictures are cut to the size their packets tell", () => {
 
 test("the codecs played are Flash's own, and H.264", () => {
   const plays = (["sorenson", "vp6", "vp6Alpha", "h264", "screen", "screen2", "unknown"] as const)
-    .filter((codec) => playsVideo(frame(0, new Uint8Array(0), { codec })))
+    .filter((codec) => playsVideo(codec))
     .join(" ");
   assert.equal(plays, "sorenson vp6 vp6Alpha h264");
 });

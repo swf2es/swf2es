@@ -1241,6 +1241,15 @@ Input fields use AS3's editor: keys edit the focused field, with
 the character's keyPress. An edit by the user sets the bound variable,
 then broadcasts `onChanged(field)`; a script's does not broadcast it.
 
+A click on a field's link, or its menu's Open, calls the function of an
+`asfunction:` address, in any case, with what follows the first comma as
+its one argument, or none without a comma; the function's path is found
+from the clip the field is in, for a button's text the clip that holds
+the button. Any other address is `getURL`'s, an `FSCommand:` one with the
+link's target as its arguments. What a click is, and which window a page
+opens in, is in [input.md](architecture/input.md). A clip in button mode takes the press
+from its fields' links.
+
 `MovieClip.setMask`, from SWF 6, takes an object or a path, null or
 undefined clearing the mask, and a path that finds nothing giving false,
 the mask left as it was. The drawing API, from SWF 6, draws into the
@@ -2053,6 +2062,12 @@ over HTTP, and in adl, which agree but where it says otherwise (the
   the clip is removed. `stop` then stops that sound alone; the global
   Sound's `stop`, on an object that has loaded nothing, and
   `stopAllSounds` stop it too.
+- `new Sound(clip).stop()` stops what Sounds and the timeline started under
+  that clip, but not the clip's own streamed sound, which plays on.
+  `stopAllSounds` and the global Sound's `stop` silence streams as well,
+  each until its clip stops, jumps or loops, but not in the main SWF's first
+  frame, before Flash has started them (recorded in Flash Player 32;
+  [sound.md](architecture/sound.md#the-frames-keep-to-a-stream)).
 - The first `attachSound` or `loadSound` gives `Sound.prototype` the
   properties `id3`, `duration` and `position`, once: one deleted does not
   come back.
@@ -3025,20 +3040,23 @@ without its functions, and no `TextField.prototype`.
 
 ### Streams
 
-A `NetStream` on `connect(null)`'s connection plays FLV files, by the core
-that AS3's plays them with ([bitmaps.md](architecture/bitmaps.md#netstream):
-the clock, codecs, H.264 and AAC among them, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is
-what ActionScript 1 and 2 have of their own, as Flash Player 32's projector
-does it.
+A `NetStream` on `connect(null)`'s connection plays FLV and MP4 files, by the
+core that AS3's plays them with
+([bitmaps.md](architecture/bitmaps.md#netstream): the clock, codecs, H.264 and
+AAC among them, seeks and buffer). `Avm1Streams` (`avm1/streams.ts`) is what
+ActionScript 1 and 2 have of their own, as Flash Player 32's projector does it.
 
 **Events** call the stream's own methods: `onStatus`, and one by the name of
 each script tag in the file (`onMetaData`, `onCuePoint` or any other), with
 its values read by the version and the builtins of the SWF that made the
-stream. The names AS3 never calls are not called here either. An error
-(`level` "error") with no function for it on the stream goes to its
-connection's `onStatus`, then to `System.onStatus`; any other status unheard
-is dropped. There is no `onPlayStatus`, `SeekStart`, `Pause` or `Unpause`, and
-`Buffer.Flush` comes a second time before `Play.Stop`.
+stream. An MP4 has `onMetaData` of its index, as in AS3 but without the
+matrices, and a cover among its `tags` is 0. The names AS3 never calls are not
+called here either. An error (`level` "error") with no function for it on the
+stream goes to its connection's `onStatus`, then to `System.onStatus`; any
+other status unheard is dropped. There is no `onPlayStatus`. Which events come
+goes by the version of the SWF that made the stream: before SWF 12 no
+`SeekStart`, `Pause` or `Unpause`, and before SWF 11 a second `Buffer.Flush`
+ahead of `Play.Stop`.
 
 They come between frames and before a frame's clips play, never inside a
 script but for `Seek.Failed`. What is due at one look is told first, then the
@@ -3236,7 +3254,7 @@ AVM1, so nothing is expected from it.
 - **Classes and natives.** `System` has no `showSettings`,
   `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. A
-  `NetStream` plays FLV files alone ([Streams](#streams)); media servers
+  `NetStream` plays files alone ([Streams](#streams)); media servers
   are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
   `ASconstructor` is left out. A class a script puts in place of
@@ -3253,12 +3271,12 @@ AVM1, so nothing is expected from it.
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
   own SWF and of loaded ones up to 7 (Flash Player 32).
 - **Input and text.** Touches reach only an AS3 movie's pointer.
-  `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
-  differ from Flash. So does `textWidth` in device fonts, whose widths are
-  the browser's. The heights of their lines, and `maxscroll` with them,
-  are Flash's in the fonts measured ([text.md](architecture/text.md),
-  "Device fonts' line heights") and the browser's in others, but for a
-  scaled field's, and in SWF 7 `textHeight` counts the last line's leading.
+  HTML parsing for SWF 6 and 7 fields still differs from Flash. So does
+  `textWidth` in device fonts, whose widths are the browser's. The
+  heights of their lines, and `maxscroll` with them, are Flash's in the
+  fonts measured ([text.md](architecture/text.md), "Device fonts' line
+  heights") and the browser's in others, but for a scaled field's, and in
+  SWF 7 `textHeight` counts the last line's leading.
 - **The corpus.** `from_gnash/` (404 tests, Gnash's test suite for each
   class at SWF 5 to 8, many of them Ruffle's known failures) is not run,
   and the

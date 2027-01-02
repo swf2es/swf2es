@@ -7,7 +7,7 @@ import type { FetchRequest } from "../../../../../packages/player/dist/hosts.js"
 import * as w from "../../../../swf-writer.ts";
 import { LateCodecs } from "../../media/stream/late-codecs.ts";
 import { files, movie, playSwf, take } from "../network.ts";
-import { run, trace } from "../streams.ts";
+import { HEAD, run, trace } from "../streams.ts";
 
 test("a file at hand is told in Flash's order, a second Flush before its Stop", async () => {
   for (const version of [6, 7, 8, 9]) {
@@ -59,6 +59,29 @@ _root.ns = ns;`,
     "{level:status,code:NetStream.Play.Stop}true",
     "{level:status,code:NetStream.Buffer.Flush}true",
   ]);
+});
+
+test("from SWF 12 on a pause and a seek's start are told too, and one Flush fewer", async () => {
+  const source = `ns = open(""); ns.play("both.flv");
+frame = 0; onEnterFrame = function() { frame++; if (frame == 5) { ns.pause(); ns.pause(); ns.seek(0); } };`;
+  const told = async (source: string, version: number, swfs: Record<string, Uint8Array> = {}) =>
+    (await trace(source, 40, { version, swfs })).filter(
+      (line) => !/^(meta|Buffer.Full)/.test(line),
+    );
+  const sought = ["Play.Start", "Buffer.Flush", "Seek.Notify", "Seek.Complete", "Buffer.Flush"];
+  const over = ["Play.Stop", "Buffer.Empty"];
+  const old = [...sought, "Buffer.Flush", ...over];
+  assert.deepEqual(await told(source, 10), old);
+  assert.deepEqual(await told(source, 11), [...sought, ...over]);
+  sought.splice(2, 0, "Pause.Notify", "Unpause.Notify", "SeekStart.Notify");
+  const all = [...sought, ...over];
+  assert.deepEqual(await told(source, 12), all);
+
+  // By the SWF that made the stream, whatever loads it.
+  const load = `createEmptyMovieClip("m", 1).loadMovie("child.swf");`;
+  const child = (version: number) => ({ "child.swf": movie(HEAD + source, version) });
+  assert.deepEqual(await told(load, 12, child(10)), old);
+  assert.deepEqual(await told(load, 10, child(12)), all);
 });
 
 test("a script tag calls the method of its name with its values, but none that would stop the stream", async () => {
@@ -209,6 +232,36 @@ onEnterFrame = function() { frame++; if (frame == 12) { trace((ns.decodedFrames 
   ]);
   // Nothing sounds here: only the pictures are decoded.
   assert.equal(kit.decoded.join(" "), "0 1 2 3 4 5 6 7");
+  played.player.destroy();
+});
+
+test("an MP4 calls the methods of its handlers, without pictures and matrices", async () => {
+  const played = await run(
+    `var ns = open(""); var names = ["onMetaData", "onXMPData", "onTextData", "onFoo"];
+for (var i = 0; i < 4; i++) { ns[names[i]] = function(name) { return function(o, p) { trace(name + " " + told(o) + " " + p); if (name == "onMetaData") { trace([o instanceof Array, o.length, o.tags instanceof Array, o.tags.length, o.trackinfo.length, o.seekpoints instanceof Array]); } }; }(names[i]); }
+ns.play("coded.mp4");`,
+    { codecs: new LateCodecs().codecs },
+  );
+  await played.tick(30);
+  const lines = take(played);
+  const meta = lines.find((line) => line.startsWith("onMetaData")) as string;
+  for (const part of [
+    ...["duration:0.8", "moovposition:56", "width:32", "height:16", "videocodecid:avc1"],
+    ...["avcprofile:66", "audiocodecid:mp4a", "audiosamplerate:44100", "aacaot:2"],
+    ...["1:{offset:\\d+,time:0.4}", "\xa9nam:A title", "covr:0", "sampletype:tx3g"],
+  ]) {
+    assert.match(meta, new RegExp(`[{,]${part}[,}]`));
+  }
+
+  assert.doesNotMatch(meta, /matrix|:undefined/i);
+  assert.deepEqual(
+    lines.filter((line) => line !== meta),
+    [
+      ...["Play.Start", "Buffer.Full", "true,0,true,2,4,true"],
+      ...["onXMPData {data:<x/>} undefined", "onTextData {trackid:2,text:A text} undefined"],
+      ...["Buffer.Flush", "onFoo 1 two", "Buffer.Flush", "Play.Stop", "Buffer.Empty"],
+    ],
+  );
   played.player.destroy();
 });
 

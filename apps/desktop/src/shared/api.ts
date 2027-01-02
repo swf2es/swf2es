@@ -283,8 +283,20 @@ export interface DesktopFullScreen {
   onChange(listener: (fullScreen: boolean) => void): void;
 }
 
+/**
+ * The system's clipboard, for what the SWF copies and for a Paste chosen
+ * from the context menu: the shell answers only within a click or a key of
+ * the user's in the window, while a SWF plays, and reads once for each.
+ */
+export interface DesktopClipboard {
+  /** Its text, "" for none; null where no click or key asked. */
+  read(): Promise<string | null>;
+  write(text: string, html?: string): void;
+}
+
 export interface DesktopApi {
   capture: DesktopCapture;
+  clipboard: DesktopClipboard;
   files: DesktopFiles;
   fullScreen: DesktopFullScreen;
   /** The page has loaded and listens: what it is to show. */

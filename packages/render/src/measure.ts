@@ -1,14 +1,9 @@
 import type { Geometries } from "./geometry.js";
 import { ROW_FLOATS, type Rows } from "./rows.js";
 import {
-  ALPHA,
   ALPHA_MASK,
-  BELOW_CLEARED,
-  BELOW_INVERTED,
-  BELOW_SUBTRACTED,
   DRAW,
-  ERASE,
-  INVERT,
+  itemReads,
   KEPT,
   KERNEL,
   LAYER_BEGIN,
@@ -17,8 +12,8 @@ import {
   MASK_POP,
   MASK_USE,
   NO_WHOLE,
+  RECOLOURS_CLOSE,
   type SceneList,
-  SUBTRACT,
   WHOLE_ALIASED,
 } from "./scene.js";
 
@@ -44,6 +39,8 @@ export interface MeasureTarget {
 
 /** A hair, which keeps a padded edge on the pixel it lies on at any resolution. */
 const TEXEL_SNAP = 1e-6;
+/** The same where an eighth of a pixel decides, which single floats put further off far out. */
+const EIGHTH_SNAP = 1e-3;
 
 /**
  * A scratch stack of areas, four numbers each: least x and y, greatest x
@@ -348,6 +345,7 @@ function measureFrom(
             scene.wholes[layer],
             scene.objects,
             scene.solids[layer] === 1,
+            scene.recolours[layer],
           );
         }
 
@@ -407,10 +405,14 @@ function measureFrom(
  * edge lies on and is as many pixels wide as the object, rounded up, as
  * adl's is: a square of 10 at x + 0.3 covers x to x + 10, one of 10.9 at x
  * covers x to x + 11. Padded by the reach, a pixel at least, its edge
- * texels are clear, which the filters' clamped reads take past it. On a
- * target whose filters run at pixels of several of its own
- * (MeasureTarget.filterPixel), all of it is in those, the rectangle whole
- * ones.
+ * texels are clear, which the filters' clamped reads take past it. One
+ * that only colours its object again (`recolours`, SceneList.recolours) is
+ * as Flash Player's is on a stage shown at any size, at the screen's
+ * pixels: it starts on the pixel an eighth past the left edge lies on, and
+ * is as wide as the object and 3/8 of a pixel, rounded up; or as the object
+ * alone (RECOLOURS_CLOSE). On a target whose filters run at pixels of
+ * several of its own (MeasureTarget.filterPixel), all of it is in those, the
+ * rectangle whole ones.
  */
 export function filteredRect(
   area: ArrayLike<number>,
@@ -422,6 +424,7 @@ export function filteredRect(
   whole = NO_WHOLE,
   objects: Float64Array | null = null,
   solid = false,
+  recolours = 0,
 ): void {
   const f = target.filterPixel ?? 1;
   if (f > 1) {
@@ -435,7 +438,7 @@ export function filteredRect(
     coarse.height = target.height / f;
     coarse.scale = target.scale / f;
     coarse.resolution = target.resolution;
-    filteredRect(coarseArea, 0, pad, coarse, out, to, whole, objects, solid);
+    filteredRect(coarseArea, 0, pad, coarse, out, to, whole, objects, solid, recolours);
     // Its object's rectangle too, written where the area has a size, or what is cut off it.
     const placed =
       objects !== null && coarseArea[2] > coarseArea[0] && coarseArea[3] > coarseArea[1];
@@ -489,6 +492,17 @@ export function filteredRect(
     y0 = Math.max(oy0, 0) / res - pad;
     x1 = Math.min(ox1, target.width) / res + pad;
     y1 = Math.min(oy1, target.height) / res + pad;
+  } else if (recolours !== 0) {
+    const past = (recolours === RECOLOURS_CLOSE ? 0 : 0.375) - EIGHTH_SNAP;
+    const left = Math.floor(area[at] + 0.125 + EIGHTH_SNAP);
+    const top = Math.floor(area[at + 1] + 0.125 + EIGHTH_SNAP);
+    const right = left + Math.ceil(area[at + 2] - area[at] + past);
+    const bottom = top + Math.ceil(area[at + 3] - area[at + 1] + past);
+    x0 = Math.max(left, 0) / res;
+    y0 = Math.max(top, 0) / res;
+    x1 = Math.min(right, target.width) / res;
+    y1 = Math.min(bottom, target.height) / res;
+    noteCut(objects, to, left, right - target.width);
   } else if (solid) {
     // In stage pixels, whatever the stage's scale; cut to the target only after.
     const k = target.scale;
@@ -646,24 +660,6 @@ function placeDraw(
   stack[n - 3] = Math.min(stack[n - 3], ty + Math.min(b * x0, b * x1) + Math.min(d * y0, d * y1));
   stack[n - 2] = Math.max(stack[n - 2], tx + Math.max(a * x0, a * x1) + Math.max(c * y0, c * y1));
   stack[n - 1] = Math.max(stack[n - 1], ty + Math.max(b * x0, b * x1) + Math.max(d * y0, d * y1));
-}
-
-/**
- * How what is drawn in mode `mode` over a fresh layer's pixel nothing drew
- * reads to what is drawn over it later (SceneList.below).
- */
-function itemReads(mode: number): number {
-  switch (mode) {
-    case INVERT:
-      return BELOW_INVERTED;
-    case SUBTRACT:
-      return BELOW_SUBTRACTED;
-    case ERASE:
-    case ALPHA:
-      return BELOW_CLEARED;
-    default:
-      return 0;
-  }
 }
 
 /**

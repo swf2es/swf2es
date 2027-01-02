@@ -900,6 +900,17 @@ export const filterCases: PlayerCase[] = [
       "it, though its bitmap is as wide as adl's",
   },
   {
+    // Tinted squares at broken places, whose last pixel adl keeps or leaves out by where they begin
+    // and how wide they are (scripts/TintPlaces.as).
+    name: "filter-tint-places",
+    swf: (abc) => bare(abc, 1, "TintPlaces", 600, 120),
+    script: "TintPlaces",
+    frames: 1,
+    capture: [1],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     // Masks by alpha of every alpha over squares of four alphas, and nested
     // (scripts/AlphaMaskArithmetic.as): (c × m) >> 8 to the byte, as adl masks.
     name: "alpha-mask-arithmetic",

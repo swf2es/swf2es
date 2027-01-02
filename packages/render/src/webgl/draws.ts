@@ -10,15 +10,18 @@ import { type Commands, RUN, STENCIL_MOST, STENCIL_POP, STENCIL_PUSH } from "../
 import { FILL_SHADER, type Filters } from "../filters.js";
 import { fillKernel, kernelImagesFit } from "../kernel-shaders.js";
 import {
+  ADD,
   CLAMP,
   DRAW,
   ERASE,
   MESH,
   MIRROR,
+  MULTIPLY,
   NORMAL,
   PLANE,
   RADIAL_FILL,
   REPEAT,
+  SCREEN,
   type SceneList,
   SHADED,
   SMOOTH,
@@ -30,6 +33,8 @@ import { setModeBlend } from "./composite.js";
 import type { GpuTextures } from "./gpu-textures.js";
 import type { KernelHost, KernelPrograms } from "./kernels.js";
 import {
+  ADDED_BIT,
+  addedFillFragment,
   BACK_UNIT,
   BELOW_STEP,
   blendFillFragment,
@@ -47,6 +52,7 @@ import {
   OUTLINE_UNIT,
   RUN_MOST,
   RUN_UNIT,
+  radialAddedFillFragment,
   radialBlendFillFragment,
   radialFillFragment,
   SNAP_BIT,
@@ -265,6 +271,8 @@ export class Draws {
     private readonly host: KernelHost & { filters(): Filters | null },
     /** Shader fills' programs, the backend's one cache of kernels'. */
     private readonly kernels: KernelPrograms,
+    /** Whether draws in ADD come among others (ADDED_BIT), which the fill programs are then made for. */
+    private readonly added = false,
   ) {
     this.gl = gl;
     this.state = state;
@@ -280,7 +288,7 @@ export class Draws {
     this.multi = gl.getExtension("WEBGL_multi_draw") as MultiDraw | null;
     // All begun before any is asked after, so that a driver that compiles on threads of its own
     // (KHR_parallel_shader_compile) compiles them at once.
-    const fill = beginProgram(gl, fillVertex(this.multi !== null, true), fillFragment);
+    const fill = beginProgram(gl, this.fillVertex(), this.fillFragment());
     const blend = beginProgram(gl, fillVertex(false, false), blendFillFragment);
     const mesh = beginProgram(gl, meshVertex, meshFragment);
     const glyphs = beginProgram(gl, glyphsVertex, glyphsFragment);
@@ -295,15 +303,11 @@ export class Draws {
 
       // An extension offered whose shader directive the compiler refuses: runs merged alone.
       this.multi = null;
-      program = linkProgram(gl, fillVertex(false, true), fillFragment);
+      program = linkProgram(gl, this.fillVertex(), this.fillFragment());
     }
 
     // Begun once the extension is known to compile, compiled while the rest are linked.
-    this.radialPending = beginProgram(
-      gl,
-      fillVertex(this.multi !== null, true, false, true),
-      radialFillFragment,
-    );
+    this.radialPending = beginProgram(gl, this.fillVertex(true), this.fillFragment(true));
     this.radial = null;
     this.radialBlendPending = beginProgram(
       gl,
@@ -392,6 +396,19 @@ export class Draws {
     }
 
     return this.radialBlend;
+  }
+
+  /** The fill program's shaders, or with `radial` the radial one's. */
+  private fillVertex(radial = false): string {
+    return fillVertex(this.multi !== null, true, false, radial, this.added);
+  }
+
+  private fillFragment(radial = false): string {
+    if (this.added) {
+      return radial ? radialAddedFillFragment : addedFillFragment;
+    }
+
+    return radial ? radialFillFragment : fillFragment;
   }
 
   /** Fill program `program` linked, in use: its samplers told their units, its uniforms found. */
@@ -679,12 +696,7 @@ export class Draws {
   private radialFill(): FillProgram {
     if (!this.radial) {
       const pending =
-        this.radialPending ??
-        beginProgram(
-          this.gl,
-          fillVertex(this.multi !== null, true, false, true),
-          radialFillFragment,
-        );
+        this.radialPending ?? beginProgram(this.gl, this.fillVertex(true), this.fillFragment(true));
       this.radialPending = null;
       this.radial = this.fillProgram(endProgram(this.gl, pending));
     }
@@ -694,13 +706,19 @@ export class Draws {
 
   /**
    * Entries `first` up to `end` drawn as fills, where the masks pushed pass:
-   * over what is there, or, in `mode` ERASE, taking away what they cover.
+   * over what is there, or, in `mode` ERASE, taking away what they cover, or,
+   * onto an opaque target, in a mode GL's blending computes (SceneList.draw).
    */
   drawRun(scene: SceneList, first: number, end: number, command: number, mode: number): void {
     const gl = this.gl;
     // Premultiplied, as every blend mode will be.
     this.useFill();
-    this.state.setBlend(mode === ERASE ? gl.ZERO : gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (mode === MULTIPLY || mode === SCREEN) {
+      setModeBlend(gl, this.state, mode);
+    } else {
+      this.state.setBlend(mode === ERASE ? gl.ZERO : gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+
     this.drawEntries(scene, first, end, false, command);
   }
 
@@ -1041,7 +1059,10 @@ export class Draws {
 
       this.runOffsets[draws] = place.indexStart * 4;
       this.runRows[draws] =
-        scene.row[j] | (slot << FILL_SLOT) | (scene.sampler[j] & SNAP ? SNAP_BIT : 0);
+        scene.row[j] |
+        (slot << FILL_SLOT) |
+        (scene.sampler[j] & SNAP ? SNAP_BIT : 0) |
+        (scene.blend[j] === ADD ? ADDED_BIT : 0);
       draws++;
       last = j;
     }

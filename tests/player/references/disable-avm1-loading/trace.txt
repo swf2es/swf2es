@@ -1,0 +1,66 @@
+by default false
+playing progress 0/61 null
+playing progress 61/61 null
+playing asked
+playing init [object AVM1Movie]
+playing complete [object AVM1Movie]
+frame 2
+the movie plays
+frame 3
+frame 4
+set true
+refused progress 0/63 null
+refused SecurityError 2111 Error #2111: Security.disableAVM1Loading is true so the current load of the ActionScript 1.0/2.0 SWF file has been blocked.
+bytes 63 63/63
+url null type null domain null
+content null null 0
+actionScriptVersion 2099
+swfVersion 2099
+width 2099
+childAllowsParent 2099
+compressed progress 0/67 null
+compressed SecurityError 2111 Error #2111: Security.disableAVM1Loading is true so the current load of the ActionScript 1.0/2.0 SWF file has been blocked.
+without FileAttributes progress 0/57 null
+without FileAttributes SecurityError 2111 Error #2111: Security.disableAVM1Loading is true so the current load of the ActionScript 1.0/2.0 SWF file has been blocked.
+with FileAttributes second progress 0/355 null
+with FileAttributes second SecurityError 2111 Error #2111: Security.disableAVM1Loading is true so the current load of the ActionScript 1.0/2.0 SWF file has been blocked.
+the movie plays
+frame 5
+ActionScript 3 progress 0/350 null
+ActionScript 3 progress 350/350 null
+ActionScript 3 asked
+frame 6
+image progress 0/94 null
+image progress 94/94 null
+image asked
+the movie plays
+AvmChild made
+ActionScript 3 init [object AvmChild]
+ActionScript 3 complete [object AvmChild]
+frame 7
+set by its listener progress 0/63 null
+set by its listener SecurityError 2111 Error #2111: Security.disableAVM1Loading is true so the current load of the ActionScript 1.0/2.0 SWF file has been blocked.
+bytes 63 63/63
+url null type null domain null
+content null null 0
+actionScriptVersion 2099
+swfVersion 2099
+width 2099
+childAllowsParent 2099
+cleared by its listener progress 0/63 null
+cleared by its listener progress 63/63 null
+cleared by its listener asked
+image init [object Bitmap]
+image complete [object Bitmap]
+cleared by its listener init [object AVM1Movie]
+cleared by its listener complete [object AVM1Movie]
+frame 8
+refused progress 0/63 null
+refused progress 63/63 null
+refused asked
+the movie plays
+refused init [object AVM1Movie]
+refused complete [object AVM1Movie]
+frame 9
+frame 10
+the movie plays

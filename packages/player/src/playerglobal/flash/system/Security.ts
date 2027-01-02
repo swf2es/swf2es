@@ -10,9 +10,8 @@ type Value = avm2.Value;
 
 export function securityNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
-  // Kept as set, nothing reads them: a data field is not a native.
+  // Kept as set, nothing reads it: a data field is not a native.
   let exactSettings = true;
-  let disableAVM1Loading = false;
 
   class SecurityNatives {
     static get exactSettings(): boolean {
@@ -23,12 +22,14 @@ export function securityNatives(s: Scripting): avm2.Natives {
       exactSettings = !!v;
     }
 
+    // Loads reads it, for the whole player as in Flash. Flash refuses its set (#2110) to a SWF
+    // of a domain the others did not allow; every one is allowed here (allowDomain).
     static get disableAVM1Loading(): boolean {
-      return disableAVM1Loading;
+      return s.disableAvm1Loading;
     }
 
     static set disableAVM1Loading(v: Value) {
-      disableAVM1Loading = !!v;
+      s.disableAvm1Loading = !!v;
     }
 
     // The calling SWF's (loadedSandbox).

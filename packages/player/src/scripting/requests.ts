@@ -3,7 +3,13 @@
 // policy file. And how a URLRequest goes out, a Loader's too, and what an
 // event says of one that failed.
 import { avm2 } from "@swf2es/runtime";
-import type { FetchProgress, FetchPurpose, FetchRequest, FetchResult } from "../hosts.js";
+import {
+  type FetchProgress,
+  type FetchPurpose,
+  type FetchRequest,
+  type FetchResult,
+  linkWindow,
+} from "../hosts.js";
 import { piecesOf } from "../pieces.js";
 import type { Scripting } from "../scripting.js";
 import { appendQuery, resolve } from "../urls.js";
@@ -94,6 +100,29 @@ export function navigateTo(s: Scripting, request: AsObject, window: string | nul
 
   const post = String(request.$method ?? "GET").toUpperCase() === "POST";
   s.navigate?.(fetchRequest(s, request, s.url, { method: post ? "POST" : "GET" }), window);
+}
+
+/**
+ * A link the user opens, by a click or from the context menu, a text
+ * field's address or a ContextMenu's request: its page, as navigateToURL
+ * opens one, in the window linkWindow has for its `target`. Nothing where
+ * allowNetworking keeps the page from the SWF, nor for an "event:" address,
+ * which a click tells the script of instead. Flash Player 32's menu takes
+ * what follows "event:" as a relative address and opens that, a page that
+ * is not there.
+ */
+export function openLink(s: Scripting, link: AsObject | string, target = ""): void {
+  const url = typeof link === "string" ? link : String(link.$url);
+  if (s.allowNetworking !== "all" || url === "" || url.startsWith("event:")) {
+    return;
+  }
+
+  const window = linkWindow(target);
+  if (typeof link === "string") {
+    s.navigate?.(fetchRequest(s, link, s.url), window);
+  } else {
+    navigateTo(s, link, window);
+  }
 }
 
 /** sendToURL's request, sent by the host's fetch and its response dropped, as Flash ignores it. */
