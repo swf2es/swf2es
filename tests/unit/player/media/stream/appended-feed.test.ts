@@ -845,6 +845,8 @@ test("after the mixer's stop it is silent, and ends all the same", async () => {
 async function grown(stage: Stage, seconds: number, part: (n: number) => Uint8Array) {
   const held = () => {
     collect();
+    // The first leaves its buffers to another thread, which may still be freeing them: a second waits.
+    collect();
     return process.memoryUsage().arrayBuffers / 1e6;
   };
   await stage.step(500, 100);
