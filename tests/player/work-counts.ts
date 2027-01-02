@@ -1,11 +1,12 @@
 // The work the player does in small scenes of what games do, held to a
 // baseline that may only go down: drawings into bitmaps and their pixels
-// read, text that changes, a stage that stands still, and many objects
-// moved, tested and pointed at. A change that has the player do far more
-// of it draws the same pixels, so no other test sees it. Never time: the
-// page's clock moves by the frames and by what each scene says its draws
-// and waits take (page.ts, startWork), on which the automatic drawer then
-// chooses, so that a slow or busy machine counts what a fast one does.
+// read, text that changes, a stage that stands still, many objects
+// moved, tested and pointed at, and an animation's hard cuts, of which the
+// most in any one frame is held too. A change that has the player do far
+// more of it draws the same pixels, so no other test sees it. Never time:
+// the page's clock moves by the frames and by what each scene says its
+// draws and waits take (page.ts, startWork), on which the automatic drawer
+// then chooses, so that a slow or busy machine counts what a fast one does.
 //
 //   node tests/player/work-counts.ts [--update] [--runs N] [scene...]
 //
@@ -17,6 +18,7 @@ import * as w from "../swf-writer.ts";
 import { Baseline, type Counts } from "./baseline.ts";
 import { probeFont } from "./cases/common.ts";
 import { withPage } from "./chrome.ts";
+import { cutsSwf } from "./cuts.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compileScripts } from "./scripts.ts";
 import type { WorkCosts, WorkOptions } from "./work-options.ts";
@@ -54,10 +56,20 @@ const KEYS = [
 const CALLS = "jsCalls";
 const HEADROOM = { [CALLS]: 1.5 };
 
+/**
+ * For a scene with `peaks`, of these also the most in any one frame: what
+ * the page's own thread prepares and sends at once, which is a cut's
+ * stutter, and which the same work spread over more frames lowers.
+ */
+const PEAKS = ["fillContours", "lineNumbers", "sentBytes"];
+
 interface Scene extends Partial<WorkOptions> {
   /** The label of WorkScenes.as's scene; its own name by default, "tiles" being BenchTiles'. */
   label?: string;
   tags?: Uint8Array[];
+  /** A SWF of its own in place of one of WorkScenes.as's. */
+  swf?: Uint8Array;
+  peaks?: boolean;
   /** Frames played before those counted, 0 where how the player begins is what counts. */
   warmUp: number;
   frames: number;
@@ -147,6 +159,8 @@ const SCENES: Record<string, Scene> = {
   moved: { tags: crowd(), warmUp: 10, frames: 20 },
   tested: { tags: crowd(), warmUp: 10, frames: 20 },
   pointed: { label: "still", tags: crowd(), warmUp: 10, frames: 20, pointer: true },
+  // Five scenes of eight frames, played from within the first to the last frame: four cuts.
+  cuts: { swf: cutsSwf(5, 62, 8).swf, warmUp: 4, frames: 35, peaks: true },
 };
 
 const args = process.argv.slice(2);
@@ -240,8 +254,9 @@ await withPage(
     };
     let played = false;
     const play = async (name: string): Promise<{ counts: Counts; most: string }> => {
-      const { label = name, tags, warmUp, frames, costs = COSTS, ...options } = SCENES[name];
-      const bytes = Buffer.from(sceneSwf(label, tags)).toString("base64");
+      const { label = name, tags, swf, peaks, warmUp, frames, ...given } = SCENES[name];
+      const { costs = COSTS, ...options } = given;
+      const bytes = Buffer.from(swf ?? sceneSwf(label, tags)).toString("base64");
       // A document of its own, so that a scene counts the same whichever were played before.
       if (played) {
         await fresh();
@@ -259,10 +274,14 @@ await withPage(
       await send("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
       await ask(name, `playWork(${warmUp})`);
       await send("Profiler.takePreciseCoverage");
-      const work = await ask<Counts>(name, `playWork(${frames})`);
+      const work = await ask<{ all: Counts; most: Counts }>(name, `playWork(${frames})`);
       const { calls, most } = callsOf(await send<Coverage>("Profiler.takePreciseCoverage"));
       await send("Profiler.stopPreciseCoverage");
-      const counts = Object.fromEntries(KEYS.map((key) => [key, work[key] ?? 0]));
+      const counts = Object.fromEntries(KEYS.map((key) => [key, work.all[key] ?? 0]));
+      for (const key of peaks ? PEAKS : []) {
+        counts[`${key}InAFrame`] = work.most[key] ?? 0;
+      }
+
       return { counts: { ...counts, [CALLS]: calls }, most };
     };
 

@@ -326,6 +326,17 @@
 // collection is what the shapes drawn keep; with more frames than the loop, a shape shown again is
 // tessellated and read from its tag again.
 //
+// --cuts N plays instead a long animation of N scenes of --scene-frames F (30) frames, each of
+// --cut-shapes K (120) shapes of its own shown for the first time all at once on its first frame,
+// in clips within clips, with a font and a bitmap of its own (cuts.ts). In real time, as --swf
+// plays a file, and with nothing waiting for the GPU: what is prepared between the frames must have
+// its time. It tells the frames at the cuts from the two after each and from all others, median to
+// worst, so that a cut made cheaper is seen, and so is another frame it made dearer for it; the
+// longest tasks of the page's thread, whatever ran in them, and its tasks together; and what the
+// page holds after a full collection and the most its process took. --split times each part of a
+// step (first-shown.ts), which makes them a little slower. --swf FILE --cuts-at F,F,... reports a
+// SWF of one's own so, its cuts on those frames.
+//
 // --cpu-profile FILE samples the frames after the warm-up in Chrome's
 // profiler and writes the profile there (DevTools' Performance panel opens
 // it); the bench prints the functions that took the most time themselves.
@@ -349,7 +360,8 @@
 //     [--colored [--fade]]
 //     | --pulse N [--loop K] [--line W] [--squash F]
 //     | --branches N | --toggle-branches N | --toggle N
-//     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
+//     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K]
+//     | --cuts N [--cut-shapes K] [--scene-frames F] [--split] [--resolution R] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
 //     [--blend-fresh] [--blend-after F]
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
 //     | --scripted N [--still] | --town N | --crowd N [--restless] | --still-crowd N | --nested N [--depth D] [--moving M]
@@ -372,7 +384,7 @@
 //   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
 //     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
 //     [--bitmap-resolution display] [--drawer gpu|cpu|auto [--threads N]] [--pipelined]
-//     [--pictures]
+//     [--pictures] [--cuts-at F,F,... [--split]]
 //
 // --pictures keeps pictures of the filtered and blended parts that stand (RenderViewOptions'
 // keepPictures), and reports how many and their pages' MB; they are drawn over the first frames,
@@ -409,6 +421,7 @@ import { stemFont } from "./cases.ts";
 import { formatCensus, framesFrom, summarise } from "./census.ts";
 import { benchPlayer, playPlayer } from "./chrome.ts";
 import { crowdSwf } from "./crowd.ts";
+import { cutReport, cutsSwf, formatCuts } from "./cuts.ts";
 import { DECK_BOX, deckContours } from "./deck.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compiler } from "./scripts.ts";
@@ -494,6 +507,7 @@ if (!Number.isInteger(nestedDepth) || nestedDepth < 0) {
 const stillShapes = option("still-shapes", 0);
 const drawnOnce = option("drawn-once", 0);
 const shownPerFrame = Math.max(1, option("per-frame", 20));
+const scenes = option("cuts", 0);
 const scrolled = option("scroll", 0);
 const stamps = option("stamps", 0);
 const readbackAdd = args.includes("--readback-add");
@@ -2880,11 +2894,31 @@ async function inNode(input: Uint8Array | string): Promise<never> {
 }
 
 if (args.includes("--swf")) {
+  const path = args[args.indexOf("--swf") + 1];
   if (args.includes("--node")) {
-    await inNode(args[args.indexOf("--swf") + 1]);
+    await inNode(path);
   }
 
-  await playFile(args[args.indexOf("--swf") + 1]);
+  const cutsAt = args.includes("--cuts-at")
+    ? args[args.indexOf("--cuts-at") + 1].split(",").map(Number)
+    : null;
+  await playFile(path.split("/").at(-1) as string, new Uint8Array(readFileSync(path)), cutsAt);
+  process.exit(0);
+}
+
+if (scenes > 0) {
+  const shown = option("cut-shapes", 120);
+  const each = option("scene-frames", 30);
+  const { swf, at } = cutsSwf(scenes, shown, each);
+  if (args.includes("--write-swf")) {
+    writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
+  } else if (args.includes("--node")) {
+    await inNode(swf);
+  } else {
+    // To its last frame, and not around to its first, which is shown already at the start.
+    await playFile(`${scenes} scenes of ${shown} shapes`, swf, at, scenes * each - 1);
+  }
+
   process.exit(0);
 }
 
@@ -2900,12 +2934,17 @@ function scriptStats(steps: { frames: number; advance: number }[]) {
 }
 
 /**
- * --swf: the SWF at `path` played in real time, as the web element plays it, and each animation
+ * --swf and --cuts: `bytes` played in real time, as the web element plays it, and each animation
  * frame's work timed: the frames that took longer than one of the SWF's listed with what the
- * renderer did in them.
+ * renderer did in them. Where its cuts are given, the steps that show one are told from the others.
  */
-async function playFile(path: string): Promise<void> {
-  const played = await playPlayer(new Uint8Array(readFileSync(path)), option("frames", 0), {
+async function playFile(
+  name: string,
+  bytes: Uint8Array,
+  cutsAt: number[] | null,
+  most = 0,
+): Promise<void> {
+  const played = await playPlayer(bytes, option("frames", most), {
     gpu: args.includes("--gpu"),
     drawer,
     threads: rasterThreads,
@@ -2919,8 +2958,10 @@ async function playFile(path: string): Promise<void> {
       args[args.indexOf("--bitmap-resolution") + 1] === "display"
         ? "display"
         : "stage",
-    pipelined: args.includes("--pipelined"),
+    pipelined: args.includes("--pipelined") || cutsAt !== null,
     pictures: args.includes("--pictures"),
+    split: args.includes("--split"),
+    tasks: cutsAt !== null,
   });
   if (played.error) {
     console.error(played.error);
@@ -3000,6 +3041,8 @@ async function playFile(path: string): Promise<void> {
       work: Object.fromEntries(Object.entries(s.work).map(([key, v]) => [key, round(v)])),
     })),
     ...(args.includes("--census") ? { census: summarise(framesFrom(played.census, 0)) } : {}),
+    ...(cutsAt ? { cuts: cutReport(steps, cutsAt) } : {}),
+    ...(played.load ? { load: { ...played.load, tasks: played.load.tasks.slice(0, 20) } } : {}),
   };
   if (args.includes("--json")) {
     console.log(JSON.stringify(report));
@@ -3008,7 +3051,7 @@ async function playFile(path: string): Promise<void> {
 
   const ms = (v: number) => `${v.toFixed(1)} ms`;
   console.log(
-    `${path.split("/").at(-1)}: ${report.frames} of ${report.frameCount} frames at ${report.frameRate} fps in ${report.seconds} s (${Math.round(report.kept * 100)}% of its rate kept), drawn by ${report.renderer}${report.parallel ? ", compiling in parallel" : ""} at ${report.resolution}x, ${report.samples} samples`,
+    `${name}: ${report.frames} of ${report.frameCount} frames at ${report.frameRate} fps in ${report.seconds} s (${Math.round(report.kept * 100)}% of its rate kept), drawn by ${report.renderer}${report.parallel ? ", compiling in parallel" : ""} at ${report.resolution}x, ${report.samples} samples`,
   );
   console.log(
     `  start   first frame ${ms(report.firstFrameMs)}, renderer made in ${ms(report.rendererMadeMs)} with ${report.startupLinks} programs linked (${ms(report.startupLinkMs)})`,
@@ -3022,6 +3065,26 @@ async function playFile(path: string): Promise<void> {
   console.log(
     `  script  median ${ms(report.script.median)}  p99 ${ms(report.script.p99)}  max ${ms(report.script.max)}`,
   );
+  if (report.cuts) {
+    console.log(formatCuts(report.cuts).join("\n"));
+  }
+
+  if (played.load) {
+    const { tasks, busy, retained, peak } = played.load;
+    const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
+    console.log(
+      `  tasks   longest ${tasks
+        .slice(0, 6)
+        .map((t) => t.toFixed(1))
+        .join(
+          " ",
+        )} ms, ${tasks.filter((t) => t > 8).length} over 8 ms; ${busy.toFixed(0)} ms in all`,
+    );
+    console.log(
+      `  held    ${mb(retained.heap)} of JS heap and ${mb(retained.buffers)} of array buffers after a full collection; the process ${mb(peak)} at its most`,
+    );
+  }
+
   if (report.displayMB > 0) {
     console.log(`  bitmaps ${report.displayMB} MB of texture at display resolution`);
   }

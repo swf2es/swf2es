@@ -719,6 +719,39 @@ export interface BenchResult {
   };
 }
 
+/** Waits for a page that plays to hold after its frames (benchHeld): false where it ended before. */
+async function heldOrDone(
+  answer: Promise<unknown>,
+  evaluate: <R>(expression: string) => Promise<Evaluated<R>>,
+): Promise<boolean> {
+  let settled = false;
+  void answer.finally(() => {
+    settled = true;
+  });
+  while (!settled) {
+    if ((await evaluate<boolean>("globalThis.benchHeld === true")).value) {
+      return true;
+    }
+
+    await sleep(50);
+  }
+
+  return false;
+}
+
+/** The JS heap and the array buffers a page holds after a full collection, in bytes. */
+async function retainedBy(
+  send: <R>(method: string, params?: object) => Promise<R>,
+): Promise<{ heap: number; buffers: number }> {
+  // Twice: what the first collection's finalizers let go goes in the second.
+  await send("HeapProfiler.collectGarbage");
+  await send("HeapProfiler.collectGarbage");
+  const usage = await send<{ usedSize: number; backingStorageSize?: number }>(
+    "Runtime.getHeapUsage",
+  );
+  return { heap: usage.usedSize, buffers: usage.backingStorageSize ?? 0 };
+}
+
 /** WEBGL_multi_draw hidden from the page, which then draws as where there is none, as in Firefox. */
 const HIDE_MULTI_DRAW = `{
   const getExtension = WebGL2RenderingContext.prototype.getExtension;
@@ -880,34 +913,18 @@ export function benchPlayer(
       );
       // The page waits, renderer alive, once its frames are done, for what they left to be measured.
       let retained = { heap: 0, buffers: 0 };
-      let settled = false;
-      void answer.finally(() => {
-        settled = true;
-      });
-      while (!settled) {
-        const held = await evaluate<boolean>("globalThis.benchHeld === true");
-        if (held.value) {
-          // Twice: what the first collection's finalizers let go goes in the second.
-          await send("HeapProfiler.collectGarbage");
-          await send("HeapProfiler.collectGarbage");
-          const usage = await send<{ usedSize: number; backingStorageSize?: number }>(
-            "Runtime.getHeapUsage",
+      if (await heldOrDone(answer, evaluate)) {
+        retained = await retainedBy(send);
+        if (snapshotPath) {
+          // Chunk by chunk: a crowded scene's snapshot is longer than a string may be.
+          writeFileSync(snapshotPath, "");
+          listen("HeapProfiler.addHeapSnapshotChunk", (params) =>
+            appendFileSync(snapshotPath, String(params.chunk)),
           );
-          retained = { heap: usage.usedSize, buffers: usage.backingStorageSize ?? 0 };
-          if (snapshotPath) {
-            // Chunk by chunk: a crowded scene's snapshot is longer than a string may be.
-            writeFileSync(snapshotPath, "");
-            listen("HeapProfiler.addHeapSnapshotChunk", (params) =>
-              appendFileSync(snapshotPath, String(params.chunk)),
-            );
-            await send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
-          }
-
-          await evaluate("globalThis.benchRelease()");
-          break;
+          await send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
         }
 
-        await sleep(50);
+        await evaluate("globalThis.benchRelease()");
       }
 
       const { value, exception } = await answer;
@@ -965,6 +982,7 @@ export interface PlayResult {
     draw: number;
     gl: number;
     work: Record<string, number>;
+    split?: Record<string, number>;
   }[];
   first: number;
   renderer: number;
@@ -979,6 +997,67 @@ export interface PlayResult {
   displayBytes: number;
   drawerCounts?: Record<string, number>;
   error: string | null;
+  /** With `tasks`: see PageLoad. */
+  load?: PageLoad;
+}
+
+/** What a play asked of the page, seen from outside it. */
+export interface PageLoad {
+  /** The page's thread's tasks while it played, in ms, longest first: those of a ms or more. */
+  tasks: number[];
+  /** All of its tasks together, in ms. */
+  busy: number;
+  /** What the page held after it and a full collection, the renderer alive: see BenchResult. */
+  retained: { heap: number; buffers: number };
+  /** The most memory its process has had resident, workers and all, in bytes; 0 where /proc has none. */
+  peak: number;
+}
+
+/** An event of Chrome's trace, as far as it is read here. */
+interface TraceEvent {
+  name: string;
+  ph: string;
+  pid: number;
+  tid: number;
+  /** In microseconds. */
+  ts: number;
+  dur?: number;
+}
+
+/** The tasks of the page's thread, and the process it is of, in `events` between playSwf's marks. */
+function pageTasks(events: TraceEvent[]): { tasks: number[]; busy: number; pid: number } {
+  const begun = events.find((e) => e.name === "swf2es-play");
+  const ended = events.find((e) => e.name === "swf2es-played");
+  if (!begun || !ended) {
+    throw new Error("the trace holds no marks of the play");
+  }
+
+  const tasks = events
+    .filter(
+      (e) =>
+        e.name === "RunTask" &&
+        e.ph === "X" &&
+        e.pid === begun.pid &&
+        e.tid === begun.tid &&
+        e.ts >= begun.ts &&
+        e.ts < ended.ts,
+    )
+    .map((e) => (e.dur ?? 0) / 1000);
+  return {
+    tasks: tasks.filter((ms) => ms >= 1).sort((a, b) => b - a),
+    busy: tasks.reduce((sum, ms) => sum + ms, 0),
+    pid: begun.pid,
+  };
+}
+
+/** The most memory process `pid` has had resident, in bytes, 0 where the system does not tell. */
+function peakOf(pid: number): number {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    return Number(/VmHWM:\s*(\d+) kB/.exec(status)?.[1] ?? 0) * 1024;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -1007,6 +1086,10 @@ export function playPlayer(
     pipelined?: boolean;
     /** Pictures kept of parts that stand (RenderViewOptions' keepPictures). */
     pictures?: boolean | "all";
+    /** Each step's parts timed (first-shown.ts). */
+    split?: boolean;
+    /** The page's tasks and memory measured (PageLoad). */
+    tasks?: boolean;
   } = {},
 ): Promise<PlayResult> {
   const {
@@ -1018,6 +1101,8 @@ export function playPlayer(
     multiDraw = true,
     bitmapResolution = "stage",
     pipelined = false,
+    split = false,
+    tasks = false,
   } = options;
   return withPage(
     "playSwf",
@@ -1038,9 +1123,42 @@ export function playPlayer(
         );
       }
 
-      const { value, exception } = await evaluate<PlayResult>(
-        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}", ${pipelined})`,
+      const events: TraceEvent[] = [];
+      if (tasks) {
+        listen("Tracing.dataCollected", ({ value }) => {
+          for (const event of value as TraceEvent[]) {
+            events.push(event);
+          }
+        });
+        await send("Tracing.start", {
+          transferMode: "ReportEvents",
+          traceConfig: {
+            includedCategories: ["disabled-by-default-devtools.timeline", "blink.user_timing"],
+            excludedCategories: ["*"],
+          },
+        });
+      }
+
+      const answer = evaluate<PlayResult>(
+        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}", ${pipelined}, ${split}, ${tasks})`,
       );
+      let load: PageLoad | undefined;
+      if (tasks && (await heldOrDone(answer, evaluate))) {
+        const ended = new Promise<void>((done) => listen("Tracing.tracingComplete", () => done()));
+        await send("Tracing.end");
+        await ended;
+        const { pid, ...of } = pageTasks(events);
+        // Before the collection, whose marking touches pages of its own.
+        const peak = peakOf(pid);
+        load = { ...of, peak, retained: await retainedBy(send) };
+        await evaluate("globalThis.benchRelease()");
+      }
+
+      const { value, exception } = await answer;
+      if (value) {
+        value.load = load;
+      }
+
       if (value && !value.error && written) {
         await written;
       }
