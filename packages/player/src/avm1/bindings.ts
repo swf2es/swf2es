@@ -85,7 +85,7 @@ export class VariableBindings {
    */
   textChanged(field: TextObject): void {
     const variable = stateOf(field).variable;
-    const parent = parentOf(field);
+    const parent = parentClip(field);
     if (variable === null || parent === null || this.propagating.has(field)) {
       return;
     }
@@ -172,7 +172,7 @@ export class VariableBindings {
       return true;
     }
 
-    const parent = parentOf(field);
+    const parent = parentClip(field);
     if (parent === null) {
       return false;
     }
@@ -231,8 +231,8 @@ export class VariableBindings {
   }
 }
 
-/** The clip a field's variable is resolved from: its parent, past any button. */
-function parentOf(field: TextObject): DisplayObject | null {
+/** The clip a field's variable and links' functions are resolved from: its parent, past any button. */
+export function parentClip(field: DisplayObject): DisplayObject | null {
   let parent: DisplayObject | null = field.parent;
   while (parent instanceof ButtonObject) {
     parent = parent.parent;

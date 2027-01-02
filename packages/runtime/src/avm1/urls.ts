@@ -103,9 +103,15 @@ function formOf(cx: Activation, flags: number, version: number): UrlForm | null 
  * GetURL: `FSCommand:` to the host's fscommand, the target the arguments;
  * a target `_levelN` loads the URL into that level, or with an empty one
  * unloads it, nothing where N is no number; any other target is a window
- * the page opens in.
+ * the page opens in, but where the player has another `window` for it.
  */
-export function getUrl(cx: Activation, url: string, target: string, version: number): void {
+export function getUrl(
+  cx: Activation,
+  url: string,
+  target: string,
+  version: number,
+  window = target,
+): void {
   if (printUrl(cx, url, target, version)) {
     return;
   }
@@ -125,7 +131,7 @@ export function getUrl(cx: Activation, url: string, target: string, version: num
     return;
   }
 
-  cx.host.navigate?.(url, windowOf(target), null);
+  cx.host.navigate?.(url, windowOf(window), null);
 }
 
 /**

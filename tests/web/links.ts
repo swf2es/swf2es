@@ -1,7 +1,9 @@
-// The page of a text field's link, opened by the context menu's Open under
-// Chrome's real mouse: in a new window, though the link's target is the
-// page's own. In a page of its own, as run.ts's check of the wheel fails on
-// one that has been through this.
+// The page of a text field's link, opened by a click and by the context
+// menu's Open under Chrome's real mouse, as Chrome lets no other event open
+// a window: in a new one, though the link's target is the page's own. In a
+// page of its own: run.ts emulates a viewport larger than its window, and
+// once a page has opened another, Chrome no longer finds the wheel's
+// listeners beyond the window's own edge.
 import assert from "node:assert/strict";
 import { withPage } from "../player/chrome.ts";
 import * as w from "../swf-writer.ts";
@@ -55,15 +57,48 @@ await withPage("runSwf", async (evaluate, send) => {
   };
 
   for (const vm of ["AS3", "AVM1"]) {
+    const load = (networking: string) =>
+      call(`(async () => {
+        p.setAttribute("allownetworking", ${JSON.stringify(networking)});
+        await p.load(new Uint8Array(${JSON.stringify([...linkSwf(vm === "AS3")])}));
+        return true;
+      })()`);
     await call(`(async () => {
       const {configure} = await import("@swf2es/web");
       configure({cache: false, loadingScreen: false});
       window.p = document.createElement("swf2es-player");
       p.style.cssText = "position:fixed;left:0;top:0";
       document.body.append(p);
-      await p.load(new Uint8Array(${JSON.stringify([...linkSwf(vm === "AS3")])}));
+      window.asked = 0;
+      const {open} = window;
+      window.open = (...args) => { asked++; return open.apply(window, args); };
+      window.restoreOpen = () => { window.open = open; };
       return true;
     })()`);
+    await load("all");
+
+    // The page's own events are no user's: the browser blocks the window the SWF asks for.
+    await call(`(async () => {
+      while (navigator.userActivation.isActive) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+
+      const canvas = p.shadowRoot.querySelector("canvas");
+      const at = {
+        clientX: 20, clientY: 10, pointerId: 1, pointerType: "mouse", isPrimary: true,
+        bubbles: true, composed: true,
+      };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 1 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", at));
+      return true;
+    })()`);
+    assert.deepEqual([await opened(), await call("asked")], [[], 1], vm);
+
+    await click(20, 10, "left");
+    assert.deepEqual(await opened(), ["linked.html?from=link"], vm);
+    // Beside the link, nothing.
+    await click(20, 60, "left");
+    assert.deepEqual([await opened(), await call("asked")], [[], 2], vm);
 
     await click(20, 10, "right");
     const entries =
@@ -78,7 +113,13 @@ await withPage("runSwf", async (evaluate, send) => {
     );
     await click(x, y, "left");
     assert.deepEqual(await opened(), ["linked.html?from=link"], vm);
-    await call("(p.remove(), true)");
+
+    await load("internal");
+    await click(20, 10, "left");
+    assert.deepEqual([await opened(), await call("asked")], [[], 3], vm);
+    await call("(restoreOpen(), p.remove(), true)");
   }
 });
-console.log("a text field's link: its page opened in a new window, in AS3 and AVM1");
+console.log(
+  "a text field's link: its page opened in a new window by a click and by the menu, in AS3 and AVM1",
+);

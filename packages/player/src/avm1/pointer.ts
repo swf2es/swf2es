@@ -2,7 +2,7 @@
 // player.rs update_mouse_state, and Avm1Button's and MovieClip's mouse picks
 // and event dispatches, at the corpus's commit; MIT OR Apache-2.0,
 // Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors). Selectable fields,
-// buttons and clips in button mode take it. An input first goes to every
+// links, buttons and clips in button mode take it. An input first goes to every
 // clip as its clip event (mouseMove, mouseDown, mouseUp); then the object
 // under it is picked again and gets its button events: rolls as the hover
 // moves, drags while the button is down, a press, and a release or a
@@ -24,13 +24,14 @@ import { hitsOwnPoint, pointerHits } from "../display/pointer-hits.js";
 import { probeAt } from "../display/probe.js";
 import { hitsPoint } from "../display/shape-hits.js";
 import { type Drag, dragTo } from "../input/drag.js";
-import { linkFormatAt } from "../input/hit-test.js";
+import { linkFormatAt, near } from "../input/hit-test.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
 import { maxScrollV } from "../text/layout.js";
+import type { CharFormat } from "../text/text.js";
 import type { Avm1 } from "./avm1.js";
 import { stateOf } from "./globals/TextField.js";
-import type { MenuSpot } from "./menu.js";
+import { followLink, type MenuSpot } from "./menu.js";
 
 type PickMode = "button" | "drop" | "content" | "scroll" | "wheel";
 type ButtonEvent = readonly [DisplayObject, number];
@@ -40,6 +41,14 @@ interface Spot {
   parent: Container;
   depth: number | null;
   id: number | undefined;
+}
+
+/** A link the left button went down on, and where on the stage. */
+interface PressedLink {
+  field: TextObject;
+  url: string;
+  x: number;
+  y: number;
 }
 
 export class Avm1Pointer implements Pointer {
@@ -73,6 +82,8 @@ export class Avm1Pointer implements Pointer {
   private shown: Cursor = "default";
   private drag: Drag | null = null;
   private selection: { field: TextObject; anchor: number } | null = null;
+  /** The link the button is down on, until the release clicks it. */
+  private link: PressedLink | null = null;
   /**
    * What was under the pointer when a press came, before its handlers ran,
    * and where it was, for one they make again in its place; null but
@@ -356,8 +367,10 @@ export class Avm1Pointer implements Pointer {
       const pressed = changed ? null : this.hover;
       this.selection = null;
       const field = pressed instanceof TextObject ? pressed : null;
+      const url = field ? linkFormatAt(field, this.stage, p.x, p.y)?.url : undefined;
+      this.link = field && url ? { field, url, x: p.x, y: p.y } : null;
       // Where the press is in the text, as the field was scrolled before it.
-      const position = field ? this.textPosition(field, p.x, p.y) : 0;
+      const position = field?.selectable ? this.textPosition(field, p.x, p.y) : 0;
       // keepFocus is the host's: a button of any of its movies under the pointer once the press's
       // handlers ran, whether or not the press reaches it (`pressed`), as Flash Player 32 keeps
       // a field's focus when a Mouse listener brings a button under the press.
@@ -368,7 +381,7 @@ export class Avm1Pointer implements Pointer {
       if (field) {
         stateOf(field).selected = true;
         field.select(position, position);
-        this.selection = { field, anchor: position };
+        this.selection = field.selectable ? { field, anchor: position } : null;
       }
 
       this.pressed = pressed;
@@ -407,6 +420,15 @@ export class Avm1Pointer implements Pointer {
       selection.field.select(selection.anchor, this.textPosition(selection.field, p.x, p.y));
     }
 
+    // A field that is not selectable has the focus for its link alone: off it, both are gone.
+    const link = this.link;
+    if (link && !link.field.selectable && !this.onLink(link, p)) {
+      this.link = null;
+      if (this.avm1.focused === link.field) {
+        this.avm1.focus(null, true);
+      }
+    }
+
     if (left && type !== "move") {
       this.avm1.printing.gesture(() => this.send(events));
     } else {
@@ -415,9 +437,30 @@ export class Avm1Pointer implements Pointer {
 
     this.settle(p, left && type === "down");
     this.hovered(hovered);
+    if (left && type === "up") {
+      this.released(p);
+    }
 
     // After the input and what it ran, as Ruffle resets the focus's highlight.
     this.avm1.focusTracker.pointerInput(type, p.button ?? 0);
+  }
+
+  /** The left button let go: a link pressed and let go of at much the same place is clicked. */
+  private released(p: PointerState): void {
+    const link = this.link;
+    this.link = null;
+    if (link && !p.canceled && this.hover === link.field && near(p, link)) {
+      const format = this.onLink(link, p);
+      if (format) {
+        followLink(this.avm1, link.field, format);
+      }
+    }
+  }
+
+  /** The format of `link`'s text, where the pointer is on it. */
+  private onLink({ field, url }: PressedLink, p: PointerState): CharFormat | null {
+    const format = linkFormatAt(field, this.stage, p.x, p.y);
+    return format?.url === url ? format : null;
   }
 
   /**
@@ -725,7 +768,7 @@ export class Avm1Pointer implements Pointer {
     return { target, link };
   }
 
-  /** Whether this movie has a button or selectable field under the host's pointer. */
+  /** Whether this movie has a button, a selectable field or a link under the host's pointer. */
   hit(x: number, y: number): boolean {
     return this.targetAt(x, y) !== null;
   }
@@ -770,10 +813,12 @@ export class Avm1Pointer implements Pointer {
     }
 
     if (d instanceof TextObject) {
+      // One that is not selectable lets the pointer through, but on its links (Flash Player 32).
       const hit =
         mode === "drop" || mode === "content"
           ? hitsOwnPoint(d, x, y, this.stage, this.avm1.quality)
-          : d.selectable && hitsPoint(d, x, y, false, this.stage);
+          : (d.selectable || linkFormatAt(d, this.stage, x, y) !== null) &&
+            hitsPoint(d, x, y, false, this.stage);
       return hit && (mode === "content" || !this.clipped(d, x, y)) ? d : null;
     }
 
@@ -911,15 +956,17 @@ export class Avm1Pointer implements Pointer {
   }
 
   /**
-   * The hand over a button whose useHandCursor and enabled are true, and
-   * over a clip whose nearest ancestor in button mode, itself perhaps, has
-   * them so; the arrow elsewhere, and nothing while Mouse.hide holds.
+   * The hand over a link, over a button whose useHandCursor and enabled are
+   * true, and over a clip whose nearest ancestor in button mode, itself
+   * perhaps, has them so; the I-beam over other text, the arrow elsewhere,
+   * and nothing while Mouse.hide holds.
    */
   updateCursor(): void {
     let cursor: Cursor = this.avm1.input.mouseShown ? "default" : "none";
     const hover = this.avm1.input.mouseShown ? this.hover : null;
     if (hover instanceof TextObject) {
-      cursor = "text";
+      const at = this.last;
+      cursor = at && linkFormatAt(hover, this.stage, at.x, at.y) ? "pointer" : "text";
     } else if (hover instanceof ButtonObject) {
       cursor = this.hand(hover) ? "pointer" : "default";
     } else {
