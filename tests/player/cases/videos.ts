@@ -725,6 +725,23 @@ export const videoCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "appended-video",
+    build: (compile) => bare(compile("AppendedVideo"), 1, "AppendedVideo", 360, 120),
+    // adl's harness is a newer SWF, and by its version this one would be told of its seeks' starts.
+    projector: 2,
+    files: {
+      "stream-held.flv": streamed(LIT, HELD),
+      "stream-short.flv": streamed(
+        LIT,
+        upTo(12).map((i) => i * 40),
+      ),
+    },
+    frames: 40,
+    capture: [39],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "streamed-h264",
     // The projector decodes no H.264 of these files' in an older SWF.
     build: (compile) => bare(compile("StreamedVideo"), 1, "StreamedVideo", 560, 160, 11),

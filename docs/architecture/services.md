@@ -634,7 +634,7 @@ an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
 CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
 A timeline's DefineVideoStream shows its own frames
 ([embedded video](bitmaps.md#embedded-video)), or, attached to one, a camera's.
-A NetStream's file plays into the Video it is attached to
+A NetStream's file, or the bytes given it, play into the Video it is attached to
 ([NetStream](bitmaps.md#netstream)), H.264 and AAC by the browser's WebCodecs
 or the decoders a host gives (`codecs`).
 

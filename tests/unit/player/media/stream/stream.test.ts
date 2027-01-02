@@ -17,7 +17,7 @@ import {
   streamTags,
   videoTag,
 } from "../../../../stream-media.ts";
-import { Stage } from "./stage.ts";
+import { Stage, settled } from "./stage.ts";
 
 // What Flash Player 32 does with the same kinds of files (measured with its projector). The
 // orders are its; the times are told by its rules, by this stage's looks of 20 ms.
@@ -827,6 +827,71 @@ test("a sound codec that is not decoded is silent, and the pictures go by the cl
   assert.equal(stage.warnings.length, 1);
 });
 
+test("a damaged tag says nothing of the sound that its file is in", async () => {
+  const tags = streamTags({ video: 2000, sound: 2000 });
+  const stray = { time: 400, tag: soundTag(400, 11) };
+  const file = flv([...tags, stray].sort((a, b) => a.time - b.time).map(({ tag }) => tag));
+  const stage = await playing(file);
+  assert.match(stage.pass(3000).take(), /stop complete empty$/);
+  assert.deepEqual(stage.warnings, []);
+
+  const given = new Stage();
+  given.stream.play(null);
+  given.stream.append(file);
+  await settled();
+  given.pass(3000);
+  assert.match(given.take(), / full empty$/);
+  assert.deepEqual(given.warnings, []);
+
+  // Sound that is in that codec is told of.
+  const speex = flv(
+    streamTags({ video: 1000 })
+      .concat(Array.from({ length: 9 }, (_, n) => ({ time: n * 100, tag: soundTag(n * 100, 11) })))
+      .sort((a, b) => a.time - b.time)
+      .map(({ tag }) => tag),
+  );
+  given.stream.appendAction("resetBegin");
+  given.stream.append(speex);
+  assert.equal(given.warnings.length, 1);
+  assert.match(given.warnings[0], /Speex/);
+});
+
+test("who hears of a picture's size may close the stream, seek, or play something else", async () => {
+  const file = streamFile({ video: 2000, meta: null });
+  for (const appended of [false, true]) {
+    for (const [what, act, picture] of [
+      ["close", (stream) => stream.close(), 0],
+      ["play(null)", (stream) => stream.play(null), -1],
+      ["play", (stream) => stream.play("http://example.test/other.flv"), -1],
+      ["seek", (stream) => stream.seek(1), appended ? 0 : 10],
+    ] as [string, (stream: Stage["stream"]) => void, number][]) {
+      const stage = new Stage();
+      let left = 1;
+      stage.on = (event) => {
+        if (event === "Video.DimensionChange" && left-- > 0) {
+          act(stage.stream);
+        }
+      };
+      if (appended) {
+        stage.stream.play(null);
+        stage.stream.append(file);
+        await settled();
+      } else {
+        await stage.play(file);
+      }
+
+      stage.pass(40);
+      assert.equal(left, 0);
+      const name = `${what}, ${appended ? "bytes" : "a file"}`;
+      assert.equal(stage.picture, picture, name);
+      const { time } = stage.stream;
+      stage.pass(500);
+      // Only a file goes on, from where the seek took it.
+      assert.equal(stage.stream.time > time, what === "seek" && !appended, name);
+    }
+  }
+});
+
 /** Pictures each 100 ms from `from` to `to`, and sounds likewise at the times of `sound`. */
 const pieces = (video: [number, number][], sound: [number, number][]): Uint8Array => {
   const tags: { time: number; tag: Uint8Array }[] = [];
@@ -1141,4 +1206,21 @@ test("what is told goes by the SWF's version, whatever its scripts are", async (
     `SeekStart.Notify ${invalid}`,
     ...failed,
   ]);
+});
+
+test("a pause of bytes a script gives is told to every version, a seek's start is not", async () => {
+  const told = async (swfVersion: number): Promise<string> => {
+    const stage = new Stage({ swfVersion });
+    const { stream } = stage;
+    stream.play(null);
+    stream.append(streamFile({ video: 1000 }));
+    await settled();
+    stage.pass(300).take();
+    stream.pause();
+    stream.seek(0);
+    stream.resume();
+    return stage.take();
+  };
+  assert.equal(await told(9), "Pause.Notify Unpause.Notify");
+  assert.equal(await told(12), "Pause.Notify SeekStart.Notify Unpause.Notify");
 });

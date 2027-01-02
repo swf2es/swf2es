@@ -188,14 +188,54 @@ fails("no name", function():void { ns.play(); });
 fails("undefined", function():void { ns.play(undefined); });
 fails("true", function():void { ns.play(true); });
 fails("append", function():void { ns.appendBytes(new ByteArray()); });
+fails("action", function():void { ns.appendBytesAction("resetBegin"); });
+fails("play2", function():void { ns.play2(null); });
+fails("no stream", function():void { ns.play2(new NetStreamPlayOptions()); });
 log(ns.time, ns.bufferTime, ns.bufferLength, ns.bytesLoaded, ns.bytesTotal, ns.currentFPS, ns.decodedFrames, ns.videoCodec, ns.audioCodec, ns.objectEncoding, ns.checkPolicyFile, ns.liveDelay);
-log(ns.bufferTimeMax, ns.backBufferTime, ns.backBufferLength, ns.maxPauseBufferTime, ns.useHardwareDecoder);
+log(ns.bufferTimeMax, ns.backBufferTime, ns.backBufferLength, ns.maxPauseBufferTime, ns.useHardwareDecoder, ns.inBufferSeek);
+ns.inBufferSeek = true; ns.bufferTimeMax = 5; log(ns.inBufferSeek, ns.bufferTimeMax);
+for each (var seconds:Number in [1.9996, -1, NaN, 1e9, 0.3]) { ns.backBufferTime = seconds; ns.maxPauseBufferTime = seconds; ns.bufferTime = seconds; log(ns.backBufferTime, ns.maxPauseBufferTime, ns.bufferTime); }
+ns.bufferTime = 0.1;
 ns.soundTransform = new SoundTransform(0.333, 0.5);
 log(ns.soundTransform.volume, ns.soundTransform.pan, ns.soundTransform.leftToLeft, ns.soundTransform.rightToRight);
 ns.soundTransform = null; log(ns.soundTransform.volume);
 ns.checkPolicyFile = true; log(ns.checkPolicyFile);
-ns.pause(); ns.resume(); ns.togglePause(); ns.seek(1); ns.close(); ns.receiveAudio(false); ns.receiveVideo(false); ns.receiveVideoFPS(5);
+ns.pause(); ns.resume(); ns.togglePause(); ns.seek(1); ns.close(); ns.receiveAudio(false); ns.receiveVideo(false); ns.receiveVideoFPS(5); ns.step(1);
 log(new Early(nc).said);`,
+  Given: `var ns:NetStream = open(["onMetaData", "onPlayStatus", "onSeekPoint"]);
+var video:Video = new Video(16, 16); video.attachNetStream(ns); addChild(video);
+ns.addEventListener("mediaTypeData", function(e:NetDataEvent):void { log("data", e.timestamp, e.info.handler); });
+var loader:URLLoader = new URLLoader(); loader.dataFormat = "binary"; loader.load(new URLRequest("video.flv"));
+loader.addEventListener("complete", function(e:Event):void {
+  var bytes:ByteArray = loader.data;
+  ns.play(null);
+  // In two pieces, the array used again for the second.
+  var piece:ByteArray = new ByteArray();
+  piece.writeBytes(bytes, 0, 300); ns.appendBytes(piece); log("at", piece.position, piece.length);
+  piece.clear(); piece.writeBytes(bytes, 300); ns.appendBytes(piece); piece.clear();
+  log(ns.bufferLength, ns.bytesLoaded, ns.bytesTotal, ns.info.byteCount, ns.info.uri, ns.info.videoBufferLength);
+  fails("null", function():void { ns.appendBytes(null); });
+  for each (var action:* in ["resetbegin", "", null]) { fails("action " + action, function():void { ns.appendBytesAction(action); }); }
+  ns.appendBytes(new ByteArray());
+  ns.appendBytesAction(NetStreamAppendBytesAction.END_SEQUENCE);
+  after(25, function():void {
+    log(ns.time, video.videoWidth);
+    ns.seek(0.5);
+    ns.appendBytesAction(NetStreamAppendBytesAction.RESET_BEGIN);
+    // What its client throws comes out of the call, with all the bytes taken.
+    ns.client = { onSeekPoint: function(...args):void { throw new Error("mine " + args, 7); }, onMetaData: teller("onMetaData") };
+    fails("thrower", function():void { ns.appendBytes(bytes); });
+    log(ns.bufferLength);
+  });
+  after(28, function():void {
+    for each (var c:Object in [{}, new Point(), ns, { onSeekPoint: 5 }]) { ns.client = c; ns.appendBytesAction("resetBegin"); fails("client " + getQualifiedClassName(c), function():void { ns.appendBytes(bytes); }); }
+    log(ns.bufferLength);
+    var options:NetStreamPlayOptions = new NetStreamPlayOptions(); options.streamName = "both.flv"; options.transition = "switch"; options.start = 5;
+    ns.client = client(["onMetaData"]);
+    ns.play2(options);
+    fails("while a file plays", function():void { ns.appendBytes(bytes); });
+  });
+});`,
   Shown: `var ns:NetStream = open(); var first:Video = new Video(100, 100); var second:Video = new Video(100, 100); addChild(first); addChild(second); second.x = 100;
 var size:Function = function(what:String):void { log(what, first.videoWidth, first.videoHeight, second.videoWidth, second.videoHeight, ns.time); };
 first.attachNetStream(ns); size("before"); ns.play("long.flv");
@@ -261,7 +301,7 @@ ns.play("long.flv");`,
 };
 
 const source = (name: string): string => `package {
-  import flash.display.*; import flash.events.*; import flash.geom.Matrix; import flash.media.*; import flash.net.*; import flash.utils.*;
+  import flash.display.*; import flash.events.*; import flash.geom.*; import flash.media.*; import flash.net.*; import flash.utils.*;
   public dynamic class ${name} extends Sprite {
     public function ${name}() {
       ${CHILDREN[name] ?? HEAD + SCRIPTS[name]}
@@ -569,13 +609,66 @@ test("what a stream refuses, and what it says before it plays", { skip }, async 
     "no name ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
     "undefined went well",
     "true went well",
-    "append Error: swf2es: native flash.net::NetStream#appendBytes is not supported yet",
+    "append TypeError: Error #2004: One of the parameters is invalid.",
+    "action TypeError: Error #2004: One of the parameters is invalid.",
+    "play2 ArgumentError: Error #2001: Too few arguments were specified; got 0, 1 expected.",
+    "no stream went well",
     "0 0 0 0 0 0 0 2048 128 3 false 0",
-    "0 30 0 600 true",
+    "0 30 0 600 true false",
+    "false 0",
+    "1.999 1.999 1.999",
+    "0 0 0.1",
+    "0 0 4294967.295",
+    "3567587.328 3567587.328 4294967.295",
+    "0.3 0.3 0.3",
     "0.33 0.51 0.7 1.22",
     "1",
     "true",
     "ArgumentError: Error #2154: The NetStream Object is invalid.  This may be due to a failed NetConnection.",
+  ]);
+});
+
+test("a script gives a stream the bytes of an FLV it loaded itself, and is told where it may seek to", {
+  skip,
+}, async () => {
+  const { lines, warnings, requests, uncaught } = await run("Given", 40);
+  assert.deepEqual([warnings, uncaught], [[], []]);
+  assert.equal(requests.length, 2);
+  const invalid = "TypeError: Error #2004: One of the parameters is invalid.";
+  const given = [
+    'onMetaData [{"width":16,"height":16,"duration":1}]',
+    "data 0 onMetaData",
+    "Buffer.Full",
+  ];
+  assert.deepEqual(bare(lines), [
+    "onSeekPoint [0,97]",
+    "at 300 300",
+    "0.9 0 0 0  0.9",
+    `null ${invalid}`,
+    `action resetbegin ${invalid}`,
+    `action  ${invalid}`,
+    `action null ${invalid}`,
+    ...given,
+    "Buffer.Flush",
+    "Buffer.Full",
+    "Buffer.Empty",
+    "0.9 16",
+    "SeekStart.Notify",
+    "thrower Error: mine 0,97",
+    "0.9",
+    "Seek.Notify",
+    ...given,
+    // Only a client that has the name hears it, and no asyncError tells of one that has not.
+    "client Object went well",
+    "client flash.geom::Point went well",
+    "client flash.net::NetStream went well",
+    "client Object TypeError: Error #1006: onSeekPoint is not a function.",
+    "4.4",
+    `while a file plays ${invalid}`,
+    "Play.Start",
+    "Buffer.Full",
+    ...given.slice(0, 2),
+    "Buffer.Flush",
   ]);
 });
 
