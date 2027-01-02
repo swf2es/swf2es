@@ -8,6 +8,7 @@ import {
   airLibrary,
   builtinLibrary,
   type CaptureHost,
+  type ClipboardHost,
   type EncryptedStoreHost,
   type FetchHost,
   type FileHost,
@@ -126,6 +127,14 @@ export interface Configuration {
    * addresses alone, none that a SWF wanted in the page's own frames.
    */
   openPage?: OpenPage;
+  /**
+   * The system's clipboard for what SWFs copy and the context menu's Paste
+   * reads, in place of the browser's: a desktop app's, which needs no
+   * prompt to read it. Its `read` is asked only once the user has chosen
+   * Paste; without one Paste is disabled. Null for no clipboard but the
+   * SWF's own. Ctrl+C, X and V go through the browser's events either way.
+   */
+  clipboard?: ClipboardHost | null;
   /**
    * What flash.system.System reports of memory: none by default, where it
    * reports 0, as before. `browserMemory()` (@swf2es/player) reads

@@ -2112,6 +2112,162 @@ check(
   },
 );
 
+for (const [vm, src] of [
+  ["AS3", "/web-test/clipboard.swf"],
+  ["AVM1", "/web-test/avm1-field.swf"],
+]) {
+  check(
+    `the context menu over an ${vm} field copies, cuts and pastes, and reads the clipboard only once Paste is chosen and allowed`,
+    async (evaluate, send) => {
+      type State = { log: string[]; text: string; copied: string | null; seed: string };
+      const state = () => call<State>(evaluate, "clipState()");
+      const mouse = async (type: string, x: number, y: number, button = "none") =>
+        send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
+      const allow = async (setting: "granted" | "denied") =>
+        send("Browser.setPermission", {
+          origin: await call<string>(evaluate, "location.origin"),
+          permission: { name: "clipboard-read" },
+          setting,
+        });
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      const [left, top] = await call<[number, number]>(
+        evaluate,
+        `clipboardPlayer(${JSON.stringify(src)})`,
+      );
+      await evaluate(`{
+        window.clipReads = 0;
+        window.clipRejections = [];
+        const { readText } = Clipboard.prototype;
+        Clipboard.prototype.readText = function () { clipReads++; return readText.call(this); };
+        window.restoreReads = () => { Clipboard.prototype.readText = readText; };
+        addEventListener("unhandledrejection", (e) => clipRejections.push(String(e.reason)));
+      }`);
+      const menuHost =
+        'document.getElementById("clip").shadowRoot.querySelector("[data-swf2es-context-menu]")';
+      const open = async (x: number, y: number) => {
+        await mouse("mouseMoved", left + x, top + y);
+        await mouse("mousePressed", left + x, top + y, "right");
+        await mouse("mouseReleased", left + x, top + y, "right");
+        return call<[string, boolean][]>(
+          evaluate,
+          `[...${menuHost}.shadowRoot.querySelectorAll("button")].map((b) => [b.textContent, !b.disabled])`,
+        );
+      };
+      /** A click of the mouse on the open menu's entry, and a while for the clipboard. */
+      const choose = async (caption: string) => {
+        const [x, y] = await call<[number, number]>(
+          evaluate,
+          `(() => {
+            const b = [...${menuHost}.shadowRoot.querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(caption)});
+            const r = b.getBoundingClientRect();
+            return [r.x + r.width / 2, r.y + r.height / 2];
+          })()`,
+        );
+        await mouse("mousePressed", x, y, "left");
+        await mouse("mouseReleased", x, y, "left");
+        await new Promise((done) => setTimeout(done, 200));
+      };
+      const textAfter = async (text: string) => {
+        for (let i = 0; i < 20 && (await call(evaluate, "clip.text()")) !== text; i++) {
+          await new Promise((done) => setTimeout(done, 50));
+        }
+
+        return state();
+      };
+      const AS3 = vm === "AS3";
+      try {
+        await call(evaluate, `seedFocus("two\\nlines")`);
+        await ctrl(send, "c", "copy");
+        const { text: empty } = await state();
+
+        // The right press focuses the field: the menu is its, Flash's ordinary entries gone.
+        const shown = await open(30, 10);
+        assert.deepEqual(shown.slice(0, 5), [
+          ["Cut", false],
+          ["Copy", false],
+          ["Paste", true],
+          ["Delete", false],
+          ["Select All", true],
+        ]);
+        assert.ok(shown.every(([caption]) => !caption.startsWith("Quality")));
+
+        // A click outside chooses nothing.
+        await mouse("mousePressed", left + 300, top + 300, "left");
+        await mouse("mouseReleased", left + 300, top + 300, "left");
+        assert.equal(await call(evaluate, `${menuHost} === null`), true);
+
+        await allow("denied");
+        await open(30, 10);
+        assert.equal(await call(evaluate, "clipReads"), 0);
+        await choose("Paste");
+        assert.equal(await call(evaluate, "clipReads"), 1);
+        assert.deepEqual(
+          [(await state()).text, await call(evaluate, "clipRejections")],
+          [empty, []],
+        );
+
+        await allow("granted");
+        await open(30, 10);
+        await choose("Paste");
+        const pastedText = await textAfter("twolines");
+        assert.deepEqual(
+          [pastedText.text, pastedText.log],
+          ["twolines", AS3 ? ["textInput twolines", "change twolines"] : ["change twolines"]],
+        );
+
+        // The field has the page's focus again, and takes the keys.
+        const key = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65 };
+        await send("Input.dispatchKeyEvent", { type: "keyDown", text: "a", ...key });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+        assert.equal((await state()).text, "twolinesa");
+
+        await open(30, 10);
+        await choose("Select All");
+        assert.deepEqual(
+          (await open(30, 10)).slice(0, 5).map(([, enabled]) => enabled),
+          [true, true, true, true, true],
+        );
+        await choose("Copy");
+        assert.equal(await pasted(evaluate, send, "twolinesa"), "twolinesa");
+        await open(30, 10);
+        await choose("Cut");
+        const cut = await state();
+        assert.deepEqual([cut.text, cut.log], [empty, ["change "]]);
+
+        if (AS3) {
+          // The box's clipboardMenu: its events, whatever has the focus.
+          assert.deepEqual((await open(20, 60)).slice(0, 5), [
+            ["Cut", false],
+            ["Copy", true],
+            ["Paste", true],
+            ["Delete", false],
+            ["Select All", true],
+          ]);
+          await choose("Copy");
+          await open(20, 60);
+          await choose("Paste");
+          assert.deepEqual((await state()).log, ["copy", "paste copied by the box"]);
+          assert.equal(await pasted(evaluate, send, "copied by the box"), "copied by the box");
+        }
+
+        // Gone while the clipboard is read: nothing happens, nothing is thrown.
+        await open(30, 10);
+        await evaluate(`{
+          const entry = [...${menuHost}.shadowRoot.querySelectorAll("button")].find((b) => b.textContent === "Paste");
+          entry.click();
+          clip.destroy();
+        }`);
+        await new Promise((done) => setTimeout(done, 200));
+        assert.deepEqual(await call(evaluate, "clipRejections"), []);
+      } finally {
+        await evaluate("restoreReads()");
+        await send("Browser.resetPermissions");
+        await call(evaluate, "clipDestroy()");
+      }
+    },
+  );
+}
+
 /**
  * What the page's textarea has pasted into it: `text`, once a write of it,
  * a promise the page settles later, lands, or what is there instead after

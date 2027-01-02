@@ -514,8 +514,8 @@ export class TextObject extends DisplayObject {
     }
   }
 
-  /** The link under a field-local point, inside the visible part of a laid-out character. */
-  linkAt(x: number, y: number): string {
+  /** The format of the laid-out character whose visible part is under a field-local point, null where none is. */
+  formatAt(x: number, y: number): CharFormat | null {
     const lines = this.layout.lines;
     const first = Math.min(this.scrollV - 1, lines.length - 1);
     const px = x - this.left;
@@ -527,7 +527,7 @@ export class TextObject extends DisplayObject {
       py < gutter ||
       py >= this.textClipBottom(first)
     ) {
-      return "";
+      return null;
     }
 
     const last = first + shownLines(this, first);
@@ -538,7 +538,7 @@ export class TextObject extends DisplayObject {
       if (ty >= line.y && ty < line.y + line.ascent + line.descent) {
         for (const c of line.chars) {
           if (c.shown && c.x <= tx && tx < c.x + c.advance) {
-            return c.format.url;
+            return c.format;
           }
         }
 
@@ -546,7 +546,7 @@ export class TextObject extends DisplayObject {
       }
     }
 
-    return "";
+    return null;
   }
 
   /** The text, \r between its lines. */

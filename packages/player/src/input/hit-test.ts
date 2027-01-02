@@ -31,6 +31,7 @@ import { ownBounds } from "../display/own-bounds.js";
 import { pictures } from "../display/picture.js";
 import { hitsOwnLocal, pointerHits } from "../display/pointer-hits.js";
 import { probeAt } from "../display/probe.js";
+import type { CharFormat } from "../text/text.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the
@@ -41,12 +42,23 @@ type Pick = DisplayObject | typeof PROPAGATE | null;
 
 /** The link under the actual pointer; only geometry picks sample half a pixel to its left. */
 export function textLinkAt(field: TextObject, stage: Container, x: number, y: number): string {
+  return linkFormatAt(field, stage, x, y)?.url ?? "";
+}
+
+/** The format of the link there, whose `target` names the window it opens in; null where none is. */
+export function linkFormatAt(
+  field: TextObject,
+  stage: Container,
+  x: number,
+  y: number,
+): CharFormat | null {
   if (!field.model.mayHaveLinks) {
-    return "";
+    return null;
   }
 
   const m = invert(toStage(field, stage));
-  return m ? field.linkAt(...apply(m, x, y)) : "";
+  const format = m && field.formatAt(...apply(m, x, y));
+  return format?.url ? format : null;
 }
 
 /**

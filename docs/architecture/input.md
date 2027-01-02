@@ -853,12 +853,15 @@ screen. Arrow keys, Home, End, Enter, Escape and Tab navigate or dismiss
 the menu; the popup takes those keys before the SWF does. An embedder
 can capture and prevent the canvas's `contextmenu` event to provide its own UI.
 
-The first implementation supports AVM2 custom items, separators,
-visibility, disabled items, quality actions and an About entry.
+The menu has AVM2 custom items, separators,
+visibility, disabled items, quality actions, an About entry, and Flash's
+entries for text and links (below).
 `ContextMenu.isSupported` is true. `Stage.showDefaultContextMenu`,
 the web element's `menu="false"`, and `hideBuiltInItems` control
-built-in quality entries while keeping custom entries. Flash's other
-built-in actions remain unimplemented. The model is renderer-independent.
+built-in quality entries while keeping custom entries and those of text
+and links. Flash's other
+built-in actions (Zoom, Show All, Play, Loop, Rewind, Forward, Back,
+Print) remain unimplemented. The model is renderer-independent.
 
 AVM1's `ContextMenu` and `ContextMenuItem` (`avm1/globals/ContextMenu.ts`)
 are adl's: a menu's `onSelect`, its `builtInItems`, which `hideBuiltInItems`
@@ -886,7 +889,9 @@ movie AS3's menu shows, as the projector showed all this
 clips has a menu, AS3's too, which no probe measured. The projector is
 Flash's debug player, whose "Show Redraw Regions" and "Debugger" a
 caption may not begin either; a release player's rule for them is not
-measured. A button's or a text field's own `menu` is not read yet.
+measured. A button's and a text field's own `menu` come before their
+clip's; one that is no object, null or undefined among them, ends the
+search there, so that no parent's menu shows either.
 
 `NativeMenu`, `NativeMenuItem` and `ContextMenu`'s menu members are AS3
 (as3/playerglobal), held to adl by the `native-menu-natives` player case:
@@ -906,6 +911,65 @@ object's `contextMenu` is not shown on a right click, key equivalents
 and mnemonics do nothing, and Flash Player's plugin, which hides AIR's
 menu members (`NativeMenu`'s methods, the items' `label`, `name` and
 the rest), finds them all in a SWF played on the web.
+
+### Text and links
+
+`input/text-menu.ts` makes the entries Flash has for text and for links,
+which AS3's menu (`input/context-menu.ts`) and AVM1's (`avm1/menu.ts`)
+put beside the custom ones. They follow Flash Player 32's projector for
+a SWF and AIR's adl for an AIR application, each measured with probe
+SWFs:
+
+| Right click on | Flash Player 32 | AIR |
+| --- | --- | --- |
+| a selectable field | the menu's custom items, a line, then Cut, Copy, Paste, Delete, a line, Select All | the same five with no line; a field's own menu alone in their place, and the five below it with `clipboardMenu` |
+| a link of a field | Open and Copy link location alone, no `menuSelect` | in a selectable field Open Link and Copy Link above its entries; in another, nothing of their own |
+| an object whose menu has a `link` | the same two alone | the two below the custom items |
+| an object whose menu has `clipboardMenu` | custom items, a line, the five | the same, with no line before Select All |
+
+These entries take the place of the quality entries. Cut needs an input
+field and a selection that is no password's, Copy such a selection,
+Paste an input field, Delete an input field and a selection; Select All
+is always enabled. `hideBuiltInItems`, `clipboardMenu`,
+`clipboardItems` and `link` of a text field's own menu change none of
+them in Flash Player. The right press first focuses a selectable field,
+its caret where the press is, after `rightMouseDown`; a field that has
+the focus keeps its selection, and a press elsewhere leaves the focus.
+
+A choice goes through the keyboard's own paths (`Keyboard.copy`, `paste`
+and `text`), so `textInput`, `restrict`, `maxChars`, passwords and
+`change` are the keys', and does nothing while the field is without the
+focus or once the movie has gone. A `clipboardMenu`'s choices send
+`Event.CUT`, `COPY`, `PASTE`, `CLEAR` and `SELECT_ALL` to the object
+under the pointer, bubbling and cancelable, whatever has the focus; in
+AIR they go to the menu's owner and do not bubble. Its entries are
+enabled by `clipboardItems` alone, and Paste with an empty clipboard
+still sends its event, `getData` then null. Open takes a link's address
+where `navigateToURL` would, in the window the link names, and only
+where `allowNetworking` is `"all"`; on an `event:` link it does
+nothing, as in the projector, where only a left click sends
+`TextEvent.LINK`. Copying an `event:` link copies what follows the colon
+in Flash Player, and the whole in AIR. In AVM1 Open calls an
+`asfunction:` link's function, and gives any other address to `getURL`.
+
+Where this differs from Flash, on purpose:
+
+- Flash Player's projector, run under Wine, focused an unfocused field
+  on the first right press and showed its menu only on the next. Here
+  the menu shows on the first, as in AIR.
+- Paste is enabled wherever the host can read the clipboard, as its
+  content is not looked at before the user chooses Paste. Flash disables
+  it on a clipboard with no text.
+- Over http a browser has no `readText`, and there Paste is disabled,
+  a `clipboardMenu`'s too; Ctrl+V still works.
+- A link that names no window, or `_self`, `_parent` or `_top`, opens in
+  a new one (`hosts.ts`'s `linkWindow`): no SWF replaces the page it is
+  on, as `navigateToURL`'s rules have it, but what the user chose does
+  something. By those rules only http and https addresses open, so Open
+  does nothing on a `mailto:` link.
+
+Which page Flash's Open opens, and what `allowNetworking` and
+`menu="false"` do to these entries in its plugin, are not measured.
 
 ## The clipboard
 
@@ -956,7 +1020,18 @@ where a write is refused, as a page's Permissions-Policy may, which that
 command does not heed; null in node, where
 the clipboard is the player's memory alone and a paste without the
 host's data pastes what the SWF last copied. Nothing reads the system's
-clipboard but a paste, as in Flash. The context menu's built-in Cut,
-Copy, Paste, Delete and Select All are not implemented yet; a paste
-from the popup would need the async API's `readText`, which asks the
-user's leave. `tests/web` presses the keys in Chrome.
+clipboard but a paste, as in Flash.
+
+The context menu's Paste has no such event to read from, so it asks
+`ClipboardHost.read`, by default the async API's `readText`, for which a
+browser may ask the user's leave. It is called only as the user chooses
+Paste, never to see whether there is anything to paste. Refused, or
+answered while the field is without the focus or once the movie has
+gone, it does nothing, and nothing is thrown or sent; a field that has
+the focus again by then gets the text. The clipboard is readable
+to scripts only within a `clipboardMenu`'s `Event.PASTE`: a text field's
+own paste, by the key or the menu, gives its listeners the text typed
+and no reading of the clipboard (SecurityError, as in Flash Player; AIR
+allows it). `configure({ clipboard })` gives the web element another
+host, as the desktop app's. `tests/web` presses the keys and uses the
+menu in Chrome, its permission granted and refused.

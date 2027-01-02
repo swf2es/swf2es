@@ -49,7 +49,7 @@ and the player's paths in this document are relative to it:
   `hosts.ts`
   holds what a host may supply in place of the browser (navigation,
   shared objects' storage, the platform Capabilities reports, the
-  clipboard's writes) with the browser's defaults, and the interfaces of what only a host supplies
+  clipboard) with the browser's defaults, and the interfaces of what only a host supplies
   (ExternalInterface's page, a renderer's draws, fetches, sockets, the
   threads workers run on).
 - `display/`: the display list and the timeline, and what they are made
@@ -66,7 +66,9 @@ and the player's paths in this document are relative to it:
   (`arriving-sound.ts`), and the sounds the player plays, the timeline's
   and scripts' channels (`sounds.ts`).
 - `input/` handles the pointer (`pointer.ts`), its hit test (`hit-test.ts`)
-  and drags (`drag.ts`), the keyboard and game controllers (`gamepad.ts`).
+  and drags (`drag.ts`), the keyboard, game controllers (`gamepad.ts`),
+  and what the context menu holds (`context-menu.ts`), its entries for
+  text and links among them (`text-menu.ts`).
   Once a SWF uses `GameInput`, the player polls `navigator.getGamepads()`
   each frame. It lists axes first (`AXIS_0`, …), then buttons in
   browser order. As with XInput in AIR, the first button on a four-axis

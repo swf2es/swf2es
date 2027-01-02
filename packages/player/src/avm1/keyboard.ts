@@ -146,6 +146,7 @@ export class Avm1Keyboard implements Keyboard {
     }
 
     const data = { text: field.model.text.slice(from, to).replace(/\r\n?/g, "\n") };
+    this.avm1.clipboard.hold(data);
     if (cut) {
       this.editor.replace(field, from, to, "");
     }

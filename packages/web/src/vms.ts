@@ -185,6 +185,7 @@ function movieOptions(
   access: PageAccess,
 ) {
   const {
+    clipboard,
     codecs,
     debugger: debug,
     fileHost,
@@ -209,6 +210,7 @@ function movieOptions(
     navigate: access.internal ? null : undefined,
     openPage,
     fileHost,
+    clipboard,
     imageDecoding,
     decodeJpegXr: jpegXrDecode(logWarningOnce),
     fullScreen: fullScreenHost(element, session),

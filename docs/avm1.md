@@ -3262,8 +3262,9 @@ AVM1, so nothing is expected from it.
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
   own SWF and of loaded ones up to 7 (Flash Player 32).
 - **Input and text.** Touches reach only an AS3 movie's pointer.
-  `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
-  differ from Flash. So does `textWidth` in device fonts, whose widths are
+  A click on a field's link does nothing yet, an `asfunction:` one among
+  them; only the context menu's Open follows it. HTML parsing for SWF 6
+  and 7 fields still differs from Flash. So does `textWidth` in device fonts, whose widths are
   the browser's. The heights of their lines, and `maxscroll` with them,
   are Flash's in the fonts measured ([text.md](architecture/text.md),
   "Device fonts' line heights") and the browser's in others, but for a

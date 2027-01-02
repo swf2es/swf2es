@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MovieClip } from "../../../../packages/player/dist/display/display.js";
+import type { Keyboard } from "../../../../packages/player/dist/input/keyboard.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 import { files, type Played, play, take } from "./network.ts";
@@ -27,6 +28,8 @@ const press = async (p: Played) => {
   p.player.pointer?.handle("down", { ...at, button: 0 });
 };
 const deliver = (p: Played) => p.deliver();
+const rootMenu = (p: Played) =>
+  p.avm1.menu({ target: p.player.root, link: null }, p.player.keyboard as Keyboard);
 
 /** Each callback: its name, the script that asks for it, and what brings it. */
 type Row = [string, string, (p: Played) => Promise<void> | void];
@@ -69,14 +72,13 @@ const DIRECT: Row[] = [
   [
     "menu",
     `var a = new ContextMenu(function () { gone("menu"); }); _root.menu = a;`,
-    (p) => void p.avm1.menu(p.player.root),
+    (p) => void rootMenu(p),
   ],
   [
     "item",
     `var a = new ContextMenu(); a.customItems.push(new ContextMenuItem("Do it", function () { gone("item"); })); _root.menu = a;`,
     (p) =>
-      p.avm1
-        .menu(p.player.root)
+      rootMenu(p)
         ?.items.find((i) => i.caption === "Do it")
         ?.select(),
   ],

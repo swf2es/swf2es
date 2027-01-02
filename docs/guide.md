@@ -976,6 +976,7 @@ interface Configuration {
   webSockets?: WebSocketHost | null;
   autoAirWebSockets?: boolean;
   fileHost?: FileHost | null;
+  clipboard?: ClipboardHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
   openPage?: (page: OpenedPage) => void;
@@ -3027,6 +3028,19 @@ process holds the connections, gives a `WebSocketHost` of its own as
 `configure({ webSockets })`: its `connect(url, protocols, events)` opens
 a connection, tells `events` its `open`, `message`, `close` and `error`,
 and returns its `send` and `close`.
+
+### The context menu and the clipboard
+
+A right click on a text field shows Cut, Copy, Paste, Delete and Select
+All, as Flash did, and one on a link Open and Copy link location. Paste
+reads the clipboard as the user chooses it, and the browser may ask the
+user first; a SWF cannot read the clipboard by itself. Browsers let a
+page read it only over https or on localhost, so over plain http Paste is
+disabled, and Ctrl+V works. In a cross-origin `<iframe>` the frame needs
+`allow="clipboard-read; clipboard-write"`. An embedder with a clipboard
+of its own gives a `ClipboardHost` as `configure({ clipboard })`: `write`
+takes what a SWF copies, and `read`, where there is one, gives a chosen
+Paste its text.
 
 ### File dialogs
 
