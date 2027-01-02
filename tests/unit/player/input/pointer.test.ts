@@ -959,7 +959,7 @@ const GAPS_SOURCE = readFileSync(new URL("./MouseGaps.as", import.meta.url), "ut
  * lines traced since the last. Moves, presses and releases are 300 ms apart
  * unless a call says otherwise, too far apart for a double click.
  */
-async function gaps(label = false) {
+async function gaps(label = false, options: ConstructorParameters<typeof Scripting>[1] = {}) {
   const wasm = await WebAssembly.compile(
     await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
   );
@@ -967,7 +967,10 @@ async function gaps(label = false) {
     "MouseGaps",
   ) as Uint8Array;
   const lines: string[] = [];
-  const scripting = new Scripting(await createCodegen(wasm), { print: (line) => lines.push(line) });
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    ...options,
+  });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const movie = label
     ? w.swf({
@@ -1038,6 +1041,84 @@ test("text links take the hand and dispatch their text before mouseUp, unless dr
     assert.equal(input("up", 6, 208)[0], "link links hello true false @6,208");
     input("move", 54, 208);
     assert.equal(pointer.cursor(), selectable ? "text" : "default");
+  }
+});
+
+test("a click on a link opens its page, as Flash Player 32 and AIR do", { skip }, async () => {
+  const opened: [string, string | null][] = [];
+  const options = {
+    url: "http://example.test/dir/main.swf",
+    navigate: ({ url }: { url: string }, window: string | null) => opened.push([url, window]),
+  };
+  const { player, cmd, input, pointer } = await gaps(false, options);
+  const html = (link: string) => cmd("set", "links", "htmlText", `${link} plain`);
+  try {
+    cmd("field", "links");
+    cmd("listen", "stage", "link");
+    html("<a href='page.html'>abcdefgh</a>");
+    const page: [string, string] = ["http://example.test/dir/page.html", "_blank"];
+    for (const selectable of [true, false]) {
+      cmd("set", "links", "selectable", selectable);
+      input("move", 6, 208);
+      input("down", 6, 208);
+      assert.deepEqual(opened, []);
+      // No TextEvent.LINK, which tells of an "event:" link alone.
+      assert.deepEqual(input("up", 6, 208), [
+        "mouseUp links null false 6,8 @6,208",
+        "click links null false 6,8 @6,208",
+      ]);
+      assert.deepEqual(opened.splice(0), [page]);
+
+      // By where the release is, wherever the drag has been.
+      for (const [to, opens] of [
+        [[10, 208], true],
+        [[18, 208], false],
+        [[54, 208], false],
+        [[300, 100], false],
+        [[300, 100, 6, 208], true],
+      ] as const) {
+        input("down", 6, 208);
+        for (let i = 0; i < to.length; i += 2) {
+          input("move", to[i], to[i + 1]);
+        }
+
+        input("up", to[to.length - 2], to[to.length - 1]);
+        assert.deepEqual(opened.splice(0), opens ? [page] : [], `${selectable} ${to}`);
+      }
+
+      input("down", 54, 208);
+      input("move", 6, 208);
+      input("up", 6, 208);
+      input("down", 6, 208);
+      pointer.handle("up", { x: 6, y: 208, button: 0, buttons: 0, canceled: true });
+      assert.deepEqual(opened, []);
+    }
+
+    const click = () => {
+      input("down", 6, 208);
+      input("up", 6, 208);
+      return opened.splice(0);
+    };
+    html("<a href='http://other.test/' target='help'>abcdefgh</a>");
+    assert.deepEqual(click(), [["http://other.test/", "help"]]);
+    html("<a href=''>abcdefgh</a>");
+    assert.deepEqual(click(), []);
+    html("<a href='page.html'>abcdefgh</a>");
+    cmd("set", "links", "mouseEnabled", false);
+    assert.deepEqual(click(), []);
+  } finally {
+    player.destroy();
+  }
+
+  const kept = await gaps(false, { ...options, allowNetworking: "internal" });
+  try {
+    kept.cmd("field", "links");
+    kept.cmd("set", "links", "htmlText", "<a href='page.html'>abcdefgh</a>");
+    kept.input("down", 6, 208);
+    kept.input("up", 6, 208);
+    assert.deepEqual(opened, []);
+  } finally {
+    kept.player.destroy();
   }
 });
 

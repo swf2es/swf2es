@@ -46,8 +46,10 @@ const KEYS: Record<string, [number, number]> = {
 
 async function play(m1: Movie = {}, m2: Movie = {}, movies = 2) {
   const lines: string[] = [];
+  const opened: [string, string | null][] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
+    navigate: ({ url }, window) => opened.push([url, window]),
     realTime: null,
     url: "http://example.test/main.swf",
     fetch: async ({ url }) => ({
@@ -117,7 +119,7 @@ async function play(m1: Movie = {}, m2: Movie = {}, movies = 2) {
     await scripting.settled();
     player.tick();
   };
-  return { player, scripting, lines, click, press, type, control };
+  return { player, scripting, lines, opened, click, press, type, control };
 }
 
 // Where the projector's pointer pressed: the movies' fields, the AS3 field and sprite, nothing.
@@ -263,6 +265,28 @@ test("a press with no move first takes the focus to a movie's field as one after
       "m1:Selection.onSetFocus f f",
       "m2:Selection.onSetFocus f f",
     ]);
+  } finally {
+    p.player.destroy();
+  }
+});
+
+test("a click on a link of a loaded movie's field, not selectable, is the movie's", {
+  skip,
+}, async () => {
+  const html = (field: string, href: string) =>
+    `${field}.html = true; ${field}.selectable = false; ${field}.htmlText = "<a href='${href}'>abcdef</a>";`;
+  const start = `function called(arg) { log("called " + arg); }
+${html("f", "asfunction:called,one")}
+${html("g", "page.html")}`;
+  const p = await play({ start }, {}, 1);
+  try {
+    const called = () => p.lines.splice(0).filter((line) => line.includes("called"));
+    p.click(16, 22);
+    assert.deepEqual(called(), ["m1:called one"]);
+    p.click(M1F[0] + 60, 22);
+    assert.deepEqual([called(), p.opened], [[], []]);
+    p.click(16, 62);
+    assert.deepEqual(p.opened, [["http://example.test/page.html", "_blank"]]);
   } finally {
     p.player.destroy();
   }

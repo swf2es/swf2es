@@ -61,6 +61,15 @@ export function linkFormatAt(
   return format?.url ? format : null;
 }
 
+/** Whether a release at `p` is near enough to the press at `down` to click a link, as in Flash. */
+export const near = (p: Point, down: Point | null): boolean =>
+  down !== null && Math.abs(p.x - down.x) < 5 && Math.abs(p.y - down.y) < 5;
+
+interface Point {
+  x: number;
+  y: number;
+}
+
 /**
  * An InteractiveObject's kind: what picks for itself, rather than through
  * its parent. An AVM1 movie's root is an AVM1Movie, no InteractiveObject:

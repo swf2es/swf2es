@@ -212,8 +212,7 @@ player's own hit test (`input/pointer.ts`'s `PointerInput`, its pick in
 does: a hand over a button that uses one, disabled or not, or under the
 nearest sprite in `buttonMode` whose `useHandCursor` and `enabled` are
 true. A link under the pointer shows a hand, and other selectable text shows
-an I-beam. Releasing an `event:` link dispatches a bubbling `TextEvent.LINK`
-before `mouseUp`. That is `Mouse.cursor`'s `"auto"`; `"arrow"`, `"button"`, `"ibeam"`
+an I-beam. That is `Mouse.cursor`'s `"auto"`; `"arrow"`, `"button"`, `"ibeam"`
 and `"hand"` force CSS `default`, `pointer`, `text` and `grab` over
 the whole stage (`"hand"` is Flash's dragging hand, as Ruffle shows it),
 and any other name is ArgumentError 2008, as in Flash. `Mouse.hide()`
@@ -598,6 +597,15 @@ field. Published static labels stored as DefineEditText pass a hit on
 nonselectable plain text to the artwork behind them. Selection and links
 can take the pointer. Over an active static label Flash Player 32 keeps
 the previous hover chain and handles focus, links and the wheel.
+A link is clicked where the button is let go within 5 pixels of the
+press, on the link still, wherever the drag has been, as Flash Player 32
+and adl click one, selectable or not. An `event:` link dispatches a
+bubbling `TextEvent.LINK` before `mouseUp`; any other address opens its
+page as the context menu's Open does ("Text and links" below), and no
+event tells of it. In AVM1 a field that is not selectable takes the
+pointer at its links alone, and loses the focus and the click once the
+held pointer leaves the link; an `asfunction:` is called after
+`onMouseUp` (Flash Player 32).
 A press in a selectable field puts its caret at the nearer side
 of the character pressed, and a drag from there selects, by words after
 a double click and by lines after a triple click, as Ruffle's does (two
@@ -946,11 +954,11 @@ AIR they go to the menu's owner and do not bubble. Its entries are
 enabled by `clipboardItems` alone, and Paste with an empty clipboard
 still sends its event, `getData` then null. Open takes a link's address
 where `navigateToURL` would, in the window the link names, and only
-where `allowNetworking` is `"all"`; on an `event:` link it does
-nothing, as in the projector, where only a left click sends
-`TextEvent.LINK`. Copying an `event:` link copies what follows the colon
-in Flash Player, and the whole in AIR. In AVM1 Open calls an
-`asfunction:` link's function, and gives any other address to `getURL`.
+where `allowNetworking` is `"all"`. Copying an `event:` link copies what
+follows the colon in Flash Player, and the whole in AIR. In AVM1 Open
+calls an `asfunction:` link's function, and gives any other address to
+`getURL`. A left click does the same as Open, but for an `event:` link's
+`TextEvent.LINK`.
 
 Where this differs from Flash, on purpose:
 
@@ -963,13 +971,17 @@ Where this differs from Flash, on purpose:
 - Over http a browser has no `readText`, and there Paste is disabled,
   a `clipboardMenu`'s too; Ctrl+V still works.
 - A link that names no window, or `_self`, `_parent` or `_top`, opens in
-  a new one (`hosts.ts`'s `linkWindow`): no SWF replaces the page it is
-  on, as `navigateToURL`'s rules have it, but what the user chose does
-  something. By those rules only http and https addresses open, so Open
-  does nothing on a `mailto:` link.
+  a new one (`hosts.ts`'s `linkWindow`), by a click as by Open. Flash's
+  default is `_self`, by `TextFormat.target`'s reference; but no SWF
+  replaces the page it is on, as `navigateToURL`'s rules have it, and
+  what the user chose does something. By those rules only http and https
+  addresses open, so a `mailto:` link does nothing.
+- Open on an `event:` link does nothing. The projector sends no
+  `TextEvent.LINK` there either, but opens what follows the colon as a
+  relative address, a page that is not there.
 
-Which page Flash's Open opens, and what `allowNetworking` and
-`menu="false"` do to these entries in its plugin, are not measured.
+What `allowNetworking` and `menu="false"` do to these entries in Flash's
+plugin is not measured.
 
 ## The clipboard
 

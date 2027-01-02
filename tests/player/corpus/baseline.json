@@ -59,7 +59,7 @@
   "avm1/as_set_prop_flags_version_swf9": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm1/as_setup_error": {"matched":9,"lines":53,"traced":28,"error":null},
   "avm1/as_transformed_flag": {"matched":20,"lines":20,"traced":20,"error":null},
-  "avm1/asfunction": {"matched":0,"lines":12,"traced":0,"error":null},
+  "avm1/asfunction": {"matched":12,"lines":12,"traced":12,"error":null},
   "avm1/asnative": {"matched":35,"lines":35,"traced":35,"error":null},
   "avm1/asnative_instrument": {"matched":1,"lines":173,"traced":42,"error":null},
   "avm1/asnative_sweep": {"matched":69,"lines":74,"traced":72,"error":null},

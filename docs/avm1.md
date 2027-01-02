@@ -1241,6 +1241,14 @@ Input fields use AS3's editor: keys edit the focused field, with
 the character's keyPress. An edit by the user sets the bound variable,
 then broadcasts `onChanged(field)`; a script's does not broadcast it.
 
+A click on a field's link, or its menu's Open, calls the function of an
+`asfunction:` address, in any case, with what follows the first comma as
+its one argument, or none without a comma; the function's path is found
+from the field's clip. Any other address is `getURL`'s. What a click is,
+and which window it opens, is in
+[input.md](architecture/input.md). A clip in button mode takes the press
+from its fields' links.
+
 `MovieClip.setMask`, from SWF 6, takes an object or a path, null or
 undefined clearing the mask, and a path that finds nothing giving false,
 the mask left as it was. The drawing API, from SWF 6, draws into the
@@ -3262,13 +3270,12 @@ AVM1, so nothing is expected from it.
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
   own SWF and of loaded ones up to 7 (Flash Player 32).
 - **Input and text.** Touches reach only an AS3 movie's pointer.
-  A click on a field's link does nothing yet, an `asfunction:` one among
-  them; only the context menu's Open follows it. HTML parsing for SWF 6
-  and 7 fields still differs from Flash. So does `textWidth` in device fonts, whose widths are
-  the browser's. The heights of their lines, and `maxscroll` with them,
-  are Flash's in the fonts measured ([text.md](architecture/text.md),
-  "Device fonts' line heights") and the browser's in others, but for a
-  scaled field's, and in SWF 7 `textHeight` counts the last line's leading.
+  HTML parsing for SWF 6 and 7 fields still differs from Flash. So does
+  `textWidth` in device fonts, whose widths are the browser's. The
+  heights of their lines, and `maxscroll` with them, are Flash's in the
+  fonts measured ([text.md](architecture/text.md), "Device fonts' line
+  heights") and the browser's in others, but for a scaled field's, and in
+  SWF 7 `textHeight` counts the last line's leading.
 - **The corpus.** `from_gnash/` (404 tests, Gnash's test suite for each
   class at SWF 5 to 8, many of them Ruffle's known failures) is not run,
   and the

@@ -103,11 +103,13 @@ export function navigateTo(s: Scripting, request: AsObject, window: string | nul
 }
 
 /**
- * A link the user opens from the context menu, a text field's address or a
- * ContextMenu's request: its page, as navigateToURL opens one, in the
- * window linkWindow has for its `target`. Nothing for an "event:" address,
- * of which Flash Player 32 and AIR tell no listener there, only on a left
- * click, nor where allowNetworking keeps the page from the SWF.
+ * A link the user opens, by a click or from the context menu, a text
+ * field's address or a ContextMenu's request: its page, as navigateToURL
+ * opens one, in the window linkWindow has for its `target`. Nothing where
+ * allowNetworking keeps the page from the SWF, nor for an "event:" address,
+ * which a click tells the script of instead. Flash Player 32's menu takes
+ * what follows "event:" as a relative address and opens that, a page that
+ * is not there.
  */
 export function openLink(s: Scripting, link: AsObject | string, target = ""): void {
   const url = typeof link === "string" ? link : String(link.$url);

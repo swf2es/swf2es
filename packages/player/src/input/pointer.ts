@@ -14,10 +14,11 @@ import {
 import { apply, invert, type Rect, toStage } from "../display/geometry.js";
 import { pictureDrawn } from "../display/picture.js";
 import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
+import { openLink } from "../scripting/requests.js";
 import type { Scripting } from "../scripting.js";
 import { maxScrollV } from "../text/layout.js";
 import { type Drag, dragTo, dropTargets, objectUnder } from "./drag.js";
-import { pickChecks, pointerTarget, textLinkAt } from "./hit-test.js";
+import { linkFormatAt, near, pickChecks, pointerTarget, textLinkAt } from "./hit-test.js";
 import type { KeyboardInput } from "./keyboard.js";
 
 export interface PointerState {
@@ -824,27 +825,17 @@ export class PointerInput implements Pointer {
       const url = this.pressedLink;
       this.pressedLink = "";
       // Flash compares the release to the press; a drag that comes back still activates the link.
-      const down = this.lastPress;
       if (
-        url.startsWith("event:") &&
+        url !== "" &&
         target === pressed &&
         target instanceof TextObject &&
-        target.object &&
         !p.canceled &&
-        down &&
-        Math.abs(p.x - down.x) < 5 &&
-        Math.abs(p.y - down.y) < 5 &&
-        textLinkAt(target, this.stage, p.x, p.y) === url
+        near(p, this.lastPress)
       ) {
-        const s = this.scripting;
-        const event = s.rt.construct(
-          s.rt.classNamed("flash.events::TextEvent"),
-          "link",
-          true,
-          false,
-          url.slice(6),
-        );
-        dispatchEvent(s, target.object, event);
+        const link = linkFormatAt(target, this.stage, p.x, p.y);
+        if (link?.url === url) {
+          this.linkClicked(target, url, link.target);
+        }
       }
 
       if (target) {
@@ -864,6 +855,26 @@ export class PointerInput implements Pointer {
 
       this.pressed = null;
       this.held = false;
+    }
+  }
+
+  /**
+   * A click on `field`'s link, before the mouseUp: an "event:" address tells
+   * of itself by TextEvent.LINK, any other opens its page (Flash Player 32).
+   */
+  private linkClicked(field: TextObject, url: string, window: string): void {
+    const s = this.scripting;
+    if (!url.startsWith("event:")) {
+      openLink(s, url, window);
+    } else if (field.object) {
+      const event = s.rt.construct(
+        s.rt.classNamed("flash.events::TextEvent"),
+        "link",
+        true,
+        false,
+        url.slice(6),
+      );
+      dispatchEvent(s, field.object, event);
     }
   }
 
