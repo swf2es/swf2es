@@ -31,17 +31,23 @@ const COPY_WRITE_BUFFER = 0x8f37;
 
 interface FakeBuffer {
   bytes: Uint8Array;
+  /** Whether it was first bound as an index buffer, which WebGL copies only into another; null unbound. */
+  elements: boolean | null;
+  deleted: boolean;
 }
 
 interface FakeArray {
   elements: FakeBuffer | null;
+  /** The buffer each attribute reads, as its pointer was last set. */
+  attributes: Map<number, FakeBuffer | null>;
 }
 
 /**
  * Just enough of WebGL 2 for the atlas: buffers that keep their bytes, the
  * element buffer bound in the vertex array as GL binds it, copies between
- * buffers on the "GPU", and counts of the calls that make and fill the
- * atlas' buffers and of the copies.
+ * buffers of one kind on the "GPU", and counts of the calls that make and
+ * fill the atlas' buffers, of the copies, and of the bytes held and sent.
+ * A lost context makes, keeps and copies nothing.
  */
 function fakeGl() {
   let arrayBuffer: FakeBuffer | null = null;
@@ -50,8 +56,13 @@ function fakeGl() {
     [COPY_READ_BUFFER]: null,
     [COPY_WRITE_BUFFER]: null,
   };
-  const counts = { bufferData: 0, bufferSubData: 0, copies: 0 };
+  const counts = { bufferData: 0, bufferSubData: 0, copies: 0, sent: 0, held: 0, most: 0 };
   const context = { lost: false };
+  const resize = (buffer: FakeBuffer, size: number) => {
+    counts.held += size - buffer.bytes.length;
+    counts.most = Math.max(counts.most, counts.held);
+    buffer.bytes = new Uint8Array(size);
+  };
   const bound = (target: number): FakeBuffer => {
     const buffer =
       target === ARRAY_BUFFER
@@ -69,15 +80,23 @@ function fakeGl() {
     COPY_READ_BUFFER,
     COPY_WRITE_BUFFER,
     MAX_TEXTURE_SIZE: 0x0d33,
-    createBuffer: (): FakeBuffer => ({ bytes: new Uint8Array(0) }),
-    deleteBuffer(buffer: FakeBuffer) {
-      buffer.bytes = new Uint8Array(0);
+    createBuffer: (): FakeBuffer | null =>
+      context.lost ? null : { bytes: new Uint8Array(0), elements: null, deleted: false },
+    deleteBuffer(buffer: FakeBuffer | null) {
+      if (buffer) {
+        resize(buffer, 0);
+        buffer.deleted = true;
+      }
     },
-    createVertexArray: (): FakeArray => ({ elements: null }),
+    createVertexArray: (): FakeArray => ({ elements: null, attributes: new Map() }),
     bindVertexArray(array: FakeArray | null) {
       vertexArray = array;
     },
+    vertexAttribPointer(index: number) {
+      vertexArray?.attributes.set(index, arrayBuffer);
+    },
     bindBuffer(target: number, buffer: FakeBuffer | null) {
+      assert.ok(!buffer?.deleted, "a deleted buffer bound");
       if (target === ARRAY_BUFFER) {
         arrayBuffer = buffer;
       } else if (target === ELEMENT_ARRAY_BUFFER) {
@@ -85,14 +104,23 @@ function fakeGl() {
         vertexArray.elements = buffer;
       } else {
         copyBuffers[target] = buffer;
+        return;
+      }
+
+      if (buffer) {
+        buffer.elements ??= target === ELEMENT_ARRAY_BUFFER;
       }
     },
     bufferData(target: number, size: number) {
+      if (context.lost) {
+        return;
+      }
+
       if (target === ARRAY_BUFFER || target === ELEMENT_ARRAY_BUFFER) {
         counts.bufferData++;
       }
 
-      bound(target).bytes = new Uint8Array(size);
+      resize(bound(target), size);
     },
     bufferSubData(
       target: number,
@@ -101,17 +129,27 @@ function fakeGl() {
       from = 0,
       length = data.length - from,
     ) {
+      if (context.lost) {
+        return;
+      }
+
       counts.bufferSubData++;
+      counts.sent += length * 4;
       const bytes = new Uint8Array(data.buffer, data.byteOffset + from * 4, length * 4);
       const buffer = bound(target);
       assert.ok(offset + bytes.length <= buffer.bytes.length, "an upload past the buffer's end");
       buffer.bytes.set(bytes, offset);
     },
     copyBufferSubData(read: number, write: number, from: number, to: number, size: number) {
+      if (context.lost) {
+        return;
+      }
+
       counts.copies++;
       const source = bound(read);
       const target = bound(write);
       assert.notEqual(source, target, "a copy within one buffer");
+      assert.equal(!!source.elements, !!target.elements, "a copy between kinds of buffer");
       assert.ok(from + size <= source.bytes.length, "a copy from past the buffer's end");
       assert.ok(to + size <= target.bytes.length, "a copy to past the buffer's end");
       target.bytes.set(source.bytes.subarray(from, from + size), to);
@@ -183,22 +221,31 @@ function add(geometries: Geometries, data: GeometryData, keep = false): number {
   return id;
 }
 
+interface FakePage {
+  vertexArray: FakeArray;
+  vertexBuffer: FakeBuffer;
+  indexBuffer: FakeBuffer;
+}
+
 /**
  * Each live shape's vertices and indices as the atlas' buffers hold them, at its place, in its
- * own page; its indices as its place keeps them; and its arrays let go of by the registry unless
+ * own page, whose vertex array reads those buffers; its indices as its place keeps them; and its arrays let go of by the registry unless
  * it was added to be kept.
  */
 function check(atlas: GeometryAtlas, geometries: Geometries, seeds: Map<number, number>): void {
+  for (const { vertexArray, vertexBuffer, indexBuffer } of atlas.pages as unknown as FakePage[]) {
+    assert.equal(vertexArray.elements, indexBuffer);
+    assert.deepEqual([...new Set(vertexArray.attributes.values())], [vertexBuffer]);
+    assert.equal(vertexArray.attributes.size, 4);
+  }
+
   const taken = new Map<number, Place>();
   for (const [id, seed] of seeds) {
     const place = atlas.places[id] as Place;
     assert.ok(place, `geometry ${id} has no place`);
     const data = made.get(geometries)?.get(id) as GeometryData;
     assert.ok(geometries.get(id) === null || geometries.get(id) === data);
-    const page = atlas.pages[place.page] as unknown as {
-      vertexBuffer: FakeBuffer;
-      indexBuffer: FakeBuffer;
-    };
+    const page = atlas.pages[place.page] as unknown as FakePage;
     const floats = new Float32Array(page.vertexBuffer.bytes.buffer);
     const words = new Uint32Array(page.vertexBuffer.bytes.buffer);
     for (let i = 0; i < place.vertices; i++) {
@@ -273,14 +320,162 @@ test("shapes let go of leave holes that later shapes fill, each indexed from its
   assert.equal(counts.bufferData, made);
 });
 
-test("a shape no hole holds packs the atlas again, with what was added before it that frame", () => {
+test("an atlas out of room grows as it lies, its shapes moved and sent no more", () => {
   const { gl, counts } = fakeGl();
   const atlas = new GeometryAtlas(gl, new GlState(gl));
   atlas.setUp();
   const geometries = new Geometries();
   const seeds = new Map<number, number>();
-  // Packed with room for twice its 64 shapes of 1024, filled to its end by as many again, then
-  // every other one let go of.
+  const addShapes = (from: number, count: number, vertices: number) => {
+    for (let i = 0; i < count; i++) {
+      seeds.set(add(geometries, shape(from + i, vertices)), from + i);
+    }
+  };
+  addShapes(1, 128, 1024);
+  settle(atlas, geometries);
+  const page = atlas.pages[0];
+  assert.equal(page.vertices.capacity, 128 * 1024 * 2);
+  // Filled to half again, holes left below: a third of the first let go of.
+  for (const id of [...seeds.keys()].filter((_, k) => k % 3 === 0)) {
+    geometries.remove(id);
+    seeds.delete(id);
+  }
+
+  addShapes(200, 128, 1024);
+  atlas.place(geometries);
+  const before = { ...counts };
+  const places = new Map([...seeds.keys()].map((id) => [id, { ...(atlas.places[id] as Place) }]));
+  const old = { ...page };
+  // More than is left, in the holes as above them.
+  addShapes(400, 100, 1024);
+  atlas.place(geometries);
+  check(atlas, geometries, seeds);
+  // Each buffer's old bytes in one copy, and what was added alone sent: 100 shapes, in the
+  // staging's uploads.
+  assert.equal(counts.copies - before.copies, 2);
+  assert.equal(counts.bufferData - before.bufferData, 2);
+  assert.equal(counts.sent - before.sent, 100 * (1024 * 20 + 1022 * 3 * 4));
+  for (const [id, place] of places) {
+    const now = atlas.places[id] as Place;
+    assert.equal(now.vertexStart, place.vertexStart);
+    assert.equal(now.indexStart, place.indexStart);
+  }
+
+  // Room for twice what is live, as packed; the old buffers deleted, each before the next was made.
+  const live = seeds.size;
+  assert.equal(page.vertices.capacity, live * 1024 * 2);
+  assert.equal(page.indices.capacity, live * 1022 * 3 * 2);
+  assert.ok((old.vertexBuffer as unknown as FakeBuffer).deleted);
+  assert.ok((old.indexBuffer as unknown as FakeBuffer).deleted);
+  const [v, i] = [page.vertices.capacity * 20, page.indices.capacity * 4];
+  assert.equal(counts.held, v + i);
+  const [was, had] = [128 * 1024 * 2 * 20, 128 * 1022 * 3 * 2 * 4];
+  assert.equal(counts.most, Math.max(was + v + had, v + had + i));
+});
+
+test("holes up to half of what is live grow the atlas, with a third of it free above, and more pack it", () => {
+  // How many of 192 shapes are let go of, and the room and the top after, in shapes of 1024.
+  for (const [gone, capacity, top] of [
+    [64, 2 * (128 + 4), 192 + 4],
+    [65, 2 * (127 + 4), 127 + 4],
+  ]) {
+    const { gl } = fakeGl();
+    const atlas = new GeometryAtlas(gl, new GlState(gl));
+    atlas.setUp();
+    const geometries = new Geometries();
+    const seeds = new Map<number, number>();
+    // Made with room for twice the first 96, and filled to its end by as many again.
+    for (let i = 0; i < 192; i++) {
+      seeds.set(add(geometries, shape(i + 1, 1024)), i + 1);
+      if (i === 95) {
+        atlas.place(geometries);
+      }
+    }
+
+    atlas.place(geometries);
+    const page = atlas.pages[0];
+    assert.equal(page.vertices.capacity, 192 * 1024);
+    assert.equal(page.vertices.top, 192 * 1024);
+    // Every third one of them, and in the second round one more: no hole for a larger shape.
+    for (const id of [...seeds.keys()].filter((_, k) => k % 3 === 1 || (gone === 65 && k === 0))) {
+      geometries.remove(id);
+      seeds.delete(id);
+    }
+
+    seeds.set(add(geometries, shape(999, 4096)), 999);
+    atlas.place(geometries);
+    check(atlas, geometries, seeds);
+    assert.equal(page.vertices.capacity, capacity * 1024);
+    assert.equal(page.vertices.top, top * 1024);
+  }
+});
+
+test("only the buffer out of room grows", () => {
+  const { gl, counts } = fakeGl();
+  const atlas = new GeometryAtlas(gl, new GlState(gl));
+  atlas.setUp();
+  const geometries = new Geometries();
+  const seeds = new Map<number, number>();
+  seeds.set(add(geometries, shape(1, 600)), 1);
+  atlas.place(geometries);
+  const [page] = atlas.pages;
+  const { vertexBuffer } = page;
+  const capacity = page.indices.capacity;
+  // Few vertices, and indices past the room: each triangle again and again.
+  const dense = shape(2, 600);
+  const indices = new Uint32Array(capacity);
+  for (let i = 0; i < capacity; i++) {
+    indices[i] = i % 600;
+  }
+
+  seeds.set(add(geometries, { ...dense, indices }), 2);
+  atlas.place(geometries);
+  assert.equal(counts.copies, 1);
+  assert.equal(page.vertexBuffer, vertexBuffer);
+  assert.ok(page.indices.capacity > capacity);
+  check(atlas, geometries, seeds);
+});
+
+test("an atlas grown while its context is lost is made again by the restore", () => {
+  const { gl, context } = fakeGl();
+  const atlas = new GeometryAtlas(gl, new GlState(gl));
+  atlas.setUp();
+  const geometries = new Geometries();
+  const seeds = new Map<number, number>();
+  for (let i = 0; i < 64; i++) {
+    seeds.set(add(geometries, shape(i + 1, 1000), true), i + 1);
+  }
+
+  atlas.place(geometries);
+  context.lost = true;
+  for (let i = 0; i < 128; i++) {
+    seeds.set(add(geometries, shape(100 + i, 1000), true), 100 + i);
+  }
+
+  atlas.place(geometries);
+  assert.ok(atlas.pages[0].vertices.capacity > 64 * 1000 * 2);
+  // And once more, from buffers that a lost context never made.
+  for (let i = 0; i < 400; i++) {
+    seeds.set(add(geometries, shape(300 + i, 1000), true), 300 + i);
+  }
+
+  atlas.place(geometries);
+  context.lost = false;
+  atlas.setUp();
+  geometries.lost();
+  atlas.place(geometries);
+  check(atlas, geometries, seeds);
+  atlas.destroy();
+});
+
+test("a shape no hole holds packs an atlas of many holes, with what was added before it that frame", () => {
+  const { gl, counts } = fakeGl();
+  const atlas = new GeometryAtlas(gl, new GlState(gl));
+  atlas.setUp();
+  const geometries = new Geometries();
+  const seeds = new Map<number, number>();
+  // Made with room for twice its 64 shapes of 1024, filled to its end by as many again, then
+  // five of every eight let go of.
   for (let round = 0; round < 2; round++) {
     for (let i = 0; i < 64; i++) {
       const seed = round * 64 + i + 1;
@@ -293,13 +488,15 @@ test("a shape no hole holds packs the atlas again, with what was added before it
 
   assert.equal(counts.bufferData, 2);
   const ids = [...seeds.keys()];
-  for (let k = 0; k < ids.length; k += 2) {
-    geometries.remove(ids[k]);
-    seeds.delete(ids[k]);
+  for (let k = 0; k < ids.length; k++) {
+    if ([0, 1, 2, 4, 6].includes(k % 8)) {
+      geometries.remove(ids[k]);
+      seeds.delete(ids[k]);
+    }
   }
 
   atlas.place(geometries);
-  // Room for half the atlas, but in holes of 1024: a small shape fits, then a large one does not.
+  // Room for most of the atlas, but in holes of 3072 at most: a small shape fits, then a large one does not.
   const small = add(geometries, shape(500, 1000));
   seeds.set(small, 500);
   seeds.set(add(geometries, shape(501, 4000)), 501);
@@ -309,9 +506,9 @@ test("a shape no hole holds packs the atlas again, with what was added before it
   // Packed from the start in their order in the page, their vertices moved on the GPU: the
   // small one first, from the first hole.
   assert.equal((atlas.places[small] as Place).vertexStart, 0);
-  assert.equal((atlas.places[ids[1]] as Place).vertexStart, 1000);
-  assert.equal((atlas.places[ids[3]] as Place).vertexStart, 2024);
-  assert.ok(counts.copies > 0);
+  assert.equal((atlas.places[ids[3]] as Place).vertexStart, 1000);
+  assert.equal((atlas.places[ids[5]] as Place).vertexStart, 2024);
+  assert.ok(counts.copies > 2);
 });
 
 test("a context lost takes the shapes whose arrays were let go of, and copies those kept again from the start", () => {
@@ -439,6 +636,16 @@ test("random adds, removals and in-place updates keep every live shape whole and
   const { gl } = fakeGl();
   const atlas = new GeometryAtlas(gl, new GlState(gl));
   atlas.setUp();
+  const made = { grow: 0, repack: 0 };
+  const inner = atlas as unknown as Record<keyof typeof made, (...args: unknown[]) => void>;
+  for (const way of ["grow", "repack"] as const) {
+    const own = inner[way].bind(atlas);
+    inner[way] = (...args) => {
+      made[way]++;
+      own(...args);
+    };
+  }
+
   const geometries = new Geometries();
   const seeds = new Map<number, number>();
   // mulberry32, so that a failure repeats.
@@ -452,11 +659,13 @@ test("random adds, removals and in-place updates keep every live shape whole and
   let next = 1;
   const keeps = new Set<number>();
   for (let frame = 0; frame < 300; frame++) {
+    // Mostly added for a while, then mostly let go of.
+    const ebb = frame % 100 >= 50;
     const ops = 1 + Math.floor(random() * 24);
     for (let op = 0; op < ops; op++) {
       const roll = random();
       const ids = [...seeds.keys()];
-      if (roll < 0.45 || ids.length === 0) {
+      if (roll < (ebb ? 0.2 : 0.6) || ids.length === 0) {
         // Mostly small, now and then empty, or past what one staged upload holds.
         const big = random() < 0.03;
         const count = big ? 17000 + Math.floor(random() * 4000) : Math.floor(random() * 900);
@@ -495,8 +704,13 @@ test("random adds, removals and in-place updates keep every live shape whole and
       }
     }
 
+    const before = made.grow + made.repack;
     atlas.place(geometries);
-    check(atlas, geometries, seeds);
+    // Where room was made, and now and then: looking at every vertex takes most of the test.
+    if (made.grow + made.repack > before || frame % 5 === 0) {
+      check(atlas, geometries, seeds);
+    }
+
     // No place outlives its geometry.
     for (let id = 0; id < atlas.places.length; id++) {
       if (atlas.places[id] && !seeds.has(id)) {
@@ -504,6 +718,9 @@ test("random adds, removals and in-place updates keep every live shape whole and
       }
     }
   }
+
+  // Both ways of making room were taken.
+  assert.ok(made.grow > 1 && made.repack > 0, JSON.stringify(made));
 });
 
 test("a fill sampling the stage's pixel anywhere is marked for the stage fill program, as it changes", () => {

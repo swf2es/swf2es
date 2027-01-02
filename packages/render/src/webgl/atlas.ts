@@ -102,6 +102,23 @@ function localIndices(source: Uint16Array | Uint32Array, count: number): Uint16A
 }
 
 /**
+ * Whether the holes of `ranges` come to more than half of what is taken of
+ * them. With no more, room for twice what is taken leaves a third of the top
+ * or more above it.
+ */
+function holed(ranges: FreeRanges): boolean {
+  return ranges.free * 2 > ranges.top - ranges.free;
+}
+
+/**
+ * The room for twice what `ranges` hold with `added` more, `least` at the
+ * least: past their top with it, where they are not holed.
+ */
+function grownCapacity(ranges: FreeRanges, added: number, least: number): number {
+  return Math.max(least, (ranges.top - ranges.free + added) * 2);
+}
+
+/**
  * What merges a small geometry: its arrays while it is its place's (dropBatch), the atlas frame
  * it was placed on, and how many distinct draws the runs have gathered of it, up to 2, which
  * decide whether a short-lived one keeps its arrays (settle), with the frame and scene entry of
@@ -169,9 +186,9 @@ export interface Place {
   batch: Batch | null;
   /**
    * Its indices counted from its first vertex: what moving it in the atlas (repack) needs, as
-   * WebGL copies an index buffer only as it is. Its geometry's own till it has stood
-   * RELEASE_FRAMES, then, where its arrays are let go of (Geometries.release), a copy of its own,
-   * in 16 bits where its vertices fit.
+   * WebGL copies an index buffer only as it is, which serves only an atlas grown with nothing
+   * moved (grow). Its geometry's own till it has stood RELEASE_FRAMES, then, where its arrays are
+   * let go of (Geometries.release), a copy of its own, in 16 bits where its vertices fit.
    */
   local: Uint16Array | Uint32Array;
 }
@@ -186,11 +203,14 @@ export interface Place {
  * which a run's stream stages again whenever moving content makes its runs
  * anew. A geometry
  * let go of leaves holes in its page, which later geometries are placed in
- * once the top is full; a page is packed again only when what is added
- * finds no room, its vertices moved on the GPU and its indices written
- * again from its own. Repacking every geometry for its holes alone made
- * frames that copied and uploaded the whole atlas again, tens of
- * megabytes, every few seconds of a busy SWF. The glyph atlas is packed
+ * once the top is full. A page is made larger only when what is added
+ * finds no room, copied as it lies on the GPU (grow): no geometry moves, so
+ * every index stands. It is packed again, its vertices moved on the GPU and
+ * its indices written again from its own, only where its holes come to more
+ * than half of what is live (repack). Packing it whenever it was out of room wrote and
+ * uploaded every live index in one frame, 14 MB and 20 ms of it in an
+ * animation of large shapes, and packing it for its holes alone, tens of
+ * megabytes every few seconds of a busy SWF. The glyph atlas is packed
  * again once its holes outweigh what is live, which also frees the texts'
  * tables' slots.
  */
@@ -295,18 +315,24 @@ export class GeometryAtlas {
       live: 0,
     };
     this.state.bindVertexArray(page.vertexArray);
-    gl.bindBuffer(gl.ARRAY_BUFFER, page.vertexBuffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, page.indexBuffer);
-    gl.enableVertexAttribArray(POSITION_AT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, page.vertexBuffer);
+    for (const at of [POSITION_AT, TEXEL_AT, COLOR_AT, DEPTH_AT]) {
+      gl.enableVertexAttribArray(at);
+    }
+
+    this.readVertices();
+    return page;
+  }
+
+  /** The vertex array bound, a page's, told to read its vertices from the buffer bound to ARRAY_BUFFER. */
+  private readVertices(): void {
+    const gl = this.gl;
     gl.vertexAttribPointer(POSITION_AT, 2, gl.FLOAT, false, VERTEX_BYTES, 0);
-    gl.enableVertexAttribArray(TEXEL_AT);
     gl.vertexAttribPointer(TEXEL_AT, 2, gl.FLOAT, false, VERTEX_BYTES, 8);
-    gl.enableVertexAttribArray(COLOR_AT);
     gl.vertexAttribPointer(COLOR_AT, 4, gl.UNSIGNED_BYTE, true, VERTEX_BYTES, 16);
     // The same bytes as a mesh's depth, which the mesh program reads in place of the colour.
-    gl.enableVertexAttribArray(DEPTH_AT);
     gl.vertexAttribPointer(DEPTH_AT, 1, gl.FLOAT, false, VERTEX_BYTES, 16);
-    return page;
   }
 
   /** Geometry `id`'s place, if it has one, let go of: a shape's ranges free in its page. */
@@ -335,8 +361,8 @@ export class GeometryAtlas {
    * The geometries removed since the last frame let go of, and those added
    * copied in, their arrays then let go of by the registry: the shapes
    * together at their page's top or in a hole that holds them all, else
-   * each in the first hole that holds it, else into a page packed again
-   * with room for twice what is live; a text at the glyph atlas' top, else
+   * each in the first hole that holds it, else into a page with room made
+   * for twice what is live (makeRoom); a text at the glyph atlas' top, else
    * into one packed again.
    */
   place(geometries: Geometries): void {
@@ -406,13 +432,13 @@ export class GeometryAtlas {
       }
     }
 
-    // Each atlas packed again on its own, so that texts' quads made again often never repack
-    // the shapes', nor shapes the texts'. The shapes' page only when what is added outweighs its
+    // Each atlas given room on its own, so that texts' quads made again often never repack the
+    // shapes', nor shapes the texts'. The shapes' page only when what is added outweighs its
     // room, or below, when holes too small for one of them leave it none.
     const g = this.glyphs;
     const page = this.pages[0];
     if (vertices > page.vertices.room() || indices > page.indices.room()) {
-      this.repack(vertices, indices);
+      this.makeRoom(vertices, indices);
     }
 
     if (
@@ -454,8 +480,8 @@ export class GeometryAtlas {
         vertexAt += data.positions.length / 2;
         indexAt += data.indices.length;
       } else if (!this.copyIn(page, id, data)) {
-        // Packed with room for this one and those after it, which it then holds.
-        this.repack(vertices, indices);
+        // Room for this one and those after it, which it then holds.
+        this.makeRoom(vertices, indices);
         this.copyIn(page, id, data);
       }
 
@@ -536,6 +562,84 @@ export class GeometryAtlas {
     places.length -= k;
     ids.length -= k;
     frames.length -= k;
+  }
+
+  /**
+   * Room in the shapes' page for `vertices` and `indices` more, in a row at
+   * its top, where they found none: the page grown as it lies, or packed
+   * where either of its buffers is holed. Both leave it twice what is live
+   * and added, so that growing takes no more memory than packing. Grown with
+   * more holes, it would have little room above them, and be copied again a
+   * few shapes later.
+   */
+  private makeRoom(vertices: number, indices: number): void {
+    const page = this.pages[0];
+    if (holed(page.vertices) || holed(page.indices)) {
+      this.repack(vertices, indices);
+    } else {
+      this.grow(page, vertices, indices);
+    }
+  }
+
+  /**
+   * `page` with room at its top for `vertices` and `indices` more: a larger
+   * buffer in place of each that has none, what is below the top copied into
+   * it on the GPU as it lies. Nothing moves, so the indices, the places and
+   * the runs' keys (batches.ts) all stand. The one buffer after the other,
+   * the old one let go of at once, so that two are held of one kind at a
+   * time: packing holds the new of both and a copy of the vertices.
+   */
+  private grow(page: Page, vertices: number, indices: number): void {
+    const gl = this.gl;
+    // What is staged goes up first, for the copies to hold it.
+    this.flush();
+    this.state.bindVertexArray(page.vertexArray);
+    if (page.vertices.top + vertices > page.vertices.capacity) {
+      const capacity = grownCapacity(page.vertices, vertices, LEAST);
+      const { top } = page.vertices;
+      page.vertexBuffer = this.grown(
+        gl.ARRAY_BUFFER,
+        page.vertexBuffer,
+        capacity * VERTEX_BYTES,
+        top * VERTEX_BYTES,
+      );
+      this.readVertices();
+      page.vertices.capacity = capacity;
+    }
+
+    if (page.indices.top + indices > page.indices.capacity) {
+      const capacity = grownCapacity(page.indices, indices, LEAST * 3);
+      const { top } = page.indices;
+      page.indexBuffer = this.grown(
+        gl.ELEMENT_ARRAY_BUFFER,
+        page.indexBuffer,
+        capacity * 4,
+        top * 4,
+      );
+      page.indices.capacity = capacity;
+    }
+  }
+
+  /**
+   * A buffer of `bytes` bound to `target`, the index buffer through the
+   * vertex array bound, its first `keep` copied from `old`, which is deleted:
+   * `old` itself, made anew, where there is nothing to keep. Bound to its
+   * target before it is filled, as WebGL copies an index buffer only into
+   * another index buffer, which that makes it.
+   */
+  private grown(target: number, old: WebGLBuffer, bytes: number, keep: number): WebGLBuffer {
+    const gl = this.gl;
+    const buffer = keep > 0 ? (gl.createBuffer() as WebGLBuffer) : old;
+    gl.bindBuffer(target, buffer);
+    gl.bufferData(target, bytes, gl.STATIC_DRAW);
+    if (keep > 0) {
+      gl.bindBuffer(gl.COPY_READ_BUFFER, old);
+      gl.copyBufferSubData(gl.COPY_READ_BUFFER, target, 0, 0, keep);
+      gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+      gl.deleteBuffer(old);
+    }
+
+    return buffer;
   }
 
   /**

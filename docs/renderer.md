@@ -346,12 +346,21 @@ whose entries go once unused for their idle frames:
   and merged with their neighbours (`webgl/free-ranges.ts`); what is added
   goes at the top while it fits, so that a frame's additions lie in a row
   and go up in one upload, then in the first hole that holds it. Only what
-  finds no room packs the atlas again, into buffers twice what is live,
-  its geometries' vertices moved on the GPU (`copyBufferSubData`, through
-  a copy of the old store, which a new one replaces) and their indices
-  written again from their copies: packing it again for its holes
-  alone copied and uploaded every geometry, tens of megabytes, every few
-  seconds of a busy SWF. An atlas left empty is filled again from its
+  finds no room makes the atlas larger, to twice what is live: a new buffer
+  in place of each that is full, the old one's bytes copied into it on the
+  GPU as they lie (`copyBufferSubData`; WebGL copies an index buffer only
+  into another, which binding it to its target first makes it), and the
+  old one deleted before the other buffer is made. No geometry moves, so
+  the indices, absolute in the buffer, all stand, and nothing but what was
+  added is written or sent. Where the holes come to more than half of what
+  is live, the atlas is packed instead: its geometries' vertices moved on
+  the GPU and their indices written again from their copies. Grown with so
+  many holes it would have little room above them, and be copied whole
+  again a few shapes later. It was packed every time it was out of room
+  before, which wrote and sent every live index within one frame: 14 MB
+  and 20 ms in a frame of `bench.ts --cuts 12`, the dearest of those at no
+  cut. Packing it for its holes alone copied and uploaded every geometry,
+  tens of megabytes, every few seconds of a busy SWF. An atlas left empty is filled again from its
   start, in the buffers it has. Advanced text's glyph quads are kept and
   moved alike in an atlas of their own. On a busy real-content recording
   the arrays let go of, of geometries too large to merge, were about 12

@@ -19,6 +19,7 @@ export const FIRST_SHOWN_PARTS: Record<string, string> = {
   glyphs: "glyphs' fills, tessellated and added",
   place: "the atlas: vertices and indices staged",
   upload: "the atlas: its stagings uploaded",
+  grow: "the atlas: made larger as it lies",
   repack: "the atlas: packed again, uploads and all",
   merge: "small geometries copied into the runs' stream",
   stream: "the runs' stream uploaded",
@@ -66,7 +67,7 @@ export function firstShown(player: Player, view: RenderView): FirstShown {
     open.pop();
   };
   /** Parts that keep what they call as their own. */
-  const whole = new Set(["glyphs", "repack", "programs"]);
+  const whole = new Set(["glyphs", "grow", "repack", "programs"]);
   const wrap = (
     object: unknown,
     method: string,
@@ -168,6 +169,11 @@ export function firstShown(player: Player, view: RenderView): FirstShown {
   const { atlas } = inner.backend;
   const { batches } = inner.backend.draws;
   wrap(atlas, "place", "place");
+  if ("grow" in atlas) {
+    // Not in a build before it grew (--checkout).
+    wrap(atlas, "grow", "grow", () => count("grows"));
+  }
+
   wrap(atlas, "repack", "repack", () => count("repacks"));
   wrap(atlas, "flushVertices", "upload");
   wrap(atlas, "flushIndices", "upload");
