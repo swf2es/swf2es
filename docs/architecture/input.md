@@ -997,12 +997,14 @@ holds the clipboard by Flash's native format names (`air:text`,
 `air:reference:` and `air:serialization:` entries). The pointer's
 presses and releases, a touch's begin, end and tap, and every key run as a gesture, in which
 `canWriteContents` is true; a paste runs as one in which
-`canReadContents` is too. playerglobal's AS3 checks both and throws its
-SecurityErrors; the natives (`playerglobal/flash/desktop/Clipboard.ts`)
-store and give back, run a `setDataHandler` handler when its format is
-first read, and refuse `new Clipboard()` with IllegalOperationError
-#2178, Flash Player having the system's alone. `clear` and `clearData`
-outside a gesture throw SecurityError #2191, and `System.setClipboard`
+`canReadContents` is too. playerglobal's AS3 checks both and throws
+SecurityError #2179 for a read outside a paste, as Flash Player 32 does,
+and #2191 for a write outside a gesture; the natives
+(`playerglobal/flash/desktop/Clipboard.ts`) store and give back, run a
+`setDataHandler` handler when its format is first read, and refuse
+`new Clipboard()` with IllegalOperationError #2178, Flash Player having
+the system's alone. `clear` and `clearData` outside a gesture throw
+#2191 too, and `System.setClipboard`
 Error #2176, as Ruffle has the plug-in throw it; a null string is
 TypeError #2007. Bitmaps and files are AIR's, and are not kept.
 

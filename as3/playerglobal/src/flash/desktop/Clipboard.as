@@ -75,7 +75,7 @@ package flash.desktop
 		{
 			if (!canReadContents)
 			{
-				throw new SecurityError("Reading from clipboard not permitted in this context");
+				Error.throwError(SecurityError, 2179);
 			}
 
 			switch (format)
@@ -124,7 +124,7 @@ package flash.desktop
 		{
 			if (!canWriteContents)
 			{
-				throw new SecurityError("Writing to clipboard not permitted in this context");
+				Error.throwError(SecurityError, 2191);
 			}
 		}
 
