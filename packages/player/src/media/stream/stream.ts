@@ -56,6 +56,8 @@ export interface StreamHost {
 
 /** What hears a stream's events, each in its turn. */
 export interface StreamListener {
+  /** The version of the SWF by which Flash tells events: the root's for AS3, for older scripts that of their own. */
+  readonly version: number;
   /** A NetStatus: `code` without its "NetStream.", and what its info has besides code and level. */
   status(code: string, level: "status" | "error", more: Readonly<Record<string, unknown>>): void;
   /** A script tag is due: `data` calls the client's `handler`. */
@@ -76,6 +78,16 @@ type State = "idle" | "opening" | "buffering" | "playing" | "ended" | "dead" | "
 
 /** The time of nothing read. */
 const NONE = Number.NEGATIVE_INFINITY;
+
+/**
+ * What a stream is told by its version, AS3's and older scripts' alike. From
+ * 10 on a server's error ends the stream as a file's end does; up to 10 one
+ * more Buffer.Flush comes before Play.Stop; and from 12 on a seek's start,
+ * pauses and Play.Complete are told.
+ */
+const ERROR_STOPS = 10;
+const ONE_FLUSH = 11;
+const ALL_TOLD = 12;
 
 /** The least bufferTime, and what it is where none was set, in ms. */
 const LEAST_BUFFER = 100;
@@ -276,7 +288,7 @@ export class NetStream {
     if (this.state !== "idle") {
       this.paused = true;
       this.sound?.pause();
-      this.listener.status("Pause.Notify", "status", { description: "Pausing" });
+      this.start("Pause.Notify", "Pausing");
     }
   }
 
@@ -291,7 +303,14 @@ export class NetStream {
       this.sound?.play();
     }
 
-    this.listener.status("Unpause.Notify", "status", { description: "Unpausing" });
+    this.start("Unpause.Notify", "Unpausing");
+  }
+
+  /** What is told in the call that starts it, to a SWF that hears of it. */
+  private start(code: string, description: string): void {
+    if (this.listener.version >= ALL_TOLD) {
+      this.listener.status(code, "status", { description });
+    }
   }
 
   togglePause(): void {
@@ -327,7 +346,7 @@ export class NetStream {
     this.rest = null;
     this.target = target;
     this.sound?.pause();
-    this.listener.status("SeekStart.Notify", "status", { description: `Start Seeking ${target}` });
+    this.start("SeekStart.Notify", `Start Seeking ${target}`);
   }
 
   /** The time played, in seconds: whole ms, as Flash counts them. */
@@ -526,6 +545,15 @@ export class NetStream {
     this.queue.push(() => this.listener.status(code, level, more));
   }
 
+  /** Play.Stop is due, in an older SWF with one more Buffer.Flush before it. */
+  private stops(): void {
+    if (this.listener.version < ONE_FLUSH) {
+      this.status("Buffer.Flush");
+    }
+
+    this.status("Play.Stop");
+  }
+
   /** It is to be looked at. What went by while it stood still does not count, but what it has played since its last look does. */
   private wake(): void {
     if (this.paused || this.resting) {
@@ -632,7 +660,10 @@ export class NetStream {
   }
 
   private open(download: Download): void {
-    switch (download.verdict) {
+    const { verdict } = download;
+    const stops = download.isError && this.listener.version >= ERROR_STOPS;
+    // An older SWF is told of an error's short body as of any other.
+    switch (verdict === "empty" && download.isError && !stops ? "missing" : verdict) {
       case "waits":
         return;
       case "plays":
@@ -662,8 +693,8 @@ export class NetStream {
     this.state = "dead";
     this.target = null;
     this.host.warn(download.warning);
-    if (download.isError) {
-      this.status("Play.Stop");
+    if (stops) {
+      this.stops();
       this.status("Buffer.Flush");
     }
 
@@ -707,7 +738,7 @@ export class NetStream {
       this.seeking = false;
       if (this.state !== "dead") {
         this.state = "dead";
-        this.status("Play.Stop");
+        this.stops();
         this.status("Buffer.Flush");
       }
     } else {
@@ -1003,8 +1034,12 @@ export class NetStream {
     const last = this.scripts[this.scripts.length - 1]?.time ?? this.played;
     this.callDue(Number.POSITIVE_INFINITY);
     this.played = Math.max(this.played, last);
-    this.status("Play.Stop");
-    const complete = () => this.listener.complete();
+    this.stops();
+    const complete = () => {
+      if (this.listener.version >= ALL_TOLD) {
+        this.listener.complete();
+      }
+    };
     const full = () => this.listener.status("Buffer.Full", "status", {});
     const empty = () => this.listener.status("Buffer.Empty", "status", {});
     if (!feed.video) {

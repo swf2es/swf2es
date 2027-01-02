@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import { bitmapEdges } from "../../../../packages/player/dist/display/bitmap-edges.js";
+import { bitmapEdges, holdsShape } from "../../../../packages/player/dist/display/bitmap-edges.js";
 import { bounds, paintBounds } from "../../../../packages/player/dist/display/bounds.js";
 import {
   BitmapObject,
@@ -799,6 +799,29 @@ test("adl's bitmap of a filtered object reaches a pixel past it where a Shape in
   // pixel short of adl's bitmap of 21.
   assert.deepEqual(bitmapEdges(square, 1.02, 0, 0, 1.02, 4).edge, [0.5, 0.5]);
   assert.deepEqual(bitmapEdges(square, 1, 0, 0, 1, 4).edge, [1, 1]);
+});
+
+test("an object holds a Shape where one shows in it, at any depth", () => {
+  const holding = (child: DisplayObject) => {
+    const c = new Container();
+    c.addChildAt(child, 0);
+    return c;
+  };
+  const own = new Container();
+  own.drawing = { bounds: () => ({ xMin: 0, yMin: 0, xMax: 9, yMax: 9 }) } as never;
+  assert.equal(holdsShape(new Shape()), true);
+  assert.equal(holdsShape(holding(holding(new Shape()))), true);
+  assert.equal(holdsShape(holding(own)), false);
+  assert.equal(holdsShape(new Container()), false);
+
+  const hidden = new Shape();
+  hidden.visible = false;
+  assert.equal(holdsShape(holding(hidden)), false);
+  // What a scroll rectangle shows is the rectangle's size.
+  const scrolled = holding(new Shape());
+  scrolled.scroll = { xMin: 0, yMin: 0, xMax: 5, yMax: 5 };
+  assert.equal(holdsShape(scrolled), false);
+  assert.equal(holdsShape(holding(scrolled)), false);
 });
 
 test("a container's frame children are its own children, a leaf's one empty list for all", () => {

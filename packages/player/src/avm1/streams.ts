@@ -253,35 +253,14 @@ export class Avm1Streams {
 
   /** What `object`, of a SWF of `version`, is told while a script has it. */
   private listener(object: WeakRef<Obj>, set: Builtins, version: number): StreamListener {
-    let last = "";
-    const tell = (code: string, level: string, more: Readonly<Record<string, unknown>>) => {
-      const self = object.deref();
-      if (self) {
-        this.told = true;
-        this.status(self, set, version, { code: `NetStream.${code}`, ...more, level });
-      }
-    };
     return {
-      // The core tells what AS3 hears, more than AVM1 does but for a second Flush at the end.
+      version,
       status: (code, level, more) => {
-        switch (code) {
-          case "SeekStart.Notify":
-          case "Pause.Notify":
-          case "Unpause.Notify":
-            return;
-          case "Play.Stop":
-          case "Buffer.Flush":
-            if (last === "Play.StreamNotFound") {
-              return;
-            }
-
-            if (code === "Play.Stop" && last !== "Play.Failed") {
-              tell("Buffer.Flush", "status", {});
-            }
+        const self = object.deref();
+        if (self) {
+          this.told = true;
+          this.status(self, set, version, { code: `NetStream.${code}`, ...more, level });
         }
-
-        last = code;
-        tell(code, level, more);
       },
       script: (handler, data) => {
         const self = object.deref();
@@ -297,6 +276,7 @@ export class Avm1Streams {
           this.movie.callback(self, handler, [clientValue(value, set.realm, version)]);
         }
       },
+      // onPlayStatus is AS3's alone.
       complete() {},
     };
   }

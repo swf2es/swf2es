@@ -119,6 +119,7 @@ export class Stage {
       this.object,
       null,
       {
+        version: swfVersion,
         status: (code, level, more) => {
           this.infos.push({ code, level, ...more });
           tell(SHORT[code] ?? code);
