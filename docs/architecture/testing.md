@@ -365,10 +365,12 @@ machine gives the answer a fast one does:
 - `tests/player/work-counts.ts`: small scenes of what games do, a capture
   in tiles, small bitmaps drawn and read, a bitmap painted on, text that
   changes, a timeline that stands still in the web element with and
-  without its performance meter, and a crowd of 400 clips moved, tested
-  and pointed at. It holds the draws into bitmaps each side made, the
-  waits for the GPU and the pixels they read, what was sent to it, the
-  glyphs, contours and lines made, and the functions called.
+  without its performance meter, a crowd of 400 clips moved, tested and
+  pointed at, and an animation's hard cuts. It holds the draws into
+  bitmaps each side made, the waits for the GPU and the pixels they read,
+  what was sent to it, the glyphs, contours and lines made, and the
+  functions called; for the cuts also the most contours, lines and bytes
+  in any one frame, which is what a cut stutters by.
 
 The first and the last keep their counts in a JSON file beside them,
 which may only go down: one that rises fails with the scene, the count,

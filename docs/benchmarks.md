@@ -109,6 +109,15 @@ draws on the machine's GPU (on a machine with two,
   `--allocs` and a run longer than a shape's paths stand unread (5 s),
   what the shapes drawn keep after a full collection; with more frames
   than the loop, what showing them again costs;
+- `--cuts N`: an animation of N scenes, each of `--cut-shapes K` (120)
+  shapes of its own (curves, lines, gradients, a bitmap and a font, in
+  clips within clips) all first shown on its first frame, for
+  `--scene-frames F` (30); played in real time at 24 frames a second, the
+  frames at the cuts told from the two after each and from all others, so
+  that a cut made cheaper is seen and so is a frame made dearer for it,
+  with the page's longest tasks and its memory. `--split` tells where the
+  time goes; `--swf FILE --cuts-at F,F,...` does the same for a SWF of
+  one's own;
 - `--nested N`: N shapes, each under a parent of its own with `--depth D`
   (4) containers between that draw nothing, `--moving M` (all) of the
   parents sliding each frame, for what a container costs the walk;

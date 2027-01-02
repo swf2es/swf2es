@@ -76,6 +76,7 @@ import {
 } from "./census.ts";
 import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
 import { corpusAnswer, corpusFiles, corpusNavigate, corpusScreen } from "./corpus-host.ts";
+import { type FirstShown, firstShown } from "./first-shown.ts";
 import { type GlObjects, watchGlObjects } from "./gl-objects.ts";
 import {
   avm1Options,
@@ -2216,7 +2217,11 @@ async function startWork(base64: string, options: WorkOptions): Promise<string |
       const scripting = await scriptingFor(bytes, [], null, uncaught, { deviceFonts: blockFont() });
       const player = new Player(bytes, scripting);
       view = await surfaceFor(player, 1, 1, 1, false, false);
-      (scripting as Scripting).drawer = view;
+      // None for a SWF with no scripts of its own.
+      if (scripting) {
+        scripting.drawer = view;
+      }
+
       await player.start();
       clock.hold();
       let step = 0;
@@ -2270,18 +2275,24 @@ async function startWork(base64: string, options: WorkOptions): Promise<string |
   return null;
 }
 
-/** `frames` more of the scene startWork began, and what they came to. */
-function playWork(frames: number): Record<string, number> {
+/** `frames` more of the scene startWork began: what they came to, and the most each count did in one. */
+function playWork(frames: number): { all: Record<string, number>; most: Record<string, number> } {
   if (!work) {
     throw new Error("no scene begun");
   }
 
+  const all: Record<string, number> = {};
+  const most: Record<string, number> = {};
   work.read();
   for (let i = 0; i < frames; i++) {
     work.frame();
+    for (const [key, count] of Object.entries(work.read())) {
+      all[key] = (all[key] ?? 0) + count;
+      most[key] = Math.max(most[key] ?? 0, count);
+    }
   }
 
-  return work.read();
+  return { all, most };
 }
 
 /** A step of playSwf: an animation frame's call to the player and its draw. */
@@ -2298,6 +2309,8 @@ interface PlayedStep {
   gl: number;
   /** What the renderer asked of GL in it (firstUses), and morph shapes blended for a new ratio. */
   work: Record<string, number>;
+  /** Where its time went, where asked for (first-shown.ts). */
+  split?: Record<string, number>;
 }
 
 interface Played {
@@ -2459,6 +2472,9 @@ function firstUses(links: { step: number; ms: number }[]): {
   };
 }
 
+/** The marks playSwf leaves in a trace as its first step is asked for and after its last (chrome.ts). */
+const PLAY_MARKS = ["swf2es-play", "swf2es-played"];
+
 /**
  * A few ms spent where a profile shows it by name: the moment playSwf's steps are timed from,
  * in the profile's own clock (bench.ts, within).
@@ -2477,6 +2493,9 @@ function profileMark(): void {
  * changed, at `resolution` canvas pixels a stage pixel, with the samples
  * the element takes for the quality. Each step is timed, the GPU waited
  * for, until `frames` of the SWF's frames have played (0: its length).
+ * With `split` each step's parts are timed too (first-shown.ts); with
+ * `hold` the page waits after the last, all of it still held, for
+ * chrome.ts to measure what that is, the play between two marks in its trace.
  */
 async function playSwf(
   base64: string,
@@ -2486,6 +2505,8 @@ async function playSwf(
   census = false,
   bitmapResolution: "stage" | "display" = "stage",
   pipelined = false,
+  split = false,
+  hold = false,
 ): Promise<Played> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const steps: PlayedStep[] = [];
@@ -2543,6 +2564,7 @@ async function playSwf(
     const finish = () =>
       pipelined || gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     const length = frames > 0 ? frames : player.swf.frameCount;
+    const parts: FirstShown | null = split ? firstShown(player, view) : null;
     let played = 0;
     let origin = -1;
     let last = -1;
@@ -2560,6 +2582,7 @@ async function playSwf(
       profileMark();
     }
 
+    performance.mark(PLAY_MARKS[0]);
     while (played < length) {
       const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
       const dt = last < 0 ? 0 : now - last;
@@ -2568,10 +2591,12 @@ async function playSwf(
         origin = now;
       }
 
+      parts?.enter("advance");
       const begun = performance.now();
       const n = player.advance(dt, busy);
       const advanced = performance.now();
       busy = advanced - begun;
+      parts?.enter("walk");
       if (uncaught.length > 0) {
         throw uncaught[0];
       }
@@ -2594,11 +2619,13 @@ async function playSwf(
 
           view.render(player.stage);
           rendered = performance.now();
+          parts?.enter("gl");
           finish();
           finished = performance.now();
         }
       }
 
+      parts?.enter(null);
       if (first < 0) {
         first = finished - start;
       }
@@ -2613,12 +2640,20 @@ async function playSwf(
         draw: rendered - advanced,
         gl: finished - rendered,
         work: meter.read(steps.length + 1),
+        split: parts?.read(),
       });
       played += n;
     }
 
+    performance.mark(PLAY_MARKS[1]);
     if (cpuProfile) {
       (console as Profiling).profileEnd("play");
+    }
+
+    if (hold) {
+      await new Promise<void>((release) => {
+        Object.assign(globalThis, { benchRelease: release, benchHeld: true });
+      });
     }
 
     const blended = morphs.result().misses;

@@ -369,6 +369,11 @@ node tests/player/bench.ts [scene | --swf file.swf] --census [--gpu] [--json]   
                               # and unchanged, objects walked against changed (docs/renderer.md)
 node tests/player/census-check.ts   # the census's counts add up to GL's sub-draws on masks and
                               # blends, with and without multi-draw (part of pnpm test)
+node tests/player/bench.ts --cuts N [--cut-shapes K] [--scene-frames F] [--split] [--gpu]
+                              # an animation of N scenes of shapes of their own, cut hard, in real
+                              # time: the frames at the cuts apart from all others, the page's longest
+                              # tasks and its memory; --split where each step's time goes;
+                              # --swf file.swf --cuts-at F,F,... a SWF of one's own so
 node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T] [--gpu]
                               # one even-odd fill of N densely crossing contours, which libtess2 is
                               # slow at; --ratio-change tessellates it anew each frame (tess: its time);
@@ -389,9 +394,9 @@ node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing o
                               # GL and draws, held to small numbers (part of pnpm test)
 node tests/player/work-counts.ts [--update] [--runs N] [scene...]   # the work of small scenes of
                               # what games do (captures in tiles, small bitmaps read, text retyped,
-                              # a still stage, hit tests): draws by CPU and GPU, waits for the GPU,
-                              # pixels read, bytes sent, glyphs and contours made, functions called,
-                              # vs work-counts.json, which may only go down (part of pnpm test)
+                              # a still stage, hit tests, an animation's cuts): draws by CPU and
+                              # GPU, waits for the GPU, pixels read, bytes sent, glyphs and contours
+                              # made, functions called, vs work-counts.json, which may only go down (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of

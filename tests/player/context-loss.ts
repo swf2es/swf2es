@@ -304,4 +304,42 @@ const batched = w.swf({
 assert.equal(await playLosingContextPlan(batched, "tttltttrtt"), null, "merged buffers restored");
 assert.equal(await playLosingContextPlan(batched, "ttlstrtstt"), null, "merged buffers resized");
 
+// Large shapes added frame after frame, each its own, for which the geometry atlas is made larger
+// again and again, its buffers copied into new ones. The renderer that lost its context has an
+// atlas filled at once after the restore, the other's has grown: both draw the same, lost before
+// a growth, while it goes on, and after it.
+const GROWN = 12;
+const growing = w.swf({
+  width: 400,
+  height: 300,
+  frameCount: GROWN,
+  tags: [
+    w.fileAttributes(false),
+    ...Array.from({ length: GROWN * 4 }, (_, i) =>
+      w.shape({
+        id: i + 1,
+        bounds: [-1400, 1400, -1400, 1400],
+        fills: [0x203040 + i * 0x040302],
+        lines: [{ width: 30, color: 0x801020 + i * 0x0204 }],
+        paths: [{ fill1: 1, line: 1, commands: ring(0, 0, 900 + i * 5, 150 + i) }],
+      }),
+    ),
+    ...Array.from({ length: GROWN }, (_, frame) => [
+      ...Array.from({ length: 4 }, (_, k) => {
+        const i = frame * 4 + k;
+        return w.place({
+          depth: i + 1,
+          character: i + 1,
+          matrix: { a: 0.45, d: 0.45, tx: 600 + (i % 8) * 960, ty: 600 + Math.floor(i / 8) * 960 },
+        });
+      }),
+      w.showFrame(),
+    ]).flat(),
+    w.end(),
+  ],
+});
+for (const plan of ["tttttttttttt", "ttltrttttttt", "ttttltttrttt", "ttttttttltrtltrt"]) {
+  assert.equal(await playLosingContextPlan(growing, plan), null, `growing ${plan}`);
+}
+
 console.log("context-loss: ok");

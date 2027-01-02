@@ -8,7 +8,7 @@
     "readForNothing": 0,
     "texUploads": 137,
     "texUploadBytes": 3168520,
-    "sentBytes": 1341248,
+    "sentBytes": 1333568,
     "glyphs": 0,
     "fillContours": 240,
     "lineNumbers": 3180,
@@ -378,5 +378,27 @@
     "clears": 40,
     "bitmapSamples": 0,
     "jsCalls": 277055
+  },
+  "cuts": {
+    "cpuDraws": 0,
+    "gpuDraws": 0,
+    "readbacks": 0,
+    "readbackPixels": 0,
+    "readTogether": 0,
+    "readForNothing": 0,
+    "texUploads": 43,
+    "texUploadBytes": 311552,
+    "sentBytes": 10104092,
+    "glyphs": 0,
+    "fillContours": 2894,
+    "lineNumbers": 67783,
+    "calls": 46,
+    "subDraws": 3791,
+    "clears": 35,
+    "bitmapSamples": 0,
+    "fillContoursInAFrame": 1154,
+    "lineNumbersInAFrame": 9731,
+    "sentBytesInAFrame": 2445564,
+    "jsCalls": 789337
   }
 }
