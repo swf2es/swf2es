@@ -1244,6 +1244,8 @@ async function check(): Promise<void> {
                   ],
                 }),
               );
+              // The SWF before this one ended with the same line.
+              await value("document.getElementById('log').replaceChildren()");
               await send("DOM.setFileInputFiles", {
                 objectId: result.objectId,
                 files: [`${out}${name}.swf`],
